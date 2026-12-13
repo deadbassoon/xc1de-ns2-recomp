@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A config key read live: ConfigValue<T> caches the value and reads it again only when config_generation() has moved, so a key that
 // config_set (or config_write, config_load_*) changes takes effect at the next get() without a restart, at the cost of one atomic load per
-// call otherwise. The key is read as config_get_* reads it (environment, then ini, then the default), so it shows in the effective-config
-// dump like any other.
+// call otherwise. The debug-mode rule (config.h config_debug_enabled) applies as for config_get_*: a debugging key reads as its default
+// outside debug mode, and turning debug mode on or off is a config change too.
 //
 // Declare one at namespace scope (constructed at load, so config_is_live reports the key from the start):
 //   const nxrt::DebugFlag g_draw_bt{"nvn", "draw_bt"};

@@ -18,6 +18,8 @@ using namespace nxrt;
 
 namespace {
 void clear_env() {
+    _putenv_s("NXRT_DEBUG_ENABLED", "");
+    _putenv_s("NXRT_NVN_TRACE_TEX_EVENTS", "");
     _putenv_s("NXRT_LIVETEST_FLAG", "");
 }
 
@@ -76,6 +78,23 @@ NXTEST(config_live_flag_follows_config_set) {
     _putenv_s("NXRT_LIVETEST_FLAG", "");
     config_clear();
     CHECK(!flag.get());
+}
+
+NXTEST(config_live_debug_key_needs_debug_mode) {
+    clear_env();
+    config_clear();
+    CHECK(config_is_debug_key("nvn", "trace_tex_events"));
+    ConfigValue<int64_t> tev("nvn", "trace_tex_events", 0);
+    config_set("nvn", "trace_tex_events", "1");
+    CHECK(tev.get() == 0);                      // set, but debug mode is off
+    config_set("debug", "enabled", "1");
+    CHECK(tev.get() == 1);                      // turning debug mode on is a config change: the value follows
+    config_set("nvn", "trace_tex_events", "0");
+    CHECK(tev.get() == 0);
+    config_set("nvn", "trace_tex_events", "1");
+    config_set("debug", "enabled", "0");
+    CHECK(tev.get() == 0);                      // and off again
+    config_clear();
 }
 
 NXTEST(config_live_registry) {

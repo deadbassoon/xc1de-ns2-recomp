@@ -367,6 +367,8 @@
     "settings.logPath.label": "",
     "settings.logPath.placeholder": "",
     "settings.logPath.hint": "",
+    "settings.debugMode.label": "",
+    "settings.debugMode.hint": "",
     "setup.err.noAddon": ""
   }
 }
