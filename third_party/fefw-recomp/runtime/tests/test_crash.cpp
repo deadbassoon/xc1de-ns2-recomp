@@ -307,9 +307,44 @@ NXTEST_CHILD(crash_trap) {
     nxrt::trap("test trap", 0x1234);  // logs "GUEST TRAP: test trap", raises 0xE0000001
 }
 
+// Two threads trap at the same moment (XC1 DE, 2026-12-10: two worker threads called through the same freed delegate in the same
+// millisecond, and the second fault ended the process before the first report was written).
+HANDLE g_two_go = nullptr;
+DWORD WINAPI crash_trap_thread(LPVOID p) {
+    WaitForSingleObject(g_two_go, INFINITE);
+    nxrt::trap("test trap from a worker", reinterpret_cast<uintptr_t>(p));
+}
+
+NXTEST_CHILD(crash_trap_two_threads) {
+    nxrt::CrashOptions o;
+    child_options(argc, argv, o);
+    ensure_symbols();
+    nxrt::crash_install(o);
+    g_two_go = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+    HANDLE th[2] = {CreateThread(nullptr, 0, crash_trap_thread, reinterpret_cast<LPVOID>(0x1111), 0, nullptr),
+                    CreateThread(nullptr, 0, crash_trap_thread, reinterpret_cast<LPVOID>(0x2222), 0, nullptr)};
+    Sleep(50);
+    SetEvent(g_two_go);
+    WaitForMultipleObjects(2, th, TRUE, 30000);   // the handler ends the process before either returns
+    return 3;
+}
+
 NXTEST_CHILD(crash_stackoverflow) {
     nxrt::CrashOptions o;
     child_options(argc, argv, o);
+    ensure_symbols();
+    nxrt::crash_install(o);
+    return crash_test_recurse(0);
+}
+
+static void faulting_report_hook(const char*, void*) {
+    *static_cast<volatile int*>(nullptr) = 1;   // a fault inside the overflow thread's report path
+}
+
+NXTEST_CHILD(crash_stackoverflow_report_faults) {
+    nxrt::CrashOptions o;
+    child_options(argc, argv, o);
+    o.on_report = &faulting_report_hook;
     ensure_symbols();
     nxrt::crash_install(o);
     return crash_test_recurse(0);
@@ -342,6 +377,34 @@ NXTEST(child_guest_trap_terminates_and_logs) {
     CHECK_MSG(has(text, "GUEST TRAP"), "report does not name the guest trap");
     CHECK_MSG(has(text, "HOST EXCEPTION 0xE0000001"), "trap header missing");
     CHECK_MSG(has(read_file(log), "test trap"), "log does not contain the trap message");
+    remove_temp(report);
+    remove_temp(log);
+}
+
+NXTEST(child_two_threads_trapping_at_once_still_write_the_report) {
+    const std::string report = temp_file("nxr");
+    const std::string log = temp_file("nxl");
+    DWORD code = 0;
+    CHECK_MSG(run_child("crash_trap_two_threads", report, log, code), "child did not finish within 30 s");
+    CHECK_EQ(code, static_cast<DWORD>(kChildExitCode));
+    const std::string text = read_file(report);
+    CHECK_MSG(!text.empty(), "no report file written");
+    CHECK_MSG(has(text, "HOST EXCEPTION 0xE0000001"), "trap header missing");
+    CHECK_MSG(!has(text, "second exception"), "the second thread's fault cut the report short");
+    remove_temp(report);
+    remove_temp(log);
+}
+
+NXTEST(child_fault_in_the_overflow_report_ends_at_once) {
+    const std::string report = temp_file("nxr");
+    const std::string log = temp_file("nxl");
+    DWORD code = 0;
+    const DWORD t0 = GetTickCount();
+    CHECK_MSG(run_child("crash_stackoverflow_report_faults", report, log, code), "child did not finish within 30 s");
+    CHECK_EQ(code, static_cast<DWORD>(kChildExitCode));
+    // The overflow thread's own fault is a second exception at once; it must not wait for the overflowing thread (which waits
+    // for it) until the handler's 20 s timeout.
+    CHECK_MSG(GetTickCount() - t0 < 10000, "the fault in the overflow report path stalled the handler");
     remove_temp(report);
     remove_temp(log);
 }
