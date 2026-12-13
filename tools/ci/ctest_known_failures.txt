@@ -11,10 +11,8 @@ svc_settings
 gfx_overlay
 gfx_pacing
 gfx_present
-gfx_nvn_device
 gfx_nvn_scene_clear
 gfx_nvn_scene_state
-gfx_nvn_scene_texture
 play_config
 play_engine
 play_pad

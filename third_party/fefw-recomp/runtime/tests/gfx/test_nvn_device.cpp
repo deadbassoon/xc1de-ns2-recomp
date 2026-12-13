@@ -125,8 +125,9 @@ NXTEST(device_get_integer_known_and_unknown_values) {
     const bool nvn2 = nxrt::game::info().platform == nxrt::game::Platform::Switch2;   // NVN2 (Switch 2 SDK 20.5) is 231.30, NVN1 55.15
     get(&dev, NVN_DEVICE_INFO_API_MAJOR_VERSION, &v);
     CHECK(v == (nvn2 ? 231 : 55));
+    // NVN2's minor version is the registered game's driver (231.30 or 231.40: device_get_integer_follows_the_games_nvn2_driver)
     get(&dev, NVN_DEVICE_INFO_API_MINOR_VERSION, &v);
-    CHECK(v == (nvn2 ? 30 : 15));
+    CHECK(v == (nvn2 ? nxrt::game::info().nvn_api_minor : 15));
     get(&dev, NVN_DEVICE_INFO_TEXTURE_BINDINGS_PER_STAGE, &v);
     CHECK(v == 32);
     get(&dev, NVN_DEVICE_INFO_MAX_TEXTURE_LAYERS, &v);
