@@ -2,11 +2,11 @@
 id: 0022
 title: Distant backgrounds and grass flicker as if re-rendered constantly
 type: bug
-status: triaged
+status: fix-ready
 severity: S2
 area: gfx
 found_in: dev @ 9fbcffa
-branch:
+branch: feature/next-perf
 plan:
 reports: []
 soak:
@@ -48,6 +48,12 @@ Hypotheses to separate with the dev panel A/B pin (F6), one at a time:
 ## Fix
 Next action: xc1de-investigator. Start from a save fixture in a field with distant terrain; agent-run screenshots at fixed frames (@shot) with each A/B setting and compare frame-to-frame differences in the distant region.
 
+Fixed on feature/next-perf with issue 0031 (same root cause, found on feature/grass-flicker 04f5b8c): the ladder lock no longer
+makes 1120x632 3840x2167, so the rung swing at 120 fps + shadow_scale 4 no longer re-creates DLSS (no ~30 ms frame, no history
+reset). Measured with this issue's check (field-0022): 58 -> 0 mode changes in the steady window, 18-24 -> 0-1 long frames per 10 s
+(0031's Regression check). Not done: locking the 960x540 rung (fix 2): it is told apart from the 1080p half-res targets only by the
+creating call site (0031 Fix); the input is still 1920x1080 while the game sits on that rung. Verify decides if that still shows.
+
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
@@ -61,3 +67,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-11 15:41: new
 - 2026-12-13: the user, on next @ bf09733: still present; must be understood before the upstream PRs are offered.
+- 2026-12-13 10:44: status triaged -> fix-ready; branch  -> feature/next-perf

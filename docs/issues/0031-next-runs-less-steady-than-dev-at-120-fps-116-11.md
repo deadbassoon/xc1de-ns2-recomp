@@ -2,7 +2,7 @@
 id: 0031
 title: next runs less steady than dev at 120 fps (116 -> 110)
 type: bug
-status: in-progress
+status: fix-ready
 severity: S2
 area: fps
 found_in: next@bf09733
@@ -88,36 +88,63 @@ on a 2160p output its targets are 3840x2167, 7 lines taller than the output. Tha
 time the game's dynamic resolution moves between the 1120x632 rung and the 960x540 rung (1920x1080 input) the DLSS replay
 (`runtime/src/gfx/extras/temporal_dlss.cpp:175-208`) re-creates the feature with another mode: one ~34 ms frame each, ~2 a second
 in busy scenes (Colony 9), which takes 116 fps to ~111 with a 1% low of ~30 fps. dev has no ladder lock, so it never sees 2167.
-[measured: log correlation; read in code: the size and the mode choice; not yet confirmed by a fixed build]
-
+[measured: confirmed by the fixed build, see Regression check: 2 mode lines per run instead of 56-154, no 1%-low-30 windows]
+Which inputs alternate [measured, user log play-1797180597]: only `DLAA 3840x2167` (382) and `Performance 1920x1080` (383), plus one
+`DLAA 3840x2160` at start. The mode rule already keeps a mode while the input stays in its range, and Performance's range at a 2160p
+output is 1920x1080 .. 3840x2160: once the 1120x632 rung is 3828x2160 every input the game produces (3840x2160, 3828x2160,
+1920x1080) stays in it, so after the first DLAA -> Performance change there is no re-create for any rung pair.
+Same root cause as issue 0022 (grass / background pulse at 120 fps + shadow_scale 4): this fix covers its re-create part.
 
 ## Fix
-Proposed (for xc1de-feature, on next; touches upstream code, so also an upstream PR candidate):
-1. `compute_attachment_scale` (nvn_gpu_texture.cpp:857): lock a rung so neither side passes the top rung's scaled size:
-   `sc = scene * std::min(float(rung_top) / w, (rung_top * 9.0f / 16.0f) / h)` (top 1280x720 / 640x360). 1120x632 -> 3828x2160;
-   1216x684 and 1024x576 unchanged (3840x2160). Update upstream's test line (test_nvn_texgpu.cpp:1571) to `* 632 <= 2160` and
-   `* 1120 >= 3820`, and add the half rung (560x316 -> <= 1080 lines).
-2. Defensive, temporal_dlss.cpp:175: an input a few lines over the output (<= 1 %) counts as in range of the current mode (or is
-   cropped to the output), so a rounding difference can never re-create DLSS per rung change. Optional if 1 is taken.
-
-Original method (kept for reference): agent-run A/B at 120 fps (film-0027 slot 3 fixture, stand + walk script as leg M in docs/plans/upstream-realign.md), dev DLL vs next DLL, 3 runs each; if next is slower, bisect next's first-parent merges (705875b..1d26897, then the carry 8981421) with DLLs built at each, then within the culprit. Report the cause with file:line and a proposed fix.
+On feature/next-perf (upstream PR candidate: the bug is upstream 0.0.3's):
+1. `compute_attachment_scale` (nvn_gpu_texture.cpp:857): `sc = scene * min(rung_top / w, rung_top * 9/16 / h)`, one uniform scale
+   (keeps the rung's aspect, like before): 1120x632 -> 3828x2160 (1276x720 at scene 1, 1914x1080 at 1080p); the 16:9 rungs are
+   unchanged. Commit 9c41a04.
+2. `temporal_dlss.cpp`: the mode rule moved into `extras/dlss_mode.h` (`keep`, `pick`, `in_range`) as pure functions, same behaviour,
+   so it is unit-tested without Streamline. No tolerance rule was added (proposed fix 2): with 1 no input passes the output.
+   Commit 306b72f.
+3. `tools/dev/agent-run.ps1`: hard links to the install's `upscalers\streamline\` in the sandbox, so DLSS runs in agent-run.
+   Commit 0c45464. `third_party/fefw-recomp/MODIFICATIONS.md`: entry (56e980e).
+Not done (issue 0022's fix 2): locking the 960x540 rung to the top size. [measured, rung texture creations in play-1797180597]
+the 960x540 3D set is created by the same guest call sites as the other rungs (12 x 0x71006ee1ac, 6 x 0x71006ee0ec, 4 x 0x71006ede58,
+2 x 0x71006ee60c, 2 x 0x7100716dd8, ...); three more 960x540 textures (0x7100701e78, 0x7100701ea8, 0x7100719c1c) are the 1080p
+half-resolution path. Size and format alone cannot tell them apart; it needs the creating call site, game-specific and not this
+issue's scope. With this fix a swing to that rung no longer re-creates DLSS or resets its history, but the input is still 1920x1080
+while the game sits on it. Follow-up to file (not created here: issue ids collide across branches): "lock the 960x540 rung when it
+belongs to the 3D set" (0022's fix 2), if 0022's Verify still shows a pulse.
 
 ## Regression check
-- Unit (automatable, fails today): runtime test `attachment_scale_ladder_lock`: for every locked rung and its half at scene 3 /
-  out 2 / 2160p, `round(h * sc) <= 2160` (`<= 1080` for halves) and `round(w * sc) <= 3840`. Today 1120x632 gives 2167.
-- In game (manual; agent-run has no Streamline DLLs in the sandbox, a tooling follow-up could link `upscalers\streamline` into it):
-  120 fps, DLSS, render_quality native, 2160p output, Colony 9 for 5 min: `dlss: DLSS: mode` at most a handful of lines, no
-  `3840x2167`, and `hitch:` windows without the `1% low ~30 fps, ~20 over 2x the median` pattern. Today: 383 mode switches, 36 of 58
-  windows at 1% low < 35.
-
+- Unit (runtime, standalone build of the two groups: `nxrt_gfx_tests` crashes at start, issue 0015; script work/0031/ut.cmd in the
+  worktree, links build\rt's libraries):
+  - `gfx_nvn_texgpu.attachment_scale_ladder_lock`: every rung and half rung at 2160p / 1440p / 1080p native stays within the top
+    rung's size on both sides; 1120x632 -> 3828x2160. Before (fix reverted): **FAIL**, 8 checks (`2167 == 2160`, `3840 == 3828`,
+    halves over); `locked_scene_alignment_keeps_half_sizes_exact` FAIL (1280x722). After: **36 of 36 pass** in gfx_nvn_texgpu
+    (upstream's `locked_scene_*` checks updated from 1280x722 to 1276x720 with the reason). Outputs: worktree
+    work/0031/texgpu-before.txt, texgpu-after.txt.
+  - `dlss_mode` (new, tests/gfx/test_dlss_mode.cpp): range, keep, pick, and a rung sequence (3840x2160 / 3828x2160 / 1920x1080 x 50)
+    re-creates at most once; the old sequence (3840x2167 / 1920x1080) re-creates 99 times. **4 of 4 pass** (work/0031/dlss-after.txt).
+- In game, DLSS on in the sandbox (Streamline linked by agent-run), 120 fps, install's nxrt.ini (render_quality native, 2160p output,
+  shadow_scale 4), one run per variant; next = next @ bf09733 (the installed DLL), fixed = feature/next-perf @ 56e980e:
+  - perf_rotate.tt (film-0027, Colony 9 `ma0101` loaded, presents 116/s): next `F:\Games\XB\work\sandbox\n31-base\runs\20261213-102548`:
+    106 mode lines (52 x 3840x2167); the measured window 161-171 s: 113.7 fps, 1% low 81.9, worst 34.2 ms, 8 over 2x, 8 mode lines;
+    warm-up window 112.9 / 62.0, 11 over. Fixed `...\n31-fixed\runs\20261213-103738`: **2 mode lines** (both at boot, DLAA ->
+    Performance), measured window 116.0 fps, 1% low 95.0, worst 11.7 ms, 0 over; warm-up 115.5 / 81.8, 1 over. (Windows before the
+    turns, 111-151 s: next 1% low ~30 with 14-18 mode lines each, fixed 103-107 with 0.)
+  - m.tt (film-0027 stand + walk, run before the method change): next `n31-base\runs\20261213-095933` 56 mode lines, windows at
+    1% low 29.5 with 22 mode lines; fixed `n31-fixed\runs\20261213-101109` 2 mode lines, worst window after the load 1% low 71.9.
+  - Issue 0022's check (field-0022, its script field_0022.tt, -DebugMode): before = 0022's run G (same next DLL,
+    `F:\Games\XB\work\sandbox\grass-flicker\runs\20261213-100258`, reused): 58 mode lines between the `0022: field steady` lines,
+    18-24 over 2x per 10 s, 1% low ~30. Fixed `n31-fixed\runs\20261213-104121`: **0 mode lines** in the window, 0-1 over 2x per 10 s,
+    116.0 fps, 1% low 105.5-107.0: **pass** by 0022's criteria.
+  "Over 2x the median" (> 17.2 ms) is the hitch log's count; there is no per-window count of frames > 20 ms in the log.
 
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+None in the game. Tooling: agent-run links Streamline into the sandbox (kept: promoted, documented in its help text).
 
 ## Verify steps
-<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1. 120 fps, DLSS, render quality native; play 5 minutes in Colony 9 (walk, a fight).
-2. The game holds ~116 fps without the frequent dips to ~110; the session log has only a few `DLSS: mode` lines and no `3840x2167`.
+1. 120 fps, DLSS, render quality native; play 5 minutes in Colony 9 (walk, turn the camera, a fight).
+2. The game holds ~116 fps without the frequent dips to ~110; the session log has only one or two `DLSS: mode` lines and no `3840x2167`.
+3. Grass and distant backgrounds no longer pulse about once a second (issue 0022).
 
 ## History
 - 2026-12-13 09:05: new
@@ -125,3 +152,5 @@ Original method (kept for reference): agent-run A/B at 120 fps (film-0027 slot 3
 - 2026-12-13 09:07: status triaged -> in-progress; branch  -> feature/next-perf
 - 2026-12-13 09:35: investigated (xc1de-investigator): cause = upstream ladder lock's 1120x632 rung at 3840x2167 -> DLSS mode re-created ~2/s; fix proposed
 - 2026-12-13 09:45: A/B stopped at 5 runs (run budget: 1 per variant); run counts recorded in Evidence
+- 2026-12-13 10:44: status in-progress -> fix-ready
+- 2026-12-13 10:50: xc1de-feature: ladder lock fix + DLSS mode rule tests + Streamline in agent-run; A/B with DLSS (perf_rotate, m.tt, field-0022): 56-154 -> 2 mode lines, 1% lows back to ~95-107; covers 0022 except the 960x540 rung lock (follow-up to file)
