@@ -443,8 +443,8 @@ static const std::pair<VkShaderModule, uint32_t>& xfb_variant(const ShaderInfo* 
                         stage->hash.c_str());
             }
         }
-        if (const char* dump = std::getenv("NXRT_NVN_DUMP_XFB")) {
-            if (FILE* f = std::fopen((std::string(dump) + "/xfb_" + stage->hash + ".spv").c_str(), "wb")) {
+        if (const std::string dump = config_get_str("nvn", "dump_xfb", ""); !dump.empty()) {   // the patched module, for spirv-val
+            if (FILE* f = std::fopen((dump + "/xfb_" + stage->hash + ".spv").c_str(), "wb")) {
                 std::fwrite(patched.data(), 4, patched.size(), f);
                 std::fclose(f);
             }
@@ -504,10 +504,10 @@ VkShaderModule fs_int_output_module(const ShaderInfo* fs) {
                         fs->hash.c_str(), spirv_outputs_to_uint_reason());
     else {
         NXLOG_I(kTag, "%s: integer-output variant (%zu words)", fs->hash.c_str(), patched.size());
-        if (const char* dir = std::getenv("NXRT_NVN_DUMP_INT_OUT")) {   // diagnostic: the rewritten module, for spirv-val
+        if (const std::string dir = config_get_str("nvn", "dump_int_out", ""); !dir.empty()) {   // diagnostic key: the rewritten module, for spirv-val
             std::error_code ec;
             std::filesystem::create_directories(dir, ec);
-            if (FILE* f = std::fopen((std::string(dir) + "/int_out_" + fs->hash + ".spv").c_str(), "wb")) {
+            if (FILE* f = std::fopen((dir + "/int_out_" + fs->hash + ".spv").c_str(), "wb")) {
                 std::fwrite(patched.data(), 4, patched.size(), f);
                 std::fclose(f);
             }

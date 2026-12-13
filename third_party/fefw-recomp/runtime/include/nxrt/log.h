@@ -18,8 +18,9 @@ struct LogOptions {
     bool keep_previous = true;       // rename an existing log to <path>.prev first
 };
 
-// Initialise (or re-initialise: closes the old file). Reads NXRT_LOG (path) and NXRT_LOG_LEVEL (error|warn|info|debug|trace
-// or 0..4) from the environment over `opt`, then the [log] level/path keys of the config (see config.h) if loaded before.
+// Initialise (or re-initialise: closes the old file). The config (see config.h, loaded before) wins over `opt`: the path is
+// NXRT_LOG (the sectionless key `log`, the older name) > [log] path (NXRT_LOG_PATH, ini) > opt.path; the level is [log] level
+// (NXRT_LOG_LEVEL, ini: error|warn|info|debug|trace or 0..4) > opt.level.
 // Calling logf before log_init initialises with defaults.
 void log_init(const LogOptions& opt = {});
 void log_shutdown();                   // flush and close the file

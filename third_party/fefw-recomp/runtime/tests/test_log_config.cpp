@@ -324,7 +324,58 @@ NXTEST(log_env_path_overrides_options) {
     remove_log_files(p);
 }
 
+// NXRT_LOG (the launcher's per-session log) is read through the config as the sectionless key `log`, so it shows in the
+// effective-config dump; it still outranks [log] path and its own variable NXRT_LOG_PATH (issue 0002).
+NXTEST(log_path_keys_through_config) {
+    std::string p = temp_path("legacy"), q = temp_path("keypath");
+    REQUIRE(!p.empty() && !q.empty());
+    remove_log_files(p);
+    remove_log_files(q);
+    clear_env();
+    config_load_string("[log]\npath = ignored-by-env.log\n");
+    LogOptions o;
+    o.path = "";
+    o.to_stderr = false;
+    o.keep_previous = false;
+    _putenv_s("NXRT_LOG_PATH", q.c_str());
+    log_init(o);
+    CHECK(std::string(log_path()) == q);   // NXRT_LOG_PATH > [log] path in the ini
+    _putenv_s("NXRT_LOG", p.c_str());
+    log_init(o);
+    CHECK(std::string(log_path()) == p);   // NXRT_LOG > NXRT_LOG_PATH
+    {
+        Capture cap;
+        SinkGuard sg(&cap);
+        config_log_effective();
+        CHECK(count_containing(cap.lines, ("config: log = " + p + " (env)").c_str()) == 1);
+    }
+    log_shutdown();
+    clear_env();
+    config_clear();
+    remove_log_files(p);
+    remove_log_files(q);
+}
+
 // ---------------------------------------------------------------- config
+
+// The runtime's former raw environment switches are config keys now: their NXRT_<SECTION>_<KEY> variable still works, and so does the ini.
+NXTEST(config_converted_switches_follow_their_keys) {
+    clear_env();
+    config_clear();
+    _putenv_s("NXRT_MEDIA_FILM_TRACE", "1");
+    CHECK(config_get_bool("media", "film_trace", false));
+    CHECK(std::string(config_source("media", "film_trace")) == "env");
+    _putenv_s("NXRT_NVN_DUMP_XFB", "some/dir");
+    CHECK(config_get_str("nvn", "dump_xfb", "") == "some/dir");
+    _putenv_s("NXRT_MEDIA_FILM_TRACE", "");
+    _putenv_s("NXRT_NVN_DUMP_XFB", "");
+    config_load_string("[fiber]\ntrace = 1\n[hid]\nnpad_hle = 0\n");
+    CHECK(config_get_bool("fiber", "trace", false));
+    CHECK(std::string(config_source("fiber", "trace")) == "ini");
+    CHECK(!config_get_bool("hid", "npad_hle", true));
+    CHECK(!config_get_bool("media", "film_trace", false));   // unset: the default
+    config_clear();
+}
 
 NXTEST(config_sections_keys_case_insensitive) {
     clear_env();

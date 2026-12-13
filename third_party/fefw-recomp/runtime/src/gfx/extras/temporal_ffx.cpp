@@ -121,8 +121,7 @@ struct FsrFlags {
 };
 
 std::string flag_file_path() {
-    const char* hot = std::getenv("NXRT_DLSS_HOT_FILE");
-    std::string p = hot && *hot ? hot : "";
+    const std::string p = config_get_str("dlss", "hot_file", "");   // diagnostic key
     if (p.empty()) return {};
     const size_t cut = p.find_last_of("\\/");
     return (cut == std::string::npos ? std::string() : p.substr(0, cut + 1)) + "fsr_flags.txt";

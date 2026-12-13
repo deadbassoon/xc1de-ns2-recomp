@@ -52,8 +52,7 @@ bool init(const InitOptions& opt) {
     NXLOG_I("config", "file: '%s'", config_file_path().c_str());
     {
         const std::string lang = config_get_str("system", "language", "<none>");
-        const char* env = std::getenv("NXRT_SYSTEM_LANGUAGE");
-        NXLOG_I("config", "[system] language = '%s', NXRT_SYSTEM_LANGUAGE = '%s'", lang.c_str(), env ? env : "<unset>");
+        NXLOG_I("config", "[system] language = '%s' (%s)", lang.c_str(), config_source("system", "language"));
     }
     if (opt.load_symbols) {
         const size_t n = symbols_load_map();

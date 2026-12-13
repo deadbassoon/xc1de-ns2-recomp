@@ -47,6 +47,7 @@
 #include <thread>
 #include <vector>
 
+#include "film_debug.h"
 #include "nxrt/abi.h"
 #include "nxrt/config.h"
 #include "nxrt/dispatch.h"
@@ -216,13 +217,9 @@ uint64_t nv12_storage(uint32_t w, uint32_t h) {
     return static_cast<uint64_t>(w) * h + static_cast<uint64_t>(w) * h / 2;
 }
 
-// NXRT_FILM_TRACE=1: the first 200 nn::codec calls in the order the client makes them, with the arguments that matter. The SDK
+// [media] film_trace (diagnostic key, film_debug.h): the first 200 nn::codec calls in the order the client makes them, with the arguments that matter. The SDK
 // library's own protocol (dm/host/hle_codec_video.c in the NX profile) is the reference for SDK 20/22; this game's movie module
 // is SDK 3.0.1 and its client may ask differently, so the sequence is what we have to match (2026-11-21).
-bool film_trace_on() {
-    static const bool on = std::getenv("NXRT_FILM_TRACE") != nullptr;
-    return on;
-}
 std::atomic<int> g_signals_owed{0};   // signals the decoder workers owe; svc.cpp drains them on any guest call
 // True between CreateDecoder and Finalize: lets the NVN side log the textures that appear while a film is running, with their
 // storage addresses, so the frame buffer the client reads into can be matched against them (2026-11-21).
@@ -1011,9 +1008,6 @@ void read_nv12(::Ctx* c) {
 
     const std::vector<uint8_t>& nv12 = p->imgs[image_index];
     film_range_note(reinterpret_cast<uint64_t>(ydst), static_cast<uint64_t>(h) * ystride * 3 / 2);
-    // NXRT_FILM_HASH=1: a numeric fingerprint of every read, sampled over the luma plane. Numbers in the log answer "does the
-    // picture the player reads change" without comparing images: same hash twice means the same picture came out (2026-11-21).
-    static const bool read_hash = std::getenv("NXRT_FILM_HASH") != nullptr;
     const size_t pw = p->w, ph = p->h;
     const size_t cw = x0 < pw ? std::min<size_t>(w, pw - x0) : 0;
     for (size_t y = 0; y < h && y0 + y < ph; y++) {
