@@ -1123,6 +1123,17 @@ inline float grass_allowed(float want, bool *held = nullptr) {
     return h ? 1.f : want;
 }
 
+// Guest memory that may be unmapped at any moment (an area unloads on another thread): ReadProcessMemory / WriteProcessMemory fail
+// instead of faulting. (A plain load inside __try is not enough: clang-cl without /EHa does not cover an inlined load.)
+inline bool guest_read(uint64_t a, void *out, size_t n) {
+    SIZE_T got = 0;
+    return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<LPCVOID>(a), out, n, &got) && got == n;
+}
+inline bool guest_write(uint64_t a, const void *in, size_t n) {
+    SIZE_T put = 0;
+    return WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<LPVOID>(a), in, n, &put) && put == n;
+}
+
 inline uint32_t chunk_u32(const uint8_t *d, uint64_t o) { uint32_t v; std::memcpy(&v, d + o, 4); return v; }
 inline float chunk_f32(const uint8_t *d, uint64_t o) { float v; std::memcpy(&v, d + o, 4); return v; }
 inline void chunk_put(uint8_t *d, uint64_t o, float v) { std::memcpy(d + o, &v, 4); }
@@ -1198,13 +1209,19 @@ inline bool grass_fine_cells(const FoliageChunk &c, uint64_t i, float r, int bia
     return lv >= 6 && r >= kGrassFineRadius;
 }
 
-// Writes factor f into the chunk. live: a group whose cell function would change stays on its side of the line (*held counts them).
-inline void foliage_write(FoliageChunk &c, float f, bool live, int *layers_changed, int *groups_changed, int *held) {
+// Writes factor f into the chunk. live: a group whose cell function would change stays on its side of the line (*held counts them),
+// and the buffer is written through guest_write (false: it went away meanwhile).
+inline bool foliage_write(FoliageChunk &c, float f, bool live, int *layers_changed, int *groups_changed, int *held) {
     auto *d = reinterpret_cast<uint8_t *>(c.dest);
+    bool ok = true;
+    const auto put = [&](uint64_t o, float v) {
+        if (live) ok = guest_write(c.dest + o, &v, 4) && ok;
+        else chunk_put(d, o, v);
+    };
     const int bias = live ? grass_level_bias() : 0;
     for (uint64_t i = 0; i < c.lay.layers; ++i) {
         const float v = grass_layer(c.layer0[i], f);
-        if (v != c.layer_now[i]) chunk_put(d, c.lay.t + 0x20 + 0x18 * i + 0xc, v), c.layer_now[i] = v, ++*layers_changed;
+        if (v != c.layer_now[i]) put(c.lay.t + 0x20 + 0x18 * i + 0xc, v), c.layer_now[i] = v, ++*layers_changed;
     }
     for (uint64_t i = 0; i < c.lay.groups; ++i) {
         float r = grass_radius(c.radius0[i], f);
@@ -1213,15 +1230,17 @@ inline void foliage_write(FoliageChunk &c, float f, bool live, int *layers_chang
             r = cur >= kGrassFineRadius ? kGrassFineRadius : std::nextafter(kGrassFineRadius, 0.f);
             ++*held;
         }
-        if (r != cur) chunk_put(d, c.lay.recs + 12 * i + 8, r), c.radius_now[i] = r, ++*groups_changed;
+        if (r != cur) put(c.lay.recs + 12 * i + 8, r), c.radius_now[i] = r, ++*groups_changed;
     }
     c.factor = f;
+    return ok;
 }
 
 // Still the buffer of that chunk, as written last (not unloaded, nothing else decompressed or written into it)?
 inline bool foliage_intact(const FoliageChunk &c) {
-    if (!nxrt::mem::is_mapped(c.dest, c.size)) return false;
-    const auto *d = reinterpret_cast<const uint8_t *>(c.dest);
+    std::vector<uint8_t> copy(static_cast<size_t>(c.size));
+    if (!guest_read(c.dest, copy.data(), copy.size())) return false;
+    const uint8_t *d = copy.data();
     FoliageLayout l;
     if (!foliage_layout(d, c.size, &l) || !(l == c.lay)) return false;
     for (uint64_t i = 0; i < c.lay.layers; ++i)
@@ -1280,7 +1299,12 @@ inline void grass_apply_live() {
         }
         const float from = it->factor;
         int lc = 0, gc = 0, held = 0;
-        foliage_write(*it, f, true, &lc, &gc, &held);
+        if (!foliage_write(*it, f, true, &lc, &gc, &held)) {
+            NXLOG_W("xc1de", "graphics: grass: %s at 0x%llx went away while it was written: dropped", it->name.c_str(),
+                    static_cast<unsigned long long>(it->dest));
+            it = g_fol.erase(it);
+            continue;
+        }
         NXLOG_I("xc1de", "graphics: grass: %s: x%.2g -> x%.2g live: %d grid radius(es), %d fade distance(s) changed, level bias %d%s",
                 it->name.c_str(), static_cast<double>(from), static_cast<double>(f), gc, lc, grass_level_bias(),
                 held ? " (some groups held at radius 40 until the next area load: their cell size would change)" : "");
@@ -1339,6 +1363,7 @@ inline int chunk_hook(::Ctx *c, uint64_t, void *) {
 // block [X+0x7140], 0x3a5a20 bytes); fn 0x6a2fc0 / 0x6a3ba0 / 0x6a46e0 drop the rest of a group's cells and rebuild it the next
 // frame when it is empty (0x6a3538 / 0x6a3550 -> 0x6a3b10). Sampled every millisecond; once a second: how often it was empty, the
 // fewest and most free nodes counted, and each loaded chunk's radii. (Hooks on those functions would need new sites and a re-lift.)
+inline bool probe_read8(uint64_t a, uint64_t *v) { return guest_read(a, v, 8); }   // X goes with its area
 struct GrassProbe {
     uint64_t x = 0, x0 = 0, samples = 0, empty = 0, walks = 0;
     int min_free = -1, max_free = -1;
@@ -1349,19 +1374,19 @@ inline void grass_probe_tick(GrassProbe &p) {
     const uint64_t x = xc1de_fx_arena::last_x();
     if (x != p.x) {
         p.x = x;
-        p.x0 = x && nxrt::mem::is_mapped(x, 0x7148) ? fade_u64(x + 0x7140) : 0;
-        if (p.x0 && !nxrt::mem::is_mapped(p.x0, kX0Size)) p.x0 = 0;
+        if (!x || !probe_read8(x + 0x7140, &p.x0)) p.x0 = 0;
     }
-    if (!p.x0) return;
     uint64_t head = 0;
-    std::memcpy(&head, reinterpret_cast<const void *>(p.x + 0x120), 8);
+    if (!p.x0 || !probe_read8(p.x + 0x120, &head)) {
+        p.x = 0;   // gone: look again at the next sample
+        return;
+    }
     ++p.samples;
     if (!head) ++p.empty;
     if (p.samples % 100 == 1) {   // count the free nodes now and then
         int n = 0;
         for (uint64_t b = head; b && n < 100000; ++n) {
-            if (b < p.x0 || b + 0x30 > p.x0 + kX0Size) { n = -1; break; }   // outside X's block: not the list it should be
-            std::memcpy(&b, reinterpret_cast<const void *>(b + 0x28), 8);
+            if (b < p.x0 || b + 0x30 > p.x0 + kX0Size || !probe_read8(b + 0x28, &b)) { n = -1; break; }   // not the list it should be
         }
         if (n >= 0) {
             p.min_free = p.min_free < 0 ? n : (std::min)(p.min_free, n);

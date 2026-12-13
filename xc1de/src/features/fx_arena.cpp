@@ -38,10 +38,10 @@
 //  4. At every frame begin, before any block is handed out or counted, a free block that any X seen still points into is kept out
 //     for good (kKept), so handing out (rule 2) and counting (rule 5) see the same blocks. An X whose base is neither the game's nor
 //     ours is left alone, and so is the block it points into.
-//  5. enlarged() (features/gfx_ns2.cpp raises a loaded area's grass only while it holds) = armed, all kPool blocks reserved at install,
+//  5. enlarged() (features/gfx_ns2.cpp raises grass, as an area loads or live, only while it holds) = armed, all kPool blocks reserved at install,
 //     a block ready for the next X (rule 2's first choice), and no X drawn on the game's arena within the last kStaleFrames frame
-//     begins (a deleted X stops being drawn, so it cannot hold grass down for the rest of the session). An area keeps the grass it
-//     was loaded with; the pool and the fallback of rule 2 keep each later X off the game's arena.
+//     begins (a deleted X stops being drawn, so it cannot hold grass down for the rest of the session). Grass once raised stays
+//     raised; the pool and the fallback of rule 2 keep each later X off the game's arena.
 //
 // Hook: main+0x653c10 (ldr x0, [x0, #0x10]; b main+0x67a040) is the vtable method the frame's renderer list calls through a
 // pointer (main+0x99c658); main+0x67a040 begins the frame (f_710067a1f0: X = [[x0+0x88]+0x20], reset) and draws the lists. It is
@@ -300,8 +300,8 @@ void frame_begin(uint64_t ctx, uint64_t x) {
                 static_cast<unsigned long long>(g_blocks[nb].size / 1024), static_cast<unsigned long long>(nb), kGameArenaSize / 1024);
     } else if (game && g_size && g_on_game_lines < 5) {
         ++g_on_game_lines;
-        NXLOG_W(kTag, "fx arena: no block for X 0x%llx: it draws on the game's %u KiB arena this frame (grass is not raised in areas "
-                "loaded meanwhile)", static_cast<unsigned long long>(x), kGameArenaSize / 1024);
+        NXLOG_W(kTag, "fx arena: no block for X 0x%llx: it draws on the game's %u KiB arena this frame (grass is not "
+                "raised meanwhile)", static_cast<unsigned long long>(x), kGameArenaSize / 1024);
     }
     publish();
 }

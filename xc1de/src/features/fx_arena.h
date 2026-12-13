@@ -15,7 +15,7 @@ bool armed();
 
 // True while grass above the console's may be loaded (rule 5 in fx_arena.cpp): armed, the whole block pool reserved at install, a block
 // ready for the next X, and no X drawing on the game's 128 KiB arena. Any thread; it changes at the effect renderer's frame begins.
-// features/gfx_ns2.cpp raises the grass of a map area only while it holds (an area keeps the grass it was loaded with).
+// features/gfx_ns2.cpp raises grass (as an area loads, or live) only while it holds, and checks again when it changes.
 bool enlarged();
 
 // The render object X of the latest frame begin (0 before the first). It also holds the grass grid's cell pool ([X+0x120]):

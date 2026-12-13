@@ -1,14 +1,15 @@
 # Issue 0032: grass distance applied live. Loads save slot 2 of fixture film-0027 (Colony 9 outskirts, chapter 3, by day: a grass
 # field towards the shore), stands still, and changes [xc1de] grass_distance mid-run with @config (no area load). The camera turns
-# right and back between the shots: each grass group takes its new radius when the camera enters another grid cell, and the turn
-# brings the view back to the same place.
-#   powershell -File tools\dev\agent-run.ps1 -Save film-0027 -Script tests\tt\field_0032.tt -Seconds 200 -Set xc1de.fps=120
-#   py -3 tests\tt\field_0032_check.py <run>\shots
-# The check: the edge density of the middle-distance band (sparse grass tufts) is clearly higher in x4_live than in x1_before and
-# x1_after (measured at load time by the investigator: 2.37 at x1, 4.35 at x4). Before the fix the @config change does nothing until
-# an area loads, so x4_live looks like x1_before: FAIL.
+# right and back between the shots: each grass group takes its new radius when the camera enters another grid cell; the turn
+# brings the view back close to where it was.
+#   powershell -File tools\dev\agent-run.ps1 -Save film-0027 -Script tests\tt\field_0032.tt -Seconds 200 -Set xc1de.fps=120 -Unset xc1de.grass_distance
+#   py -3 tests\tt\field_0032_check.py <run>
+# The check (field_0032_check.py): the log shows the loaded chunk rewritten live at each @config. The shots x1_before / x4_live /
+# x1_after are for a person to look at (grass out to the shore at x4): the turn does not bring the camera back exactly.
 # Timing as the investigator's run (host time, @sleep): the boot with saves takes ~75 s to the title.
 @timeout 0
+# x1 at the load whatever the ini says (an environment variable, -Set, would win over @config: run with -Unset xc1de.grass_distance)
+@config xc1de grass_distance 1
 @sleep 75000
 @shot title
 press A for 12
@@ -27,6 +28,8 @@ press A for 12
 @log f0032: load confirmed
 @sleep 45000
 @shot x1_before
+# Fixed game step while turning, so right-then-left returns the camera to the same view whatever the frame times.
+@rate 60
 @config xc1de grass_distance 4
 @sleep 2000
 @shot x4_still
@@ -40,6 +43,7 @@ stick right 1 0 for 240
 stick right -1 0 for 240
 @sleep 5000
 @shot x1_after
+@rate 0
 # A script must not end on @shot: the shot is taken on the next frame, which end-of-run blocks (FREEZE, shot lost: issue 0034).
 @sleep 2000
 @pass

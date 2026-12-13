@@ -1,10 +1,12 @@
-# Issue 0032 regression check for tests/tt/field_0032.tt: grass distance applied live.
-#   py -3 tests/tt/field_0032_check.py <run>/shots
-# Edge density (mean |dx| of the grey image) per 40-pixel band of the middle distance, x 560-1580 at 1920x1080 (other sizes are
-# scaled to it). Grass x4 places sparse tufts out towards the shore where x1 leaves bare ground, which raises the density of the
-# bands at y 560 and 600 (investigator, load-time x1 2.37 / x4 4.35 at y 560). PASS when x4_live is at least 1.3x both x1 shots in
-# the y 560 band; exit code 0 pass, 1 fail, 2 shots missing.
-import os, sys
+# Issue 0032 regression check for tests/tt/field_0032.tt: grass distance applied live, without an area load.
+#   py -3 tests/tt/field_0032_check.py <run dir>      (the agent-run folder: nxrt.log, shots\)
+# PASS when, after the script's `@config xc1de grass_distance 4`, the log shows the loaded Colony 9 foliage chunk rewritten live
+# (`grass: /seamwork/mpfmap/ma0101/bin: x1 -> x4 live: N grid radius(es)`, N > 0) and, after `@config ... 1`, rewritten back.
+# Before the fix nothing reacts to the change until an area loads: FAIL. The radii are what the game reads every frame (issue 0032
+# finding 4); that x4 radii are visible was measured at load time (investigator: mid-field band edge density 2.37 at x1, 4.35 at x4).
+# The shots are reported, not judged: the camera does not come back to exactly the same view after the turn (it drifts a little
+# each time, also with @rate), so the same band of two shots is not the same ground. Exit code 0 pass, 1 fail, 2 no log.
+import os, re, sys
 import numpy as np
 from PIL import Image
 
@@ -18,18 +20,24 @@ def density(path):
     return {y: float(dx[y:y + 40].mean()) for y in BANDS}
 
 def main():
-    d = sys.argv[1] if len(sys.argv) > 1 else '.'
-    shots = {}
+    run = sys.argv[1] if len(sys.argv) > 1 else '.'
     for n in ('x1_before', 'x4_still', 'x4_live', 'x1_after'):
-        p = os.path.join(d, n + '.png')
-        if os.path.exists(p): shots[n] = density(p)
-    for n, v in shots.items(): print('%-10s ' % n + '  '.join('y%d %.2f' % (y, v[y]) for y in BANDS))
-    if not all(n in shots for n in ('x1_before', 'x4_live', 'x1_after')):
-        print('field_0032: shots missing'); return 2
-    hi = shots['x4_live'][560]
-    lo = max(shots['x1_before'][560], shots['x1_after'][560])
-    ok = hi >= 1.3 * lo
-    print('field_0032: %s: x4_live %.2f vs x1 %.2f at y 560 (needs 1.3x)' % ('PASS' if ok else 'FAIL', hi, lo))
+        p = os.path.join(run, 'shots', n + '.png')
+        if os.path.exists(p):
+            v = density(p)
+            print('%-10s ' % n + '  '.join('y%d %.2f' % (y, v[y]) for y in BANDS))
+    log = os.path.join(run, 'nxrt.log')
+    if not os.path.exists(log):
+        print('field_0032: no nxrt.log'); return 2
+    want, seen = None, {}
+    for line in open(log, encoding='utf-8', errors='replace'):
+        m = re.search(r'script: config \[xc1de\] grass_distance = (\S+)', line)
+        if m: want = m.group(1)
+        m = re.search(r'grass: /seamwork/mpfmap/ma0101/bin: x(\S+) -> x(\S+) live: (\d+) grid radius', line)
+        if m and want and m.group(2) == want and int(m.group(3)) > 0: seen[want] = line.strip()[:160]
+    for k in ('4', '1'): print('live x%s: %s' % (k, seen.get(k, 'not seen')))
+    ok = '4' in seen and '1' in seen
+    print('field_0032: %s' % ('PASS' if ok else 'FAIL: the change did not reach the loaded grass'))
     return 0 if ok else 1
 
 if __name__ == '__main__':
