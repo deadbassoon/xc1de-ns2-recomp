@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "nxrt/config.h"
+#include "nxrt/config_value.h"
 #include "nxrt/ftrace.h"
 #include "nxrt/gfx.h"
 #include "nxrt/log.h"
@@ -801,6 +802,7 @@ bool Renderer::begin_frame(FrameInfo* out) {
     return true;
 }
 
+static const DebugFlag g_log_fps{"gfx", "log_fps"};   // live
 void Renderer::end_frame(SubmitPrefix* prefix) {
     Impl& s = *impl_;
     if (!s.in_frame) return;
@@ -989,9 +991,8 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
     s.st.frames++;
     s.frame_number++;
     {   // [gfx] log_fps = 1: one line per second with the presented frame rate and the GPU time of the present command buffer (output pass, FSR 1)
-        static const bool log_fps = config_get_bool("gfx", "log_fps", false);
         static uint64_t last_ns = 0, last_frames = 0;
-        if (log_fps) {
+        if (g_log_fps) {
             const uint64_t now = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
             if (now - last_ns >= 1000000000ull) {
                 if (last_ns) NXLOG_I(kTag, "fps %.1f, present pass GPU %.3f ms avg", static_cast<double>(s.st.frames - last_frames) * 1e9 / static_cast<double>(now - last_ns), s.st.gpu_ms_avg);

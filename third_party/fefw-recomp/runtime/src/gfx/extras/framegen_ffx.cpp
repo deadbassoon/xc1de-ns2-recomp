@@ -16,6 +16,7 @@
 #include "extras/framegen.h"
 #include "extras/temporal.h"   // temporal_ffx_available(): the upscaler half of the same SDK release
 #include "nxrt/config.h"
+#include "nxrt/config_value.h"
 #include "nxrt/diag.h"
 #include "nxrt/gfx.h"
 #include "nxrt/log.h"
@@ -306,14 +307,13 @@ ffxReturnCode_t compose(ffxCallbackDescFrameGenerationPresent* d, void*) {
     return FFX_API_RETURN_OK;
 }
 
-int64_t dump_every() {
-    static const int64_t v = config_get_int("dlss", "frame_gen_dump_every", 0);
-    return v;
-}
+static const ConfigValue<int64_t> g_frame_gen_dump_every{"dlss", "frame_gen_dump_every", 0};   // live
+int64_t dump_every() { return g_frame_gen_dump_every; }
 
 // Render thread: arm a dump every N frames (4 at most), write the PNGs once the frames are surely done.
 void dump_tick(Ffx& f, VkExtent2D bb, VkFormat fmt) {
-    if (dump_every() <= 0) return;
+    const int64_t every = dump_every();   // once: a live key can change between two reads
+    if (every <= 0) return;
     const int k = f.next.load();
     if (k == 3 && f.frame_id - f.armed_at > 12) {
         for (int i = 0; i < 3; ++i) {
@@ -355,7 +355,7 @@ void dump_tick(Ffx& f, VkExtent2D bb, VkFormat fmt) {
         f.next.store(-1);
         ++f.dumps;
     }
-    if (k == -1 && f.dumps < 4 && f.frame_id % static_cast<uint64_t>(dump_every()) == 0) {
+    if (k == -1 && f.dumps < 4 && f.frame_id % static_cast<uint64_t>(every) == 0) {
         const VkDeviceSize size = static_cast<VkDeviceSize>(bb.width) * bb.height * 4;
         for (Ffx::Slot& sl : f.slot) {
             if (sl.buf.buffer && sl.buf.size >= size) continue;
