@@ -122,7 +122,7 @@ belongs to the 3D set" (0022's fix 2), if 0022's Verify still shows a pulse.
     (upstream's `locked_scene_*` checks updated from 1280x722 to 1276x720 with the reason). Outputs: worktree
     work/0031/texgpu-before.txt, texgpu-after.txt.
   - `dlss_mode` (new, tests/gfx/test_dlss_mode.cpp): range, keep, pick, and a rung sequence (3840x2160 / 3828x2160 / 1920x1080 x 50)
-    re-creates at most once; the old sequence (3840x2167 / 1920x1080) re-creates 99 times. **4 of 4 pass** (work/0031/dlss-after.txt).
+    re-creates at most once; the old sequence (3840x2167 / 1920x1080) re-creates 99 times; the unheld memo (review 3). **8 of 8 pass** (first version 4 of 4: work/0031/dlss-after.txt).
 - In game, DLSS on in the sandbox (Streamline linked by agent-run), 120 fps, install's nxrt.ini (render_quality native, 2160p output,
   shadow_scale 4), one run per variant; next = next @ bf09733 (the installed DLL), fixed = feature/next-perf @ 56e980e:
   - perf_rotate.tt (film-0027, Colony 9 `ma0101` loaded, presents 116/s): next `F:\Games\XB\work\sandbox\n31-base\runs\20261213-102548`:
@@ -172,3 +172,19 @@ None in the game. Tooling: agent-run links Streamline into the sandbox (kept: pr
      no range known), temporal_dlss keeps the widened range, so the search (5 GetOptimalSettings + watchdog) runs once per size class, and logs
      "input ... is outside the range of mode ..." once at W (no longer hidden by same_out). Test `widen_keeps_an_input_no_range_holds`.
   Proof: dlss_mode unit group 6 of 6, build ok, check.ps1 ok. No game run: with a range that holds the input (default/K, Quality at 3828) the mode lines are unchanged.
+- 2026-12-13 12:10: xc1de-feature, review round 3 of 4e9de46..c9f4987 (4 findings, all in the widening): widening removed (main session's decision).
+  `dlss_mode::widen` -> one-entry `dlss_mode::Unheld` memo + `remember()`: after a search whose picked range does not hold the input and whose
+  range was known (DLAA's output range, or a candidate with optimal settings: `pick >= 0`), remember {output, input, mode, real range}; the same
+  exact size at the same output keeps that mode without a search (switching back to it if another search changed the mode meanwhile); any other
+  size searches. No memo when no candidate was known (transient GetOptimalSettings failure: next frame searches again, as upstream). The W line
+  "input ... outside the range of mode ...: kept while it repeats" is logged once per new memo entry. `range_` is always the mode's real range,
+  so `lm_ok` (live preset path and mode choice) and the keep test never see a stretched range; `set_dlaa` clears the memo. Pick rule, upscale gate,
+  `lm_allowed` and its doc text unchanged. Commit e6afe4a.
+  Tests: `widen_keeps_an_input_no_range_holds` removed; new `unheld_input_is_memoed_for_the_same_size_only` (same size: 1 search in 20 frames, another
+  size: a second search, two unheld sizes alternating: a search each, 0 re-creates, memo range is the real one), `unheld_input_not_memoed_when_no_range_is_known`
+  (10 frames, 10 searches), `unheld_dlaa_input_is_memoed` (3840x2167 at 2160p: 1 search); `rung_changes_do_not_recreate` adds starts on 1920x1080 and
+  the 3828x2160 / 1920x1080 alternation from either start (<= 1 re-create). Simulator `play()` follows temporal_dlss.cpp (keep / memo / pick / remember).
+  Proof: dlss_mode unit group **8 of 8 pass** (work/0031/ut.cmd with tests\gfx\test_dlss_mode.cpp); build-dll ok; check.ps1 ok. perf_rotate
+  (film-0027, DLSS, 120 fps) `F:\Games\XB\work\sandbox\n31-fixed\runs\20261213-110414`: PASS, errors 0, **2 mode lines** (DLAA at boot -> Quality at
+  3828x2160), 0 x 3840x2167, no out-of-range W line; measured window 114.8 fps, 1% low 72.5, worst 16.6 ms, 0 over 2x. (agent-run's header says
+  c9f4987: the DLL was built from the working tree just before the commit, same code as e6afe4a.)
