@@ -13,6 +13,8 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 #include "menu_mouse.h"
 #include "play_display.h"
@@ -72,8 +74,25 @@ enum : unsigned {
     kDisplayOptQuality = 1u << 4,    // [display] quality_preset, view_distance (the game's quality hooks; GamePlay::quality_preset)
 };
 
+// One of the game's own options on the F1 page's Graphics tab (GamePlay::graphics_options): a choice stored as one key of the
+// player's nxrt.ini (the file the launcher writes too), drawn and saved by the base page. values[0] is the game's own state.
+struct GameOption {
+    const char* id;                          // unique row id
+    const char* section;                     // nxrt.ini section and key the value is stored in
+    const char* key;
+    const char* label_zh;
+    const char* label_en;
+    const char* hint_zh;
+    const char* hint_en;
+    const char* const* values;               // the ini values, count of them
+    const char* const* names_zh;             // what the row shows for each value
+    const char* const* names_en;
+    int count;
+    bool live;                               // true: GamePlay::option_saved applies it at once; false: it applies at the next start
+};
+
 struct GamePlay {
-    unsigned display_options = 0;    // kDisplayOpt* bits: which of the options above the game's display hooks apply (0: none)
+    unsigned display_options = 0;   // kDisplayOpt* bits: which of the options above the game's display hooks apply (0: none)
     uint64_t frame_update = 0;       // entry hook site (offset in main): once per rendered frame, on the main thread; 0 = play mode is never pumped
     // Before the frame-boundary hook is added: hooks that do not need the host (display options, the tone curve). window_w/h: the client size.
     void (*install_render)(uint64_t base, const DisplaySettings& d, int window_w, int window_h) = nullptr;
@@ -104,8 +123,28 @@ struct GamePlay {
     // The game's own F1 menu, in place of the base settings page (draw_settings_page) and the Diagnostics window: called every visible frame
     // on the presenting thread inside the overlay's ImGui frame (Overlay::set_menu); it opens its own window. nullptr = the base page.
     void (*settings_menu)(UiHost& host, gfx::Overlay& overlay) = nullptr;
+    // F1 page, Graphics tab: the game's own options under one heading, after the base rows. "Apply & Save" writes each changed one to
+    // nxrt.ini (config_write) and then calls option_saved with it, on the UI thread; option_saved applies the live ones.
+    const char* options_title_zh = nullptr;
+    const char* options_title_en = nullptr;
+    const GameOption* graphics_options = nullptr;
+    int graphics_option_count = 0;
+    void (*option_saved)(const GameOption& o, const char* value) = nullptr;
 };
 
 const GamePlay* game_play();         // the registered game's table, or nullptr
+
+// The game's Graphics options as the F1 page keeps them (play_ui.cpp). The stored choice of `o`: its index in o.values, read from the
+// ini; on/off spelled as config_get_bool accepts them ("1", "true", "yes" ...) count as one value; 0 for a value the row does not offer.
+int game_option_index(const GameOption& o);
+// The same, -1 for a value the row does not offer (draw_distance = 2.5): the F1 page keeps it as the saved choice so that any pick, the
+// first row and Defaults included, differs from it and is written.
+int game_option_saved_index(const GameOption& o);
+// "Apply & Save": each option the player picked or Defaults reset (touched) whose shown choice differs from the saved one is written to
+// the ini (config_write); then saved takes it, touched clears and gp.option_saved is called with it. An untouched row is never written,
+// so a stored value no row offers survives a save of other changes. False, with the first error in *err, when one could not be written
+// (it stays unsaved and touched).
+bool save_game_options(const GamePlay& gp, const std::vector<int>& shown, std::vector<int>& saved, std::vector<bool>& touched,
+                       std::string* err);
 
 }  // namespace nxrt::play
