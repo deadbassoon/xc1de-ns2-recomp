@@ -51,3 +51,7 @@ tools/.venv/
 *.orig
 __pycache__/
 *.pyc
+
+# ---- Claude Code: per-session worktrees and personal settings ----
+.claude/worktrees/
+.claude/settings.local.json

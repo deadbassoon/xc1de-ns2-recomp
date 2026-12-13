@@ -1,0 +1,52 @@
+---
+id: 0011
+title: Save-slot pictures and textures sometimes garble
+type: bug
+status: triaged
+severity: S2
+area: gfx
+found_in: dev@2b8dbda
+branch: feature/xc1de-tex-garble
+plan: docs/plans/xc1de-tex-garble.md
+reports: []
+soak: 3 sessions
+---
+
+## Summary
+Save-slot pictures on the save/load screen sometimes show random colours and noise (sometimes only the top part; the
+bottom rows are right). Rarely, a model's clothes texture garbles for a moment (seen at 120 fps in a cutscene and in
+town). The diagnostic trace is merged into dev; the cause is unknown. Details: the plan.
+
+## Repro
+1. Load and save a few times (after loads, after autosaves), open the save/load screen: now and then a picture garbles.
+No reliable repro.
+
+## Expected / Actual
+- Expected: the pictures as saved (the `.tmb` files decode cleanly: 320x180 RGB).
+- Actual: noise in what the screen draws.
+
+## Evidence
+Plan "What is known": the game's GPU pools are MapPhysicalMemory alias pages, CPU cached; the runtime learns of CPU
+writes only from flush calls. The picture pattern fits an upload taken while the game was still writing.
+
+## Root cause
+Unknown. Leading guess: a CPU write the runtime is never told about (no flush, or a flush of another range).
+
+## Fix
+
+## Regression check
+To decide with the cause: a unit test of the write-tracking path, and/or a testtools scenario opening the load screen
+N times with a pixel check of the slot pictures.
+
+## Diagnostics added
+- `[nvn] trace_tex_size = 320x180,240x180,256x144`: `nvn.tev` lines per texture of those sizes (init, CPU writes,
+  upload path, hash), and a Warning "its memory changed since the upload with no write reported" at use (debug key).
+- `[nvn] trace_tex_heal = 1`: re-upload such a texture (stopgap test; debug key).
+
+## Verify steps
+1. With debug mode and the trace on, open the save/load screen after loads and autosaves until a picture garbles; note
+   the time (or press Report once 0006 exists).
+
+## History
+- 2026-12-09: plan opened on feature/xc1de-tex-garble; diagnostic merged into dev (WIP)
+- 2026-12-11 10:50: converted to an issue (triaged); next action: needs-info (a garbled picture with the trace on)

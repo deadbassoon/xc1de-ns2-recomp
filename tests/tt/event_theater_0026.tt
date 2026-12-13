@@ -1,0 +1,42 @@
+# Issue 0026: Event Theater > main story > chapter 1 > second entry, from the title screen. Without saves (the sandbox) the list
+# holds only the new-game opening cutscene, which this plays (it overflows the effect arena too); with a save fixture
+# (-Save <fixture>) the list is longer: the scene of the crash report (effects ev01040100_*) may need another path.
+#   powershell -File tools\dev\agent-run.ps1 -DebugMode -Script tests\tt\event_theater_0026.tt -Seconds 420 -Set xc1de.fps=120,xc1de.fx_arena_probe=1
+# Before the fix (add xc1de.fx_arena_kb=0): "fx arena overflow" W lines (or the crash). After: no "fx arena overflow" / "fx arena
+# full" lines; the probe's "run peak" stays below the arena size.
+# Waits are host time (@sleep): menus and loads run on the host clock.
+@timeout 0
+@sleep 45000
+@shot title
+press A
+@sleep 6000
+@shot menu
+press DOWN
+@sleep 800
+press DOWN
+@sleep 800
+@shot menu_event_theater
+press A
+@sleep 4000
+@shot theater
+press A
+@sleep 3000
+@shot main_story
+press A
+@sleep 3000
+@shot chapter1
+press DOWN
+@sleep 800
+@shot chapter1_pick
+press A
+@sleep 60000
+@shot cutscene_60s
+@sleep 60000
+@shot cutscene_120s
+@sleep 60000
+@shot cutscene_180s
+@sleep 60000
+@shot cutscene_240s
+@sleep 60000
+@shot cutscene_300s
+@pass

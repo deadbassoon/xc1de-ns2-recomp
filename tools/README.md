@@ -3,6 +3,24 @@
 Reusable build, setup and shader tools. One-off scripts from a single investigation belong in the (git-ignored)
 `work\` tree. Scripts resolve their paths relative to themselves, so the directory can be copied elsewhere.
 
+## dev/ (the development loop: see [CLAUDE.md](../CLAUDE.md))
+
+| file | what |
+|---|---|
+| `new-worktree.ps1 <topic>` | `feature/<topic>` branch + worktree under `.claude\worktrees\`, ASTC sources copied in, plan stub |
+| `build-dll.ps1` | `xc1de_rt.dll` + `.map` into `<root>\build\rt`, `build-info.txt` beside it (branch, commit) |
+| `agent-run.ps1` | a timed game run of a build from a sandbox (`F:\Games\XB\work\sandbox\<topic>\`), PASS/FAIL summary |
+| `install.ps1` | a build into the install, manifest check, `INSTALLED.txt`, verify queue |
+| `issue.ps1` | the issue tracker over `docs/issues/` ([docs/ISSUES.md](../docs/ISSUES.md)) |
+| `uicap/capture.cmd`, `uicap/uicap.py` | screen clip (ffmpeg ddagrab) and its cadence / slow-motion analysis |
+| `common.ps1` | helpers the scripts share |
+
+## ci/
+
+| file | what |
+|---|---|
+| `check.ps1` | conventions check before a merge into dev ([docs/DIAGNOSTICS.md](../docs/DIAGNOSTICS.md)); `allow-*.txt` are its shrinking baselines |
+
 ## setup/
 
 | file | what |

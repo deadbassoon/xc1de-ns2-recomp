@@ -1,0 +1,34 @@
+# Issue 0005: the dev panel strip. Run in debug mode (2560x1440 window: the click positions assume it):
+#   powershell -File tools\dev\agent-run.ps1 -DebugMode -Script tests\tt\dev_panel_strip.tt -Seconds 120
+# Checks (by hand, on the run folder): strip_on.png shows the translucent strip at the right edge and the picture beside it is
+# undimmed; strip_keys.png the same with its Debug keys section opened by a click; strip_off.png no strip; f1_display.png and
+# f1_graphics.png the F1 page as before. The log has "dev panel shown" / "dev panel hidden", "mouse camera off" while the strip is up,
+# and the frame count keeps rising (the game is not paused by the strip). A shot is written a little after its step: each is followed
+# by a wait so the next step does not land in it.
+@timeout 0
+1800
+key F3
+120
+@shot strip_on
+300
+keydown mpos 2278 685
+key Mouse1
+120
+@shot strip_keys
+300
+key F3
+120
+@shot strip_off
+300
+key F1
+120
+@shot f1_display
+300
+keydown mpos 818 253
+key Mouse1
+120
+@shot f1_graphics
+300
+key F1
+120
+@pass
