@@ -168,7 +168,10 @@ render_quality):
    - Either way the game's explicit "force lowest rung" flag renderer+0x3944 (API 0x6564d0) still wins in apply
      (0x65c354); that is the game's own request for a scene, so leave it. Log once when it is seen set, to learn whether it
      is ever used.
-2. **Default.** `dynamic_res = off` should be the default whenever the 3D size is locked (render_quality != console): rungs 0-3
+2. **Default: decided by the user (2026-12-13): `[xc1de] dynamic_res = auto`** (values `auto | off | console`): hold the top
+   rung whenever `[upscale] render_quality` is not `console`; `console` leaves the game's ladder alone; `off` always holds.
+   Implemented as one value in one place (`dynres.cpp` install). Original proposal text follows:
+   `dynamic_res = off` should be the default whenever the 3D size is locked (render_quality != console): rungs 0-3
    already render at the top size there, so the ladder only ever adds the 960x540 dip. `console` keeps the game's behaviour
    for render_quality console. Decide with the user; the keys.tsv row (l.523) and the F1 / launcher hint need the new meaning.
 3. Optional, upstream runtime (separate issue, larger): answer TIMESTAMP reports with GPU time (vkCmdWriteTimestamp per
