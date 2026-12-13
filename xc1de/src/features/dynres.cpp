@@ -2,14 +2,16 @@
 // The game's dynamic-resolution controller, held at its top rung (issue 0035).
 //
 // The controller D is a 0x48-byte object at [renderer+0x9d8], renderer = [main+0xc0fd10]. Its update (main+0x65c520, once a frame,
-// direct call from main+0x67806c) measures a load % from the GPU frame timer and steps the level (D+0x38, 0 = top) down after 3
-// frames at 84 % or more. On PC that timer is the runtime's replay-thread clock against a 120 fps budget, so it steps down at
+// a direct call from main+0x67806c) measures a load % (the meter, main+0x9790d0) and steps the level (D+0x38, 0 = top) down after 3
+// frames at 84 % or more. On PC the meter's timer is the runtime's replay-thread clock against a 120 fps budget, so it steps down at
 // random, and with the runtime's ladder lock the lower rungs buy nothing; the only relief is rung 4 (960x540), which the lock cannot
 // hold. The result is a 1 Hz swing. The controller has a "fixed level" switch the game itself never sets: byte D+0x44 = 1 makes the
-// update skip the measuring and apply level D+0x38 (clamped 0..4). The wrapper sets both before the update runs, every frame (the
-// constructor main+0x65c280 zeroes them when the renderer is re-created). The game's "force lowest rung" flag (renderer+0x3944)
-// still wins in the apply function; that is the game's own request for a scene and stays alone.
-//
+// update skip the measuring and apply level D+0x38 (clamped 0..4).
+// The update is a direct call (no hook point without a re-lift), but the meter is a device vtable call (slot +0x108), so the wrapper
+// sits on the meter: it sets the two fields before the update reads them (main+0x65c538 meter, then 0x65c574 the switch) and runs
+// the original. Once the switch is set the update stops calling the meter; when the renderer is re-created the constructor
+// (main+0x65c280) zeroes the switch, the update calls the meter again, and the wrapper sets it again. The game's "force lowest rung"
+// flag (renderer+0x3944) still wins in the apply function; that is the game's own request for a scene and stays alone.
 // [xc1de] dynamic_res: auto (default) holds the top rung unless [upscale] render_quality is `console`; off always holds it;
 // console leaves the game's ladder alone. [xc1de] trace_dynres (debug) logs each level change.
 #include "features/dynres.h"
@@ -30,7 +32,7 @@
 namespace xc1de_dynres {
 namespace {
 
-constexpr uint64_t kFnUpdate = 0x65c520;
+constexpr uint64_t kFnMeter = 0x9790d0;
 constexpr uint64_t kRendererPtr = 0xc0fd10;     // pointer to the renderer
 constexpr uint64_t kCtlOffset = 0x9d8;          // renderer + this: pointer to D
 constexpr uint64_t kForceLowestOffset = 0x3944; // renderer + this: the game's "force lowest rung" flag
@@ -50,7 +52,7 @@ bool rd(uint64_t a, T *out) {
     return true;
 }
 
-void wrap_update(::Ctx *c) {
+void wrap_meter(::Ctx *c) {
     uint64_t renderer = 0, d = 0;
     const bool have = rd(g_main + kRendererPtr, &renderer) && renderer && rd(renderer + kCtlOffset, &d) && d &&
                       nxrt::mem::is_mapped(d, kCtlSize);
@@ -100,15 +102,15 @@ void install(uint64_t main_base) {
             NXLOG_W("xc1de", "dynres: not armed (main is not the XC1 DE NS2 build these addresses were found in)");
             return;
         }
-        g_orig = nxrt::fn_lookup(main_base + kFnUpdate);
+        g_orig = nxrt::fn_lookup(main_base + kFnMeter);
         if (!g_orig) {
-            NXLOG_W("xc1de", "dynres: main+0x65c520 is not a lifted function; not armed");
+            NXLOG_W("xc1de", "dynres: main+0x9790d0 is not a lifted function; not armed");
             return;
         }
         g_hold = hold;
         g_trace = trace;
-        nxrt::fn_register(main_base + kFnUpdate, wrap_update);
-        NXLOG_I("xc1de", "dynres: controller update main+0x65c520 hooked; top rung %s%s", hold ? "held" : "left to the game",
+        nxrt::fn_register(main_base + kFnMeter, wrap_meter);
+        NXLOG_I("xc1de", "dynres: load meter main+0x9790d0 hooked; top rung %s%s", hold ? "held" : "left to the game",
                 trace ? " (tracing level changes)" : "");
     }).detach();
 }
