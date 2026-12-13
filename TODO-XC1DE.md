@@ -1,5 +1,8 @@
 # Known issues and roadmap
 
+> Work is tracked as issue files now: [docs/issues/README.md](docs/issues/README.md) (lifecycle:
+> [docs/ISSUES.md](docs/ISSUES.md)). This page stays the player-facing summary; a new problem goes into an issue first.
+
 State: the game boots, reaches the title menu and plays at 60 fps; FSR 3 works. This is a milestone, not a finished
 port. Nothing here has been validated beyond that.
 
@@ -12,8 +15,14 @@ port. Nothing here has been validated beyond that.
 - **NVIDIA compute shaders.** The driver's compiler is very slow on the game's large compute shaders on a cold cache
   (20 to 40 seconds each, nothing wrong with the shaders themselves). 0.0.2 builds them in the background at start; until
   that has finished on a new driver or after clearing the cache, the first use of one can still stall that frame.
+- **Noisy frames while a cutscene is paused** (seen 2026-12-09, at 60 and 120 fps alike). The frozen background
+  shimmers and pulses, distant areas turn noisy, and textures flicker on random background polygons. Swapping
+  `[dlss] upscaler` live (`dlss`, `taau`, `bilinear` through `[dlss] hot_file`) shows it is in the game's rendered
+  frames: `bilinear`, with no history, is the noisiest, and the temporal upscalers only hide part of it. Suspects:
+  per-frame noise, dither or jitter that should be frozen while paused, or the GPU reading data the game is already
+  rewriting (`[nvn] present_ahead` / `mirror_capture`).
 - **Hardware coverage.** Testing is limited; per-vendor GPU and driver results are not recorded yet.
-- **Frame generation** options exist in the runtime but have not been validated for this game.
+- **Frame generation is off for this game.** `[dlss] frame_gen` is ignored (the log says so): its first test froze the PC through the NVIDIA driver, and it has not been validated here.
 - **Stencil samplers on NVIDIA** (`VUID-vkCmdDrawIndexed-format-07753`) rely on `tools/shader/patch_ds_samplers.py`
   being run on the player's own cache; see `tools/shader/PATCHES.md`.
 
@@ -34,3 +43,9 @@ port. Nothing here has been validated beyond that.
 
 - `XC1DE_FS_TRACE=1` with `NXRT_LOG_LEVEL=info` logs every `nn::fs` path and mount; read `work/logs/play-*.log`.
 - `[gfx] validation = 1` and `[gfx] log_fps = 1` in `nxrt.ini`; see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+- `XC1DE_GFX_POKE_FILE=<path>`: a text file of guest memory writes re-read every 500 ms (`main+0xADDR f32 *= 2`,
+  `[main+0xG]+0x1A0 f32 = 4000`, `... ?` to watch), for confirming draw-distance / LOD / grass candidates in game without
+  a rebuild. Format in `xc1de/src/features/gfx_ns2.cpp`; findings go in `work/gfx/FINDINGS.md`.
+- `XC1DE_GFX_FADE_PROBE=1`: logs the instanced draw groups' distance-fade uniforms (`gFadeParamMul` / `gFadeParamCenter`,
+  the grass and foliage candidate) with their addresses, for the poke file. It needs main+0x67a90c to be called through a
+  pointer; the log says so after 60 s if it is not.

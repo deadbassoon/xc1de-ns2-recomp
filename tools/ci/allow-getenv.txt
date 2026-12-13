@@ -13,7 +13,6 @@ xc1de/src/boot.cpp|XC1DE_301_VAMM
 xc1de/src/boot.cpp|XC1DE_FS_TRACE
 xc1de/src/features/debug_keys.cpp|NXRT_SHOT_BURST
 xc1de/src/features/debug_keys.cpp|NXRT_SHOT_RAW
-xc1de/src/features/framerate.cpp|XC1DE_LOAD_TRACE
 xc1de/src/features/gfx_ns2.cpp|XC1DE_GFX_FADE_PROBE
 xc1de/src/features/gfx_ns2.cpp|XC1DE_GFX_POKE_FILE
 xc1de/src/features/input.cpp|XC1DE_MOUSE_DEBUG
