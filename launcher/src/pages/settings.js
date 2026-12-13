@@ -13,6 +13,11 @@ import { fileDetail } from '../rusttext.js';
 // The WebKitGTK launcher on Linux (the Windows one is WebView2)
 const IS_LINUX = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
 
+// Options not yet confirmed to work: hidden from the launcher (and the F1 page, gfx_ns2.cpp kGfxVerified), still honoured in the ini.
+// Remove an id here once the user confirms it.
+const UNVERIFIED = ['transparency_res', 'draw_distance', 'lod_distance', 'grass_distance', 'ssr', 'god_rays',
+  'cloud_shadows', 'post_aa'];
+
 const SECTIONS = [
   {
     title: 'settings.sec.picture', icon: 'monitor', file: 'game',
@@ -84,7 +89,7 @@ const SECTIONS = [
     ],
   },
   {
-    // Beyond the console. [gfx] shadow_scale enlarges the shadow maps in the runtime; the [xc1de] keys rewrite the game's own render
+    // Advanced graphics (issue 0033): only verified options are listed; the others are in UNVERIFIED below and stay readable as ini keys. [gfx] shadow_scale enlarges the shadow maps in the runtime; the [xc1de] keys rewrite the game's own render
     // settings (lib_nx.ini, xc1de/src/features/gfx_ns2.cpp). Every field's first option is the console's state, which changes nothing.
     title: 'settings.sec.graphics', icon: 'sparkles', file: 'game',
     fields: [
@@ -226,6 +231,7 @@ export async function render(el, ctx) {
   // A field may name its own file: HDR and the output device belong to controls.ini, which is the file the F1 page
   // writes. Without the field winning here, both were written to nxrt.ini instead - and nxrt.ini overrides
   // controls.ini, so a change made in F1 was silently reverted on the next launch.
+  for (const sec of SECTIONS) sec.fields = sec.fields.filter((f) => !UNVERIFIED.includes(f.id));
   const all = SECTIONS.flatMap((s) => s.fields.map((f) => ({ ...f, file: f.file || s.file })));
   const model = {};
   const orig = {};
