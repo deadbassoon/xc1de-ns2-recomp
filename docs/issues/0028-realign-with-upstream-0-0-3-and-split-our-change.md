@@ -2,7 +2,7 @@
 id: 0028
 title: Realign with upstream 0.0.3 and split our changes into upstream-style PRs
 type: chore
-status: in-progress
+status: fix-ready
 severity: S4
 area: tooling
 found_in: dev@9c39afc
@@ -88,13 +88,28 @@ Out of bounds in phase 1: no new branches besides this one, no rewriting or rese
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+A chore, no new defect: the integration branch `next` is checked with the existing regressions instead: 0026
+(`tests/tt/event_theater_0026.tt` at max multipliers) and 0027 (`tests/tt/film_0027.tt` + `tools/dev/film_slots.py`) at 120 and 60 fps,
+plus every PR's own before/after check (plan Status, legs 1-5). Results of leg 6: plan Status, "phase 2 leg 6".
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+None new. The carried probes (film_slot_trace, trace_tex_size/heal, poke file, fade probe, F10) are existing debug-mode keys;
+ui_probe, fx_arena_probe and fps_load_trace are not carried yet (issue 0029).
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Install from the `next` worktree (`.claude/worktrees/next`, branch `next`); run Set up once: it relinks `xc1de_boot.exe` with
+   upstream's `-O1` flags (B1 dropped; measured equal), then start the game.
+2. F1: the Graphics tab lists the game's options (draw / LOD / grass distance, AO, SSR, bloom ...); change one, Apply & Save,
+   restart: it is kept. A value set in nxrt.ini that no row offers (e.g. `draw_distance = 2.5`) survives saving another option.
+3. F1 with Debug mode on: F3 shows the dev panel strip at the right edge; F6 flips its pinned row; F10 at 120 fps turns the menu
+   interpolation off and on (log `ui lerp: F10 -> OFF/ON`). Debug mode off: F3 / F9 / F10 do nothing.
+4. 120 fps with the display at 120 Hz: Colony 9 runs at ~116 fps, menus slide smoothly, a film plays without flicker, a save loads
+   and an area change does not crash.
+5. A mod with its own `romfs/monolib/shader/lib_nx.ini`: with a graphics option set (e.g. bloom off) the log says the overrides are
+   laid over the mod's file, and the mod's other keys still apply.
+6. Shadow quality 2x / 4x in F1 applies at once without stutter after the first second.
 
 ## History
 - 2026-12-12 17:10: new
@@ -114,3 +129,12 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-13 03:00: leg 5 review fixes (xc1de-feature): six findings fixed; E5 99f6754, E7 151a111, E8 7f037de (on the redone local merge a53104f), E9 a83e3c3; tests and runs in the plan's Status. Dev has the same code for all six (not changed).
 - 2026-12-13 03:05: leg 5 second review fixes (xc1de-feature): E5 8330686 (shadow-map scale state as a whole: cap for pass-forced lowering, freeze per setting epoch on a failed remake, render_scale stays on once scaled), E7 56d3a86 (per-row touched flag), E8 f025246 on the redone local merge 2dd9361, E9 6d89935 (fx_arena enlarged() with a ready spare block, grass held per chunk otherwise); ctest, unit tests and the E5 / E8 / E9 0026 runs PASS; details and dev comparison in the plan's Status
 - 2026-12-13 03:55: leg 5 third review fixes (xc1de-feature): E5 f78e15f (storage-image lowering passes forced), E8 5900381 on the redone local merge d09633d, E9 0a6bb99 (fx_arena: fixed pool of 4 blocks reserved at install, frame-time fallback early reuse / kernel block / game's arena last, X on the game's arena kept as an arena entry and counted only while drawn, kKept swept before pick and count; no-game test xc1de_fx_arena_rules); ctest 124/124, runs PASS (details in the plan's Status). Dev: none of the three apply as such (dev has no shadow-map cap and no grass gate).
+- 2026-12-13 04:50: phase 2 leg 6 (xc1de-feature, Opus): integration branch `next` (worktree `.claude/worktrees/next`) = origin/main
+  f814202 + 14 `--no-ff` merges of the final pr/* branches (A1-A7, B2, C3 with C1/C2, D2, D3, D1, E1, E4 with E2, E9 with E5-E8) + carry
+  (8981421, a663b28: D4 keys generator, F1 dev panel, E3 frame gen off, film_slot_trace, trace_tex_size/heal, poke file, fade probe, F10)
+  + local (927207d, copied from this branch, not merged: it starts from dev). Parity table and every check in the plan's Status:
+  build ok, check.ps1 ok, ctest 129/129, fx_arena_rules ok, unittest ok, guard clean, launcher builds; smoke 60/120, 0026 at 120/60,
+  0027 at 120/60 all PASS (presents capped at 60/s by the display; 120 judged by the 8.333 ms game step). PR texts:
+  docs/plans/upstream-pr-texts.md. Not carried: ui_probe, fx_arena_probe, fps_load_trace (issue 0029). Status fix-ready: the user
+  installs from `next` and verifies; then dev -> tag dev-pre-0028 and next becomes dev.
+- 2026-12-13 04:41: status in-progress -> fix-ready
