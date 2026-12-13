@@ -13,7 +13,7 @@
 //   xc1de_boot --exefs DIR [--link host|rtld] [--max-seconds N] [--log FILE]
 //
 // The features live in features/, one module each with an install() this file calls: input (controls, live input,
-// XC1DE_PRESS / XC1DE_ROUTE), debug_keys (F-keys), shader_prepare. Code shared between them goes into common.h.
+// XC1DE_PRESS / XC1DE_ROUTE), debug_keys (F-keys), shader_prepare, film_slot (film picture slot). Code shared between them goes into common.h.
 #include <windows.h>
 
 #include <algorithm>
@@ -43,6 +43,7 @@
 #include "nxrt/svc.h"
 
 #include "features/debug_keys.h"
+#include "features/film_slot.h"
 #include "features/input.h"
 #include "features/shader_prepare.h"
 #include "xc1dens2/xc1dens2_game.h"
@@ -478,9 +479,11 @@ int main(int argc, char **argv) {
             if (!std::strcmp(g.file, name)) return g.nx->base;
         die("the module table handed to the runtime has no %s", name);
     };
-    (void)module_base("main");   // the table must hold main (it dies otherwise); nothing here hooks main any more
+    const uint64_t main_base = module_base("main");
     g_sdk_base = module_base("sdk");
     g_rtld_base = module_base("rtld");
+
+    xc1de_film_slot::install(main_base);   // the film draws the newest complete picture of its slot ring
 
     // XC1DE_301_BOOTPARAM=1 (HANDOVER 89): the retail 3.0.1 sdk keeps the main thread's handle in a boot parameter block. Its
     // thread manager ctor (sdk+0x170030, an entry site in build\sites-sdk.txt) reads *(*(sdk+0xe75408)) as that handle, and the
