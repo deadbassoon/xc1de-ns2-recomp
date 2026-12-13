@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <string>
 
+#include "extras/dlss_mode.h"
 #include "extras/framegen.h"
 #include "extras/temporal.h"
 #include "nxrt/config.h"
@@ -141,9 +142,11 @@ const char* dlss_preset_label(sl::DLSSPreset p) {
     }
 }
 // The model a mode actually gets (options()): L / M only reach Performance and Ultra Performance.
-std::string dlss_preset_in_mode(sl::DLSSMode m) {
+std::string dlss_preset_in_mode(sl::DLSSMode m, bool allow_lm) {
     const sl::DLSSPreset p = dlss_preset_now();
     const bool lm = p == sl::DLSSPreset::ePresetL || p == sl::DLSSPreset::ePresetM;
+    if (lm && !allow_lm && (m == sl::DLSSMode::eMaxPerformance || m == sl::DLSSMode::eUltraPerformance))
+        return std::string("default (") + dlss_preset_label(p) + " is not used where the mode's range reaches a native input)";
     if (lm && m != sl::DLSSMode::eMaxPerformance && m != sl::DLSSMode::eUltraPerformance)
         return std::string("default (") + dlss_preset_label(p) + " is for Performance / Ultra Performance only)";
     return dlss_preset_label(p);
@@ -169,37 +172,32 @@ public:
         const WatchdogLongOp long_op(!same_out || !in_range(range_, f.render) || epoch != preset_epoch_);
         if (epoch != preset_epoch_ && last_mode_ != sl::DLSSMode::eCount && same_out && in_range(range_, f.render)) {   // [dlss] preset changed live
             preset_epoch_ = epoch;
-            if (s.set_options(vp, options(last_mode_, f.out)) != sl::Result::eOk) return fail("slDLSSSetOptions");
-            NXLOG_I(kTag, "%s: model preset %s (mode %s)", name(), dlss_preset_in_mode(last_mode_).c_str(), mode_name(last_mode_));
+            if (s.set_options(vp, options(last_mode_, f.out, lm_ok(range_, f.out))) != sl::Result::eOk) return fail("slDLSSSetOptions");
+            NXLOG_I(kTag, "%s: model preset %s (mode %s)", name(), dlss_preset_in_mode(last_mode_, lm_ok(range_, f.out)).c_str(), mode_name(last_mode_));
         }
         if (!same_out || !in_range(range_, f.render)) {
             preset_epoch_ = epoch;
             sl::DLSSMode m = sl::DLSSMode::eDLAA;
             Range rg{f.out.width, f.out.height, f.out.width, f.out.height};
-            const double r = static_cast<double>(f.out.width) / static_cast<double>(f.render.width);
-            if (!dlaa_ && r >= 1.01) {
-                static constexpr struct { sl::DLSSMode m; double scale; } kModes[] = {
-                    {sl::DLSSMode::eUltraQuality, 1.3}, {sl::DLSSMode::eMaxQuality, 1.5}, {sl::DLSSMode::eBalanced, 1.0 / 0.58},
-                    {sl::DLSSMode::eMaxPerformance, 2.0}, {sl::DLSSMode::eUltraPerformance, 3.0}};
-                double best = 1e9;
-                bool best_holds = false;
-                for (const auto& k : kModes) {
-                    Range kr;
-                    if (!range_for(s, k.m, f.out, &kr)) continue;
-                    const bool holds = in_range(kr, f.render);
-                    const double d = std::fabs(std::log(r / k.scale));
-                    if ((holds && !best_holds) || (holds == best_holds && d < best)) {
-                        best = d;
-                        best_holds = holds;
-                        m = k.m;
-                        rg = kr;
-                    }
-                }
+            static constexpr struct { sl::DLSSMode m; double scale; } kModes[] = {
+                {sl::DLSSMode::eUltraQuality, 1.3}, {sl::DLSSMode::eMaxQuality, 1.5}, {sl::DLSSMode::eBalanced, 1.0 / 0.58},
+                {sl::DLSSMode::eMaxPerformance, 2.0}, {sl::DLSSMode::eUltraPerformance, 3.0}};
+            constexpr int kN = static_cast<int>(sizeof kModes / sizeof kModes[0]);
+            dlss_mode::Candidate cand[kN];
+            const bool upscale = !dlaa_ && f.render.width < f.out.width;
+            for (int i = 0; upscale && i < kN; ++i) {
+                cand[i].scale = kModes[i].scale;
+                cand[i].ok = range_for(s, kModes[i].m, f.out, &cand[i].range);
             }
-            if ((m != last_mode_ || !same_out) && s.set_options(vp, options(m, f.out)) != sl::Result::eOk) return fail("slDLSSSetOptions");
+            const int pick = dlss_mode::pick(cand, kN, f.out.width, f.render.width, f.render.height, dlaa_);
+            if (pick >= 0) {
+                m = kModes[pick].m;
+                rg = cand[pick].range;
+            }
+            if ((m != last_mode_ || !same_out) && s.set_options(vp, options(m, f.out, lm_ok(rg, f.out))) != sl::Result::eOk) return fail("slDLSSSetOptions");
             if (m != last_mode_ || !same_out)
                 NXLOG_I(kTag, "%s: mode %s, %ux%u -> %ux%u (input range %ux%u .. %ux%u), model preset %s", name(), mode_name(m), f.render.width,
-                        f.render.height, f.out.width, f.out.height, rg.min_w, rg.min_h, rg.max_w, rg.max_h, dlss_preset_in_mode(m).c_str());
+                        f.render.height, f.out.width, f.out.height, rg.min_w, rg.min_h, rg.max_w, rg.max_h, dlss_preset_in_mode(m, lm_ok(rg, f.out)).c_str());
             if (!in_range(rg, f.render) && !same_out)
                 NXLOG_W(kTag, "%s: input %ux%u is outside every mode's range for %ux%u", name(), f.render.width, f.render.height, f.out.width, f.out.height);
             last_mode_ = m;
@@ -244,13 +242,10 @@ public:
     }
 
 private:
-    struct Range {
-        uint32_t min_w = 0, min_h = 0, max_w = 0, max_h = 0;
-    };
-    static bool in_range(const Range& r, VkExtent2D e) {
-        return e.width >= r.min_w && e.height >= r.min_h && e.width <= r.max_w && e.height <= r.max_h && r.max_w;
-    }
-    static sl::DLSSOptions options(sl::DLSSMode m, VkExtent2D out) {
+    using Range = dlss_mode::Range;
+    static bool in_range(const Range& r, VkExtent2D e) { return dlss_mode::in_range(r, e.width, e.height); }
+    static bool lm_ok(const Range& r, VkExtent2D out) { return dlss_mode::lm_allowed(r, out.width); }
+    static sl::DLSSOptions options(sl::DLSSMode m, VkExtent2D out, bool allow_lm = true) {
         sl::DLSSOptions o;
         o.mode = m;
         o.outputWidth = out.width;
@@ -260,7 +255,9 @@ private:
         // J and K go to every mode. L and M are the Ultra Performance / Performance models: on DLAA at 4K they drew rows of black lines
         // across the picture and cost frame time (2026-11-22, RTX 5090), so they apply to those two modes only and the rest keep default.
         const sl::DLSSPreset p = dlss_preset_now();
-        if (p == sl::DLSSPreset::ePresetL || p == sl::DLSSPreset::ePresetM) o.performancePreset = o.ultraPerformancePreset = p;
+        if (p == sl::DLSSPreset::ePresetL || p == sl::DLSSPreset::ePresetM) {
+            if (allow_lm) o.performancePreset = o.ultraPerformancePreset = p;   // not where the mode's range reaches ~1:1 (dlss_mode::lm_allowed)
+        }
         else o.dlaaPreset = o.qualityPreset = o.balancedPreset = o.performancePreset = o.ultraPerformancePreset = o.ultraQualityPreset = p;
         return o;
     }
