@@ -63,3 +63,4 @@ None.
 - 2026-12-13 09:06: status new -> triaged
 - 2026-12-13 09:06: status triaged -> in-progress; branch  -> feature/gfx-options-verified
 - 2026-12-13: implemented on feature/gfx-options-verified; port to pr/xc1de-graphics-options and pr/xc1de-map-distances later (note in 0028)
+- 2026-12-13: build + check.ps1 pass; the 60 s agent-run smoke is pending: the user's game was running (agent-run refused for ~10 min). Run it, then set fix-ready.
