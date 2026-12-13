@@ -2,11 +2,11 @@
 id: 0022
 title: Distant backgrounds and grass flicker as if re-rendered constantly
 type: bug
-status: triaged
+status: in-progress
 severity: S2
 area: gfx
 found_in: dev @ 9fbcffa
-branch:
+branch: feature/grass-flicker
 plan:
 reports: []
 soak:
@@ -61,3 +61,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-11 15:41: new
 - 2026-12-13: the user, on next @ bf09733: still present; must be understood before the upstream PRs are offered.
+- 2026-12-13 09:07: status triaged -> in-progress; branch  -> feature/grass-flicker
