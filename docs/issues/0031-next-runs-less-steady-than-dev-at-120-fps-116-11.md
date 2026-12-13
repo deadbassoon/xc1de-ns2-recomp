@@ -72,7 +72,11 @@ cause is likely periodic or event-driven (remakes, pool or arena work, config re
 - Not reproducible with agent-run [measured]: the sandbox has no Streamline DLLs (`dlss: DLSS selected but ...\sandbox\n31-next\
   sl.interposer.dll is missing`), so no DLSS runs at all. A/B (film-0027 slot 3, m.tt stand + walk, 120 fps, presents reach
   116/s, display at 120 Hz): next `n31-next\runs\20261213-091152` stand / walk 116.0 / 116.0 fps, 1% low 99.3 / 97.3, worst 13.0 /
-  11.7 ms; dev `n31-dev\runs\20261213-091523` 116.0 / 116.0, 1% low 100.1 / 96.0, worst 17.1 / 11.8 ms: equal. So the rest of
+  11.7 ms; dev `n31-dev\runs\20261213-091523` 116.0 / 116.0, 1% low 100.1 / 96.0, worst 17.1 / 11.8 ms: equal.
+  Repeats (started before the user's one-run budget, then stopped): next `091856` 116.0 / 116.0, 1% low 101.0 / 98.0, worst 15.7 / 13.0;
+  next `092602` 116.0 / 116.0, 101.2 / 99.1, 13.6 / 12.9; dev `092229` 115.9 / 116.0, 96.0 / 93.1, 17.9 / 12.8. No run had a frame
+  over 20 ms in the stand / walk phases. **Runs used: 5** (next 3, dev 2), 230 s each (45 s load + 30 s stand + 30 s walk); no
+  bisect was needed (the cause shows in the user's log and the code). Script: scratchpad m.tt (leg M's), fixture film-0027. So the rest of
   next (D2/D3 config reads, fx arena, E5 rule 4, carried probes) costs nothing measurable here; the dips need DLSS.
 - Candidates at filing [guess, superseded by the above]: E5 rule 4 (render_scale() stays 1.0001 once a shadow factor > 1 was seen: the support-buffer scale path stays on); the fx_arena fixed pool; D2/D3 config reads on hot paths (config_get_* with a lock where dev read a cached getenv); upstream 0.0.3's own runtime changes (ladder lock etc.); carried probes; E1 bind remap.
 - Note: overnight agent-runs presented only 60/s (display), so no agent-run of next measured presented fps; check the display is at 120 Hz first.
@@ -120,3 +124,4 @@ Original method (kept for reference): agent-run A/B at 120 fps (film-0027 slot 3
 - 2026-12-13 09:06: status new -> triaged
 - 2026-12-13 09:07: status triaged -> in-progress; branch  -> feature/next-perf
 - 2026-12-13 09:35: investigated (xc1de-investigator): cause = upstream ladder lock's 1120x632 rung at 3840x2167 -> DLSS mode re-created ~2/s; fix proposed
+- 2026-12-13 09:45: A/B stopped at 5 runs (run budget: 1 per variant); run counts recorded in Evidence
