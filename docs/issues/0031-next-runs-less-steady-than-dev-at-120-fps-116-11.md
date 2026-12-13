@@ -122,7 +122,7 @@ belongs to the 3D set" (0022's fix 2), if 0022's Verify still shows a pulse.
     (upstream's `locked_scene_*` checks updated from 1280x722 to 1276x720 with the reason). Outputs: worktree
     work/0031/texgpu-before.txt, texgpu-after.txt.
   - `dlss_mode` (new, tests/gfx/test_dlss_mode.cpp): range, keep, pick, and a rung sequence (3840x2160 / 3828x2160 / 1920x1080 x 50)
-    re-creates at most once; the old sequence (3840x2167 / 1920x1080) re-creates 99 times; the unheld memo (review 3). **8 of 8 pass** (first version 4 of 4: work/0031/dlss-after.txt).
+    re-creates at most once; the old sequence (3840x2167 / 1920x1080) re-creates 99 times; the unheld memo (review 3), DLAA asked for never searches and the W line once per output (review 4). **10 of 10 pass** (first version 4 of 4: work/0031/dlss-after.txt).
 - In game, DLSS on in the sandbox (Streamline linked by agent-run), 120 fps, install's nxrt.ini (render_quality native, 2160p output,
   shadow_scale 4), one run per variant; next = next @ bf09733 (the installed DLL), fixed = feature/next-perf @ 56e980e:
   - perf_rotate.tt (film-0027, Colony 9 `ma0101` loaded, presents 116/s): next `F:\Games\XB\work\sandbox\n31-base\runs\20261213-102548`:
@@ -188,3 +188,16 @@ None in the game. Tooling: agent-run links Streamline into the sandbox (kept: pr
   (film-0027, DLSS, 120 fps) `F:\Games\XB\work\sandbox\n31-fixed\runs\20261213-110414`: PASS, errors 0, **2 mode lines** (DLAA at boot -> Quality at
   3828x2160), 0 x 3840x2167, no out-of-range W line; measured window 114.8 fps, 1% low 72.5, worst 16.6 ms, 0 over 2x. (agent-run's header says
   c9f4987: the DLL was built from the working tree just before the commit, same code as e6afe4a.)
+- 2026-12-13 12:40: xc1de-feature, review round 4 of c9f4987..e6afe4a (1 finding: alternating unheld sizes searched and logged W on each change;
+  realistic with DLAA asked for and the 3828/1920 swing). Commit 497f910:
+  1. DLAA asked for: `dlss_mode::keep(same_out, range, w, h, dlaa)` keeps DLAA at the same output for any input: no candidate search, no
+     slDLSSGetOptimalSettings, no WatchdogLongOp. `set_dlaa` toggling clears the memo and `last_out_`, so the next frame chooses afresh.
+  2. The out-of-range W line: `dlss_mode::WarnOnce`, once per output size and DLAA request (was once per memo entry).
+  3. The one-entry memo is unchanged for the non-DLAA case; a comment says alternating unheld sizes search on each change, as upstream, and do
+     not occur at the game's rungs.
+  Tests: new `dlaa_requested_never_searches` (DLAA + 3828/1920 x 50: 0 searches, 0 re-creates, 1 W line) and
+  `out_of_range_line_once_per_output_and_dlaa_request`; the simulator counts only candidate searches and W lines (two unheld sizes alternating:
+  1 W line). Proof: dlss_mode unit group **10 of 10 pass**; build-dll ok; check.ps1 ok. No game run (default/K path unchanged).
+  Coordinator's repeat perf_rotate with the e6afe4a build: `F:\Games\XB\work\sandbox\n31-fixed\runs\20261213-110819`: PASS, 2 mode lines,
+  0 x 3840x2167, measured windows 115.9 / 115.5 fps, 1% low 96.6 / 92.6, worst 12.3 / 13.3 ms, guestSvc 0.3-0.4 ms. The 72.5 1% low of
+  20261213-110414 was CPU contention (guestSvc 1.2 ms there), not the code.
