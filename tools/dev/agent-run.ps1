@@ -3,7 +3,7 @@
   A timed game run of a branch's DLL in a sandbox: the only way an agent starts the game (docs/INVARIANTS.md rule 1).
 
 .DESCRIPTION
-  F:\Games\XB\work\sandbox\<topic>\ gets hard links to the install's exe and FFmpeg DLLs, a copy of the branch's
+  F:\Games\XB\work\sandbox\<topic>\ gets hard links to the install's exe, FFmpeg DLLs and Streamline (DLSS) package, a copy of the branch's
   xc1de_rt.dll, its own nxrt.ini (the install's, copied), its own save folder, pipeline cache and log. Game data
   (romfs, add-on content, shader cache) is read from the install, which is never written to. The run stops after
   -Seconds (only the process this script started is stopped) and a summary is printed and written as summary.json in
@@ -81,6 +81,17 @@ try {
         if (-not (Test-Path -LiteralPath $src)) { continue }
         if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Force }
         New-Item -ItemType HardLink -Path $dst -Target $src | Out-Null
+    }
+    # DLSS: the runtime looks for Streamline in upscalers\streamline\ beside the exe; hard links to the install's (read-only) package
+    $slSrc = Join-Path $Install 'upscalers\streamline'
+    if (Test-Path -LiteralPath $slSrc) {
+        $slDst = Join-Path $box 'upscalers\streamline'
+        New-Item -ItemType Directory -Force -Path $slDst | Out-Null
+        foreach ($f in (Get-ChildItem -LiteralPath $slSrc -File)) {
+            $dst = Join-Path $slDst $f.Name
+            if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Force }
+            New-Item -ItemType HardLink -Path $dst -Target $f.FullName | Out-Null
+        }
     }
     # -Exe <path>: run another xc1de_boot.exe (local tooling, for A/B builds of the lifted code; the install's exe is not replaced)
     if ($Exe) {
