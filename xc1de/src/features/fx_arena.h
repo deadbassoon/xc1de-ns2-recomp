@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The effect renderer's per-frame render-list arena (features/fx_arena.cpp).
+#pragma once
+
+#include <cstdint>
+
+namespace xc1de_fx_arena {
+
+// [xc1de] fx_arena_kb (enlarged arena, default on). Checks main's code first; another build of main leaves the game's arena alone.
+void install(uint64_t main_base);
+
+// True once install() hooked the effect renderer ([xc1de] fx_arena_kb > 0 and the code check passed): enlarged arenas can be made. Call
+// after install(). features/gfx_ns2.cpp clamps grass_distance to 1 without it (the game's own arena overflows, issue 0026).
+bool armed();
+
+// True while grass above the console's may be loaded (rule 5 in fx_arena.cpp): armed, the whole block pool reserved at install, a block
+// ready for the next X, and no X drawing on the game's 128 KiB arena. Any thread; it changes at the effect renderer's frame begins.
+// features/gfx_ns2.cpp raises the grass of a map area only while it holds (an area keeps the grass it was loaded with).
+bool enlarged();
+
+}  // namespace xc1de_fx_arena

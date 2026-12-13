@@ -13,8 +13,8 @@
 //   xc1de_boot --exefs DIR [--link host|rtld] [--max-seconds N] [--log FILE]
 //
 // The features live in features/, one module each with an install() this file calls: input (controls, live input,
-// XC1DE_PRESS / XC1DE_ROUTE), debug_keys (F-keys), gfx_ns2 (graphics options), shader_prepare. Code shared between them goes
-// into common.h.
+// XC1DE_PRESS / XC1DE_ROUTE), debug_keys (F-keys), gfx_ns2 (graphics options), shader_prepare, fx_arena (effect arena). Code shared
+// between them goes into common.h.
 #include <windows.h>
 
 #include <algorithm>
@@ -44,6 +44,7 @@
 #include "nxrt/svc.h"
 
 #include "features/debug_keys.h"
+#include "features/fx_arena.h"
 #include "features/gfx_ns2.h"
 #include "features/input.h"
 #include "features/shader_prepare.h"
@@ -485,8 +486,9 @@ int main(int argc, char **argv) {
     g_sdk_base = module_base("sdk");
     g_rtld_base = module_base("rtld");
 
-    // Graphics options (features/gfx_ns2.cpp): lib_nx.ini overrides (before the guest first mounts the RomFS) and the F1 options
-    // applied live (they check the build of main before they write anything).
+    // Graphics options (features/gfx_ns2.cpp): lib_nx.ini overrides (before the guest first mounts the RomFS), map distances and the
+    // F1 options applied live (they check the build of main before they hook or write anything).
+    xc1de_fx_arena::install(main_base);   // the effect renderer's render-list arena, enlarged (grass distance overflows the game's); first: the grass setting asks it
     xc1de_gfx::install(main_base);
 
     // XC1DE_301_BOOTPARAM=1 (HANDOVER 89): the retail 3.0.1 sdk keeps the main thread's handle in a boot parameter block. Its

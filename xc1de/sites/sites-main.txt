@@ -1,6 +1,11 @@
-# XC1 DE hook sites for main (program 0400FF500E34A001, build id BB7B2F62...). Intentionally EMPTY.
+# XC1 DE hook sites for main (program 0400FF500E34A001, build id BB7B2F62...).
 #
 # XC1DE's main-relative sites were found in a different binary and are archived in xc1de/reference-xc1de-only/sites-main-xc1de.txt.
 # Do not copy them here: those addresses point at unrelated code in XC1 DE's main. Re-find each one in XC1 DE
 # (tools\analysis\symat.py names an address) and add it as "entryhook <address>" or "midhook <address>".
 #  - ASCII only: the lifter reads this file with the locale encoding, and a non-ASCII byte breaks the lift.
+
+# Map draw / LOD / grass distance (xc1de/src/features/gfx_ns2.cpp section 3): the .wismda chunk decompressors. The hook runs the
+# function, then scales the prop LOD and grass layer distances in the decompressed chunk. Nothing changes at the default settings.
+entryhook 7100982c40   # chunk decompressor, zlib (x3 = xbc1 header, x4 = buffer)
+entryhook 7100982de0   # chunk decompressor, the other codec (same arguments)

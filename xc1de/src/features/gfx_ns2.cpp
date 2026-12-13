@@ -11,7 +11,12 @@
 //    nxrt.ini like the launcher's. [gfx] shadow_scale applies at once (the runtime remakes shadow maps at the next pass), and so
 //    do ambient_occlusion, ssr, bloom, god_rays and post_aa: their bytes are written into the game's render settings object and its
 //    post-effect slots (see section 2). transparency_res and cloud_shadows apply at the next start.
+//
+// 3. [xc1de] draw_distance, lod_distance, grass_distance: the map's own prop LOD and grass distances, scaled as each area loads
+//    (entry hooks on the chunk decompressors; see section 3).
 #include "features/gfx_ns2.h"
+
+#include "features/fx_arena.h"
 
 #include <algorithm>
 #include <atomic>
@@ -40,7 +45,9 @@
 #include <windows.h>
 
 #include "nxrt/config.h"
+#include "nxrt/dispatch.h"
 #include "nxrt/gfx_tuning.h"
+#include "nxrt/hooks.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
 #include "nxrt/services_api.h"
@@ -606,6 +613,12 @@ inline constexpr const char *kFullValues[] = {"console", "full"};
 inline constexpr const char *kFullZh[] = {"主机原版 (半分辨率)", "全分辨率"};
 inline constexpr const char *kFullEn[] = {"Console (half resolution)", "Full resolution"};
 inline constexpr const char *kOffValues[] = {"console", "off"};
+inline constexpr const char *kDistValues[] = {"1", "1.5", "2", "3", "4"};
+inline constexpr const char *kDistZh[] = {"主机原版", "1.5 倍", "2 倍", "3 倍", "4 倍"};
+inline constexpr const char *kDistEn[] = {"Console", "1.5x", "2x", "3x", "4x"};
+inline constexpr const char *kLodValues[] = {"auto", "1", "1.5", "2", "3", "4"};
+inline constexpr const char *kLodZh[] = {"跟随绘制距离", "主机原版", "1.5 倍", "2 倍", "3 倍", "4 倍"};
+inline constexpr const char *kLodEn[] = {"Same as draw distance", "Console", "1.5x", "2x", "3x", "4x"};
 inline constexpr const char *kOffZh[] = {"开启 (主机原版)", "关闭"};
 inline constexpr const char *kOffEn[] = {"On (console)", "Off"};
 
@@ -635,15 +648,37 @@ inline constexpr nxrt::play::GameOption kGfxOptions[] = {
      "The game's own edge smoothing, which also softens the picture. Turn it off with DLSS, DLAA or FSR 3, which smooth edges "
      "themselves. Applies live.",
      kOffValues, kOffZh, kOffEn, 2, true},
+    {"xc1_draw_distance", "xc1de", "draw_distance", "物件绘制距离", "Draw distance",
+     "远处的树木、岩石、建筑等地图物件在更远处仍然显示。越高越费 CPU 与 GPU。进入下一个区域（或读档）时生效。",
+     "Trees, rocks, buildings and other map objects stay visible further away. Higher costs CPU and GPU time. Takes effect the next "
+     "time an area loads (travel, or load a save).",
+     kDistValues, kDistZh, kDistEn, 5, true},
+    {"xc1_lod_distance", "xc1de", "lod_distance", "细节距离", "Detail (LOD) distance",
+     "地图物件在多远处换成简化模型。越高，远处物件越精细，越费 GPU。进入下一个区域时生效。",
+     "How far away map objects switch to their simpler models. Higher keeps distant objects detailed, at some GPU cost. Takes "
+     "effect the next time an area loads.",
+     kLodValues, kLodZh, kLodEn, 6, true},
+    {"xc1_grass_distance", "xc1de", "grass_distance", "草地距离", "Grass distance",
+     "草、花与散落岩石的显示半径。越高越费 GPU，草多的地方尤甚。进入下一个区域时生效。",
+     "How far grass, flowers and scattered rocks are drawn. Higher costs GPU time, most in grassy areas. Takes effect the next "
+     "time an area loads.",
+     kDistValues, kDistZh, kDistEn, 5, true},
     {"xc1_cloud_shadows", "xc1de", "cloud_shadows", "云影", "Cloud shadows", "地面上移动的云影。重启后生效。",
      "Moving cloud shadows on the ground. Takes effect after a restart.", kOffValues, kOffZh, kOffEn, 2, false},
 };
+
+inline void load_map_distances();   // section 3
 
 inline void option_saved(const nxrt::play::GameOption &o, const char *value) {
     if (!std::strcmp(o.section, "gfx") && !std::strcmp(o.key, "shadow_scale")) {
         const int v = std::atoi(value);
         nxrt::gfx::tuning().shadow_scale.store(v >= 4 ? 4 : v >= 2 ? 2 : 1);
         NXLOG_I("xc1de", "graphics: shadow resolution %s (live: shadow maps are remade the next time they are drawn)", value);
+        return;
+    }
+    if (!std::strcmp(o.key, "draw_distance") || !std::strcmp(o.key, "lod_distance") || !std::strcmp(o.key, "grass_distance")) {
+        load_map_distances();
+        NXLOG_I("xc1de", "graphics: %s = %s: applies the next time an area loads", o.key, value);
         return;
     }
     for (const LiveSwitch &w : kLiveSwitches)
@@ -671,10 +706,250 @@ const nxrt::play::GamePlay &game_play_table() {
 inline void arm_live(uint64_t main_base) {
     g_live_main.store(main_base);
 }
+// ---- 3. Map draw distance, LOD distance and grass distance ------------------------------------------------------------------------
+// XC1 DE keeps these per map, as data (work/gfx/FINDINGS.md, "Map distances"; layouts as in the open-source xc3_lib, checked on every map
+// of the game with work/gfx/maps_survey.py):
+//  - each prop chunk of a map's .wismda (/seamwork/inst/out/NNNNN.te) carries, per prop, a run of LODs {radius, distance, model}: the
+//    highest-quality model is drawn up to the first distance, the next to the second, and the prop is not drawn past its largest one;
+//  - the foliage chunk (/seamwork/mpfmap/<map>/bin) carries the grass grid's group radii (how far around the camera grass is
+//    placed: 10 to 300) and a table of grass and scatter layers, 0x18 bytes each, with each model's fade distance at +0xc
+//    (see scale_foliage).
+// Both reach the game through one chunk reader: the chunk's xbc1 header is read, then fn 0x982c40 (zlib) or 0x982de0 (the other
+// codec) decompresses the chunk into its buffer: x3 = the header (name at +0x14, decompressed size at +8), x4 = the buffer, w0 = 0 on
+// success. They are reached by direct calls only, so they are entry hook sites (xc1de/sites/sites-main.txt: Set up re-lifts main once).
+// The hook runs the function itself, then scales the distances in the buffer before the game parses it. So a change applies the next
+// time an area loads; the F1 page saves the value and the next load uses it. With every factor at 1 (the default) the hook returns at
+// once and the game reads its data untouched.
+//   [xc1de] draw_distance  = 1 .. 4  how far props are drawn (each prop's largest distance)
+//   [xc1de] lod_distance   = 0.5 .. 4, or auto (= draw_distance): where props switch to their simpler models (the other distances,
+//                            never past the prop's new draw distance)
+//   [xc1de] grass_distance = 1 .. 4  how far grass, flowers and scattered rocks are drawn
+// Distances below 2 are left alone (some props end with a 1.14 whose meaning is unknown).
+constexpr uint64_t kChunkInflate = 0x982c40, kChunkZstd = 0x982de0;
+inline std::atomic<float> g_draw_scale{1.f}, g_lod_scale{1.f}, g_grass_scale{1.f};
+inline nxrt::GuestFn g_chunk_orig[2] = {nullptr, nullptr};
+inline thread_local bool t_in_chunk = false;
+inline std::atomic<bool> g_chunk_seen{false};
+
+inline float map_distance_setting(const char *key, float lo, float hi, float def) {
+    const std::string v = trim_copy(nxrt::config_get_str("xc1de", key, ""));
+    if (v.empty() || iequal(v, "console")) return def;
+    if (iequal(v, "auto")) return -1.f;
+    char *end = nullptr;
+    const double d = std::strtod(v.c_str(), &end);
+    if (end == v.c_str() || !std::isfinite(d)) {
+        NXLOG_W("xc1de", "graphics: [xc1de] %s = %s is not a number: console distance", key, v.c_str());
+        return def;
+    }
+    return static_cast<float>(std::clamp(d, static_cast<double>(lo), static_cast<double>(hi)));
+}
+
+// Reads the three settings (at start, and when the F1 page saves one).
+inline void load_map_distances() {
+    const float draw = map_distance_setting("draw_distance", 1.f, 4.f, 1.f);
+    float lod = map_distance_setting("lod_distance", 0.5f, 4.f, -1.f);
+    if (lod < 0) lod = draw < 0 ? 1.f : draw;
+    g_draw_scale.store(draw < 0 ? 1.f : draw);
+    g_lod_scale.store(lod);
+    float grass = map_distance_setting("grass_distance", 1.f, 4.f, 1.f);
+    if (grass < 0) grass = 1.f;
+    // More grass overflows the game's own effect arena (issue 0026: a crash in the effect renderer): it needs the enlarged one.
+    if (grass > 1.f && !xc1de_fx_arena::armed()) {
+        static bool told = false;
+        if (!told) {
+            told = true;
+            NXLOG_W("xc1de", "graphics: [xc1de] grass_distance = %.2g needs the enlarged effect arena ([xc1de] fx_arena_kb > 0 and its code "
+                    "check passing), which is not armed: grass stays at the console's distance", static_cast<double>(grass));
+        }
+        grass = 1.f;
+    }
+    g_grass_scale.store(grass);
+}
+
+inline uint32_t chunk_u32(const uint8_t *d, uint64_t o) { uint32_t v; std::memcpy(&v, d + o, 4); return v; }
+inline float chunk_f32(const uint8_t *d, uint64_t o) { float v; std::memcpy(&v, d + o, 4); return v; }
+inline void chunk_put(uint8_t *d, uint64_t o, float v) { std::memcpy(d + o, &v, 4); }
+
+// A prop chunk: PropModelData +24 -> PropLods {unk, prop count, prop offset, lod count, lod offset, ...} (offsets from PropLods);
+// props are {first lod (low 28 bits), lod count}, lods {radius, distance, model}. Everything is checked before anything is written.
+// Returns the distances changed, or -1 when the chunk is not laid out that way. *props gets the prop count.
+inline int scale_prop_lods(uint8_t *d, uint64_t n, float draw, float lod, int *props) {
+    if (n < 0x40) return -1;
+    const uint64_t lb = chunk_u32(d, 24);
+    if (lb + 0x14 > n) return -1;
+    const uint64_t pc = chunk_u32(d, lb + 4), po = chunk_u32(d, lb + 8), lc = chunk_u32(d, lb + 12), lo = chunk_u32(d, lb + 16);
+    if (pc == 0 || lc == 0 || pc > (1u << 20) || lc > (1u << 20) || lb + po + 8 * pc > n || lb + lo + 12 * lc > n) return -1;
+    for (uint64_t i = 0; i < pc; ++i) {
+        const uint64_t b = chunk_u32(d, lb + po + 8 * i) & 0xfffffffu, c = chunk_u32(d, lb + po + 8 * i + 4);
+        if (c == 0 || b + c > lc) return -1;
+    }
+    std::vector<uint8_t> done(static_cast<size_t>(lc), 0);
+    int changed = 0;
+    for (uint64_t i = 0; i < pc; ++i) {
+        const uint64_t b = chunk_u32(d, lb + po + 8 * i) & 0xfffffffu, c = chunk_u32(d, lb + po + 8 * i + 4);
+        uint64_t far_k = c;
+        float far_v = 0;
+        for (uint64_t k = 0; k < c; ++k) {
+            const float v = chunk_f32(d, lb + lo + 12 * (b + k) + 4);
+            if (std::isfinite(v) && v >= 2.f && v > far_v) far_v = v, far_k = k;
+        }
+        if (far_k == c) continue;
+        const float new_far = far_v * draw;
+        for (uint64_t k = 0; k < c; ++k) {
+            const uint64_t at = lb + lo + 12 * (b + k) + 4;
+            const float v = chunk_f32(d, at);
+            if (done[b + k] || !std::isfinite(v) || v < 2.f) continue;
+            const float nv = k == far_k ? new_far : (std::min)(v * lod, new_far);
+            done[b + k] = 1;
+            if (nv != v) chunk_put(d, at, nv), ++changed;
+        }
+    }
+    *props = static_cast<int>(pc);
+    return changed;
+}
+
+// The foliage chunk: FoliageModelData +8 -> T = {layer count, 0x20, ...} with the layers (0x18 bytes) from +0x20, distance at +0xc.
+// That distance only fades each grass model (fn 0x69f7c0 passes it to fn 0x6a6d80). What decides how far grass is placed at all is
+// the grass grid (fn 0x69e940 sets it up, fn 0x69fc60 runs it every frame): G = T + [T+0x1c] = {group count, records offset from T,
+// ..., -13 at +0x3c}, and per group a 12-byte record {u8 level, u8 kind, .., f32 radius at +8}. Around the camera, the cells
+// (10/20/40 units, from the level) within the radius are filled with grass (fn 0x6a2fc0, 0x6a3ba0, 0x6a46e0). Colony 9: 10, 30, 30,
+// 30; Gaur Plain: 120, 100, 100, 10 and 30 x6; the largest anywhere is 300. The per-frame cell bitmap and cell walk grow with
+// (radius / cell)^2, and the smallest cell is 10, so a radius is raised to at most 300 (or left as it is when it is larger):
+// the game never meets a grid larger than one it already draws on console. When the cell pool runs out, the game drops the rest
+// of that frame's cells and rebuilds the next frame (fn 0x6a2fc0, 0x6a3b10); it does not write past it.
+constexpr float kGrassGridMax = 300.f;
+struct FoliageScaled { int layers = 0, layers_changed = 0, groups = 0, groups_changed = 0; };
+inline bool scale_foliage(uint8_t *d, uint64_t n, float grass, FoliageScaled *out) {
+    if (n < 0x40) return false;
+    const uint64_t t = chunk_u32(d, 8);
+    if (t + 0x20 > n) return false;
+    const uint64_t cnt = chunk_u32(d, t), off = chunk_u32(d, t + 4);
+    if (off != 0x20 || cnt == 0 || cnt > 256 || t + off + 0x18 * cnt > n) return false;
+    for (uint64_t i = 0; i < cnt; ++i) {
+        const float v = chunk_f32(d, t + off + 0x18 * i + 0xc);
+        if (!std::isfinite(v) || v < 0 || v > 100000.f) return false;
+    }
+    // The grid, when it is the layout above (every map but ma12's has it): checked whole before anything is written.
+    const uint64_t g = t + chunk_u32(d, t + 0x1c);
+    uint64_t gc = 0, gr = 0;
+    if (g + 0x40 <= n && chunk_u32(d, g + 0x3c) == 0xfffffff3u) {
+        gc = chunk_u32(d, g);
+        gr = t + chunk_u32(d, g + 4);
+        if (gc > 64 || gr + 12 * gc > n) gc = 0;
+        for (uint64_t i = 0; i < gc; ++i) {
+            const float r = chunk_f32(d, gr + 12 * i + 8);
+            if (!std::isfinite(r) || r < 0 || r > 100000.f) gc = 0;
+        }
+    }
+    for (uint64_t i = 0; i < cnt; ++i) {
+        const uint64_t at = t + off + 0x18 * i + 0xc;
+        const float v = chunk_f32(d, at);
+        if (v >= 2.f && v * grass != v) chunk_put(d, at, v * grass), ++out->layers_changed;
+    }
+    for (uint64_t i = 0; i < gc; ++i) {
+        const uint64_t at = gr + 12 * i + 8;
+        const float r = chunk_f32(d, at);
+        const float nr = (std::min)(r * grass, (std::max)(r, kGrassGridMax));
+        if (r >= 2.f && nr != r) chunk_put(d, at, nr), ++out->groups_changed;
+    }
+    out->layers = static_cast<int>(cnt);
+    out->groups = static_cast<int>(gc);
+    return true;
+}
+
+template <int K>
+inline int chunk_hook(::Ctx *c, uint64_t, void *) {
+    if (t_in_chunk) return 0;   // the call below, running the function itself
+    const float draw = g_draw_scale.load(std::memory_order_relaxed), lod = g_lod_scale.load(std::memory_order_relaxed);
+    float grass = g_grass_scale.load(std::memory_order_relaxed);
+    // issue 0026: more grass needs the enlarged effect arena in place now, not only armed (fx_arena.cpp rule 5: its pool reserved, a block
+    // ready for the next renderer, none on the game's arena). An area loaded without it keeps the console's grass until it is loaded again.
+    const bool grass_held = grass != 1.f && !xc1de_fx_arena::enlarged();
+    if (grass_held) grass = 1.f;
+    const bool props_on = draw != 1.f || lod != 1.f, grass_on = grass != 1.f;
+    if (!props_on && !grass_on && !grass_held) return 0;
+    const nxrt::GuestFn fn = g_chunk_orig[K];
+    const uint64_t hdr = c->x[3], dest = c->x[4];
+    if (!fn || !nxrt::mem::is_mapped(hdr, 0x30)) return 0;
+    const auto *h = reinterpret_cast<const uint8_t *>(hdr);
+    if (std::memcmp(h, "xbc1", 4) != 0) return 0;
+    char name[29];
+    std::memcpy(name, h + 0x14, 28);
+    name[28] = 0;
+    const bool prop = props_on && !std::strncmp(name, "/seamwork/inst/out/", 19);
+    // The foliage chunk is /seamwork/mpfmap/<map>/bin; its pos/ and poli/ siblings hold placements and are left alone.
+    const size_t name_len = std::strlen(name);
+    const bool foliage_chunk = !std::strncmp(name, "/seamwork/mpfmap/", 17) && name_len > 21 && !std::strcmp(name + name_len - 4, "/bin");
+    if (foliage_chunk && grass_held) {
+        static std::atomic<int> told{0};
+        if (told.fetch_add(1) < 5)
+            NXLOG_W("xc1de", "graphics: map distances: %s keeps the console's grass: the enlarged effect arena is not in place (issue 0026)",
+                    name);
+    }
+    const bool foliage = grass_on && foliage_chunk;
+    if (!prop && !foliage) return 0;
+    const uint64_t size = chunk_u32(h, 8);
+    if (!size || !nxrt::mem::is_mapped(dest, size)) return 0;
+    if (!g_chunk_seen.exchange(true))
+        NXLOG_I("xc1de", "graphics: map distances: chunk hook active (main+0x%llx)",
+                static_cast<unsigned long long>(K ? kChunkZstd : kChunkInflate));
+    t_in_chunk = true;
+    fn(c);   // the whole function: the registers are left as its return leaves them
+    t_in_chunk = false;
+    if (static_cast<uint32_t>(c->x[0]) != 0) return 1;   // it failed: nothing to scale
+    auto *d = reinterpret_cast<uint8_t *>(dest);
+    int count = 0;
+    if (prop) {
+        const int n = scale_prop_lods(d, size, draw, lod, &count);
+        if (n < 0) NXLOG_W("xc1de", "graphics: map distances: %s is not laid out as expected: left alone", name);
+        else NXLOG_I("xc1de", "graphics: map distances: %s: %d distance(s) of %d prop(s) scaled (draw x%.2g, LOD x%.2g)", name, n, count,
+                     static_cast<double>(draw), static_cast<double>(lod));
+    } else {
+        FoliageScaled f;
+        if (!scale_foliage(d, size, grass, &f)) NXLOG_W("xc1de", "graphics: map distances: %s is not laid out as expected: left alone", name);
+        else NXLOG_I("xc1de", "graphics: map distances: %s: grass x%.2g: %d of %d grid radius(es), %d of %d fade distance(s) raised", name,
+                     static_cast<double>(grass), f.groups_changed, f.groups, f.layers_changed, f.layers);
+    }
+    return 1;   // done: the lifted function returns at once
+}
+
+// Called from main(). The hooks stay in place whatever the settings (the F1 page may raise them later); they do nothing at 1.
+inline void arm_map_distances(uint64_t main_base) {
+    load_map_distances();
+    struct Word { uint64_t off; uint32_t word; };
+    static constexpr Word kCheck[] = {
+        {0x980cc0, 0x528c4f18},   // mov w24, #0x6278 ('xbc1') in the reader fn 0x980c80
+        {0x982454, 0x528c4f1b},   // mov w27, #0x6278 in the reader fn 0x9823e0
+        {kChunkInflate, 0xd503237f}, {0x982c60, 0xb9400c79},   // pacibsp; ldr w25, [x3, #0xc]
+        {kChunkZstd, 0xd503237f}, {0x982e00, 0x910143fd},      // pacibsp; add x29, sp, #0x50
+    };
+    for (const Word &w : kCheck) {
+        uint32_t v = 0;
+        if (!nxrt::mem::is_mapped(main_base + w.off, 4) ||
+            (std::memcpy(&v, reinterpret_cast<const void *>(main_base + w.off), 4), v != w.word)) {
+            NXLOG_W("xc1de", "graphics: map distances: main+0x%llx is not the expected code (another build?): not armed",
+                    static_cast<unsigned long long>(w.off));
+            return;
+        }
+    }
+    g_chunk_orig[0] = nxrt::fn_lookup(main_base + kChunkInflate);
+    g_chunk_orig[1] = nxrt::fn_lookup(main_base + kChunkZstd);
+    if (!g_chunk_orig[0] || !g_chunk_orig[1]) {
+        NXLOG_W("xc1de", "graphics: map distances: the chunk decompressors are not lifted functions of this build: not armed");
+        return;
+    }
+    nxrt::hook_add_entry(main_base + kChunkInflate, chunk_hook<0>);
+    nxrt::hook_add_entry(main_base + kChunkZstd, chunk_hook<1>);
+    NXLOG_I("xc1de", "graphics: map distances: draw x%.2g, LOD x%.2g, grass x%.2g (applied as each area loads; needs the entry hooks "
+            "main+0x982c40/0x982de0 in sites-main.txt)",
+            static_cast<double>(g_draw_scale.load()), static_cast<double>(g_lod_scale.load()), static_cast<double>(g_grass_scale.load()));
+}
+
 // Called from main() once the modules are mapped: the lib_nx.ini overrides must be in place before the guest first mounts the RomFS.
 void install(uint64_t main_base) {
     prepare_lib_nx();
-    arm_live(main_base);   // F1 graphics options applied live (reads nothing until one is saved)
+    arm_map_distances(main_base);   // draw / LOD / grass distance (map data scaled as areas load)
+    arm_live(main_base);            // F1 graphics options applied live (reads nothing until one is saved)
 }
 
 }  // namespace xc1de_gfx
