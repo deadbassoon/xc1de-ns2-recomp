@@ -25,4 +25,6 @@ stick right 1 0 for 1200
 stick right -1 0 for 1200
 @log PERF_END
 @shot end
+# A script must not end on @shot: the shot is taken on the next frame, which end-of-run blocks (FREEZE, shot lost: issue 0034).
+@sleep 2000
 @pass
