@@ -26,11 +26,11 @@ struct Candidate {
     Range range;
     bool ok = false;
 };
-// The new mode: -1 for DLAA (asked for, or the input is within 1 % of the output's width), else the index of the candidate whose range
+// The new mode: -1 for DLAA (asked for, or the input is as wide as the output: DLAA's range is the output only, so 3828x2160 is not DLAA), else the index of the candidate whose range
 // holds the input and whose scale is nearest the actual ratio (a range that holds the input wins over a nearer scale), -1 if none is known.
 inline int pick(const Candidate* c, int n, uint32_t out_w, uint32_t in_w, uint32_t in_h, bool dlaa) {
     const double r = static_cast<double>(out_w) / static_cast<double>(in_w ? in_w : 1);
-    if (dlaa || r < 1.01) return -1;
+    if (dlaa || in_w >= out_w) return -1;
     int best_i = -1;
     double best = 1e9;
     bool best_holds = false;
@@ -45,6 +45,13 @@ inline int pick(const Candidate* c, int n, uint32_t out_w, uint32_t in_w, uint32
         }
     }
     return best_i;
+}
+
+// Presets L / M are the Performance / Ultra Performance models and draw rows of black lines on a ~1:1 input (native 4K). A mode whose range
+// reaches ~1:1 (max width within 1 % of the output) can get a native input later in the session without a mode change, so it keeps the
+// default preset instead of L / M. No per-frame input test: that would re-create DLSS on every swing of the game's resolution.
+inline bool lm_allowed(const Range& mode_range, uint32_t out_w) {
+    return mode_range.max_w && static_cast<double>(mode_range.max_w) * 1.01 < static_cast<double>(out_w);
 }
 
 }  // namespace nxrt::extras::dlss_mode
