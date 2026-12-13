@@ -74,7 +74,7 @@ NXTEST(pick_prefers_a_range_that_holds_the_input) {
     CHECK_EQ(dm::pick(c.data(), n, 3840, 2560, 1440, false), 1);   // Quality (1.5)
     CHECK_EQ(dm::pick(c.data(), n, 3840, 1280, 720, false), 4);    // only Ultra Performance holds 1280x720
     CHECK_EQ(dm::pick(c.data(), n, 3840, 3840, 2160, false), -1);  // native: DLAA
-    CHECK_EQ(dm::pick(c.data(), n, 3840, 3828, 2160, false), -1);  // within 1 % of the output: DLAA
+    CHECK_EQ(dm::pick(c.data(), n, 3840, 3828, 2160, false), 0);   // 1120x632 rung: DLAA's range is the output only; nearest scale among the ranges that hold it (Ultra Quality)
     CHECK_EQ(dm::pick(c.data(), n, 3840, 1920, 1080, true), -1);   // DLAA asked for
 }
 
@@ -89,9 +89,9 @@ NXTEST(rung_changes_do_not_recreate) {
         seq.push_back({3828, 2160});
     }
     CHECK(recreates(seq, 3840, 2160) <= 1);
-    // Starting on the 1120x632 rung (DLAA, whose range is the output only) is the same.
+    // Starting on the 1120x632 rung picks a mode at once whose range holds 3828x2160, no DLAA first.
     seq.insert(seq.begin(), Size{3828, 2160});
-    CHECK(recreates(seq, 3840, 2160) <= 1);
+    CHECK(recreates(seq, 3840, 2160) == 0);
     // Before the ladder fix 1120x632 was 3840x2167, outside every range: each change of rung was a re-create (issue 0031).
     std::vector<Size> old;
     for (int i = 0; i < 50; ++i) {
@@ -99,4 +99,11 @@ NXTEST(rung_changes_do_not_recreate) {
         old.push_back({1920, 1080});
     }
     CHECK(recreates(old, 3840, 2160) >= 99);
+}
+
+NXTEST(preset_l_m_not_used_where_the_range_reaches_native_input) {
+    CHECK(!dm::lm_allowed(dm::Range{1920, 1080, 3840, 2160}, 3840));   // Performance at 2160p: a native input is possible -> default preset
+    CHECK(!dm::lm_allowed(dm::Range{1920, 1080, 3810, 2140}, 3840));   // within 1 % of 1:1
+    CHECK(dm::lm_allowed(dm::Range{960, 540, 2560, 1440}, 3840));      // a range that stops at 1.5x: L / M fine
+    CHECK(!dm::lm_allowed(dm::Range{}, 3840));
 }

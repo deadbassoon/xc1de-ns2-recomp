@@ -154,3 +154,14 @@ None in the game. Tooling: agent-run links Streamline into the sandbox (kept: pr
 - 2026-12-13 09:45: A/B stopped at 5 runs (run budget: 1 per variant); run counts recorded in Evidence
 - 2026-12-13 10:44: status in-progress -> fix-ready
 - 2026-12-13 10:50: xc1de-feature: ladder lock fix + DLSS mode rule tests + Streamline in agent-run; A/B with DLSS (perf_rotate, m.tt, field-0022): 56-154 -> 2 mode lines, 1% lows back to ~95-107; covers 0022 except the 960x540 rung lock (follow-up to file)
+- 2026-12-13 11:00: xc1de-feature, review-fix leg (2 findings, `dlss_mode.h`, `temporal_dlss.cpp`, `test_dlss_mode.cpp`):
+  1. `pick` returned DLAA for input within 1 % of the output, but DLAA's range is the output only, so 3828x2160 failed `in_range` every frame.
+     Now DLAA only when asked for or `in_w >= out_w`; the temporal_dlss `upscale` gate is `render.width < out.width` (candidates exist for 3828).
+     3828x2160 picks a mode whose range holds it (Quality here), no DLAA first. Test: `pick(... 3828 ...) == 0`; rung sequence from 3828 re-creates 0 times.
+  2. L/M presets: new pure `lm_allowed(range, out_w)` (false when the mode's max width is within 1 % of the output). `options()` then leaves the
+     default preset for Performance / Ultra Performance (no L/M where a native input can come without a mode change); the mode line says so once
+     (`model preset default (L is not used where the mode's range reaches a native input)`). No per-frame test, so no re-create per swing.
+     Test `preset_l_m_not_used_where_the_range_reaches_native_input`. Default/J/K unchanged.
+  Proof: dlss_mode unit group 5 of 5 pass (work/0031 ut.cmd); check.ps1 ok; perf_rotate (film-0027, DLSS, 120 fps, install ini)
+  `F:\Games\XB\work\sandbox\n31-fixed\runs\20261213-105247`: PASS, 2 mode lines (DLAA at boot -> Quality at the first 3828x2160 frame), 0 x 3840x2167,
+  115.9 fps, 1% low 95.7, 0 over 2x. Previous fixed run had Performance as second mode; now Quality (nearest scale of the ranges holding 3828).
