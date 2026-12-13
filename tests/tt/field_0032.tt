@@ -1,0 +1,45 @@
+# Issue 0032: grass distance applied live. Loads save slot 2 of fixture film-0027 (Colony 9 outskirts, chapter 3, by day: a grass
+# field towards the shore), stands still, and changes [xc1de] grass_distance mid-run with @config (no area load). The camera turns
+# right and back between the shots: each grass group takes its new radius when the camera enters another grid cell, and the turn
+# brings the view back to the same place.
+#   powershell -File tools\dev\agent-run.ps1 -Save film-0027 -Script tests\tt\field_0032.tt -Seconds 200 -Set xc1de.fps=120
+#   py -3 tests\tt\field_0032_check.py <run>\shots
+# The check: the edge density of the middle-distance band (sparse grass tufts) is clearly higher in x4_live than in x1_before and
+# x1_after (measured at load time by the investigator: 2.37 at x1, 4.35 at x4). Before the fix the @config change does nothing until
+# an area loads, so x4_live looks like x1_before: FAIL.
+# Timing as the investigator's run (host time, @sleep): the boot with saves takes ~75 s to the title.
+@timeout 0
+@sleep 75000
+@shot title
+press A for 12
+@sleep 6000
+@shot menu
+press A for 12
+@sleep 6000
+@shot load_list
+press UP for 12
+@sleep 1500
+@shot load_pick
+press A for 12
+@sleep 3000
+@shot load_confirm
+press A for 12
+@log f0032: load confirmed
+@sleep 45000
+@shot x1_before
+@config xc1de grass_distance 4
+@sleep 2000
+@shot x4_still
+stick right 1 0 for 240
+stick right -1 0 for 240
+@sleep 5000
+@shot x4_live
+@config xc1de grass_distance 1
+@sleep 1000
+stick right 1 0 for 240
+stick right -1 0 for 240
+@sleep 5000
+@shot x1_after
+# A script must not end on @shot: the shot is taken on the next frame, which end-of-run blocks (FREEZE, shot lost: issue 0034).
+@sleep 2000
+@pass
