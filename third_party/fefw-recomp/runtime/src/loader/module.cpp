@@ -405,11 +405,11 @@ bool LoaderAccess::link(Module& m, bool guest_relinks) {
                 case R_AARCH64_GLOB_DAT:
                 case R_AARCH64_JUMP_SLOT: {
                     (type == R_AARCH64_ABS64 ? m.stats_.abs64 : type == R_AARCH64_GLOB_DAT ? m.stats_.glob_dat : m.stats_.jump_slot)++;
-                    // NXRT_LOG_IMPORTS=<module>: every import slot of that module with the symbol it resolves to, so a thunk
+                    // [loader] log_imports = <module> (diagnostic key): every import slot of that module with the symbol it resolves to, so a thunk
                     // reached in a crash report can be named (HANDOVER 89: the retail 3.0.1 sdk's PLT entries carry no names
                     // anywhere else - the dynamic section could not be located offline).
-                    if (const char* lm = std::getenv("NXRT_LOG_IMPORTS"))
-                        if (m.name_ == lm)
+                    static const std::string log_imports = config_get_str("loader", "log_imports", "");
+                    if (!log_imports.empty() && m.name_ == log_imports)
                             NXLOG_I(kTag, "import %s: slot 0x%llx <- %s", m.name_.c_str(), static_cast<unsigned long long>(r.offset),
                                     symidx < m.symbols_.size() ? m.symbols_[symidx].name.c_str() : "?");
                     uint64_t s = resolve(m, unused, symidx, &weak_null);
