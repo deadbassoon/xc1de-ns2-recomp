@@ -196,11 +196,11 @@ shows dynamic_res.
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
-Check: `agent-run -Save field-0022 -Script tests	tperf_rotate.tt -Seconds 200 -DebugMode -Set xc1de.trace_dynres=1,xc1de.fps=120,gfx.shadow_scale=4,xc1de.dynamic_res=<mode>`
+Check: `agent-run -Save field-0022 -Script tests/tt/perf_rotate.tt -Seconds 200 -DebugMode -Set xc1de.trace_dynres=1,xc1de.fps=120,gfx.shadow_scale=4,xc1de.dynamic_res=<mode>`
 (install ini: render_quality native). Count `dynres: level` lines.
-- Before (`dynamic_res=console`): F:GamesXBworksandboxender-holduns�61213-112437: 186 level changes after the area load
+- Before (`dynamic_res=console`): sandbox render-hold run 20261213-112437: 186 level changes after the area load
   (t > 100 s), 12 inside the 21 s PERF_MEASURE window (rung 0 -> 4 -> 2 -> 0 cycles). PASS, 0 errors, 115.8 fps.
-- After (`dynamic_res=auto`): ...uns�61213-112754: 1 line in the whole run (`-1000 -> 0 (fixed 1, hold on)` at boot), 0 in the
+- After (`dynamic_res=auto`): run 20261213-112754: 1 line in the whole run (`-1000 -> 0 (fixed 1, hold on)` at boot), 0 in the
   window. PASS, 0 errors, 115.8 fps. (Stable 1% low 87.9 vs 93.3: within the 1-2 fps/low noise of TESTING.md; not a result.)
 - A GPU-time histogram was not logged. Smoke with the unit-less hook: runs 20261213-112212 / 112345 (45 s) PASS.
 - Not automatable without the game (guest controller state); the trace key is the check, rerun the two commands above.
