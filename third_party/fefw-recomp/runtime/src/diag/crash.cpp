@@ -47,7 +47,10 @@ uint32_t g_exit_code = 4;
 void (*g_on_report)(const char*, void*) = nullptr;
 void* g_user = nullptr;
 
-std::atomic<bool> g_in_handler{false};          // set while the handler runs: a second exception terminates
+// The thread whose crash the handler is reporting (0: none). A fault of that thread inside the handler terminates at once; another
+// thread that faults meanwhile waits for that report (two worker threads trapping on the same freed data in the same millisecond
+// used to terminate the process before either report was written, 2026-12-10).
+std::atomic<DWORD> g_handler_tid{0};
 std::atomic<bool> g_overflow_reported{false};   // the vectored handler already reported this stack overflow
 std::atomic<uint32_t> g_reports{0};
 
@@ -56,6 +59,7 @@ std::atomic<uint32_t> g_reports{0};
 EXCEPTION_RECORD g_ov_rec{};
 CONTEXT g_ov_ctx{};
 DWORD g_ov_tid = 0;
+std::atomic<DWORD> g_ov_worker{0};   // overflow_thread while it writes the report on behalf of g_ov_tid
 
 #if defined(__clang__) || defined(__GNUC__)
 __attribute__((format(printf, 2, 3)))
@@ -303,6 +307,24 @@ void emit(const std::string& text) {
     if (g_on_report) g_on_report(text.c_str(), g_user);
 }
 
+[[noreturn]] void second_exception();
+
+// Takes the handler for the calling thread. Its own second fault inside the handler, or a report that never finishes, terminates.
+void enter_handler() {
+    constexpr DWORD kWaitMs = 20000;
+    const DWORD me = GetCurrentThreadId();
+    for (DWORD waited = 0;; waited += 10) {
+        DWORD owner = 0;
+        if (g_handler_tid.compare_exchange_strong(owner, me)) return;
+        // The overflow worker acts for the handler owner (the overflowing thread, blocked waiting for it): a fault there is
+        // the handler faulting inside itself, and waiting for the owner would only stall until kWaitMs.
+        if (owner == me || (me == g_ov_worker.load() && owner == g_ov_tid) || waited >= kWaitMs) second_exception();
+        Sleep(10);   // another thread's report: it ends the process when it is done (g_terminate), or hands the handler over
+    }
+}
+
+void leave_handler() { g_handler_tid.store(0); }
+
 [[noreturn]] void second_exception() {
     std::fputs("nxrt: second exception inside the crash handler, terminating\n", stderr);
     std::fflush(stderr);
@@ -314,27 +336,29 @@ LONG WINAPI crash_filter(EXCEPTION_POINTERS* ep) {
     if (ep && ep->ExceptionRecord && ep->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW &&
         g_overflow_reported.exchange(false))
         return EXCEPTION_CONTINUE_SEARCH;  // the vectored handler already wrote this report
-    if (g_in_handler.exchange(true)) second_exception();
+    enter_handler();
     if (!ep || !ep->ExceptionRecord || !ep->ContextRecord) {
-        g_in_handler = false;
+        leave_handler();
         return EXCEPTION_CONTINUE_SEARCH;
     }
     emit(build_report(ep->ExceptionRecord, ep->ContextRecord, GetCurrentThreadId()));
     if (g_terminate) TerminateProcess(GetCurrentProcess(), g_exit_code);
-    g_in_handler = false;
+    leave_handler();
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
 DWORD WINAPI overflow_thread(LPVOID) {
+    g_ov_worker.store(GetCurrentThreadId());
     emit(build_report(&g_ov_rec, &g_ov_ctx, g_ov_tid));
     if (g_terminate) TerminateProcess(GetCurrentProcess(), g_exit_code);
+    g_ov_worker.store(0);
     return 0;
 }
 
 LONG WINAPI crash_vectored(EXCEPTION_POINTERS* ep) {
     if (!ep || !ep->ExceptionRecord || !ep->ContextRecord) return EXCEPTION_CONTINUE_SEARCH;
     if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_STACK_OVERFLOW) return EXCEPTION_CONTINUE_SEARCH;
-    if (g_in_handler.exchange(true)) second_exception();
+    enter_handler();
     g_ov_rec = *ep->ExceptionRecord;
     g_ov_ctx = *ep->ContextRecord;
     g_ov_tid = GetCurrentThreadId();
@@ -344,7 +368,7 @@ LONG WINAPI crash_vectored(EXCEPTION_POINTERS* ep) {
         CloseHandle(th);
         g_overflow_reported = true;
     }
-    g_in_handler = false;
+    leave_handler();
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
