@@ -1091,7 +1091,7 @@ float attach_targets(bool fix) {
     if (lo == 0.0f) return 1.0f;
     if (lo != hi && fix) {
         for (uint32_t i = 0; i < n; ++i)
-            if (tex_gpu(ts[i]) && tex_scale(ts[i]) != lo) tex_rescale(ts[i], *F, lo, "a render target of the same pass cannot be scaled");
+            if (tex_gpu(ts[i]) && tex_scale(ts[i]) != lo) tex_rescale(ts[i], *F, lo, "a render target of the same pass cannot be scaled", true);
     }
     return lo;
 }
@@ -2458,7 +2458,7 @@ void prepare_textures(const ProgLayout& pl) {
         if (any) {
             end_pass(true);
             for (uint32_t i = 0; i < n; ++i)
-                if (tex_gpu(ts[i]) && tex_scale(ts[i]) != 1.0f) tex_rescale(ts[i], *F, 1.0f, "a render target of a draw that writes an unscaled storage image");
+                if (tex_gpu(ts[i]) && tex_scale(ts[i]) != 1.0f) tex_rescale(ts[i], *F, 1.0f, "a render target of a draw that writes an unscaled storage image", true);
         }
     }
     if (need.empty() && need_storage.empty()) return;
@@ -2511,7 +2511,9 @@ void prepare_textures(const ProgLayout& pl) {
     }
     for (Texture* t : need_storage) {
         if (tex_scale(t) != 1.0f && std::find(g_storage_unscale.begin(), g_storage_unscale.end(), t) != g_storage_unscale.end())
-            tex_rescale(t, *F, 1.0f, "bound as a storage image");   // imageStore coordinates are not scaled (Ryujinx: ResScaleUnsupported)
+            // imageStore coordinates are not scaled (Ryujinx: ResScaleUnsupported). Forced: the draw needs it at 1, so a shadow map is capped
+            // there (shadow_map_wanted rule 2) and the next attach_targets does not raise it again (a remake + blit back and forth per frame)
+            tex_rescale(t, *F, 1.0f, "bound as a storage image", true);
         if (t->is_display && extras::hdr_highlights_kept()) tex_promote_float(t, *F, "the window");
         tex_ensure_current(t, *F);
         tex_transition(t, *F, VK_IMAGE_LAYOUT_GENERAL);
