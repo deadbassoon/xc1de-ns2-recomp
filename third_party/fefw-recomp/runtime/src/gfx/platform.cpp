@@ -333,6 +333,15 @@ bool init(const InitOptions& opt) {
     SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE, "0");
     SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SPEED_SCALE, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    // [input] directinput = false: SDL leaves out its DirectInput backend. On every device-change notice Windows sends (a
+    // pad connecting, also over Bluetooth, sends several) SDL re-enumerates all DirectInput devices inside SDL_PumpEvents,
+    // on the window thread, which is also the game's main thread: a DualSense Edge connecting mid-game cost 4-5 frames of
+    // 80-170 ms over 4 s (SDL_DINPUT_JoystickDetect, XC1 DE NS2, 2026-12-09). Pads SDL drives through HIDAPI (DualSense,
+    // DualShock 4, Switch, 8BitDo and others) or XInput (Xbox pads) work without it; a pad only DirectInput knows does not.
+    if (!config_get_bool("input", "directinput", true)) {
+        SDL_SetHint(SDL_HINT_JOYSTICK_DIRECTINPUT, "0");
+        NXLOG_I(kTag, "SDL DirectInput joysticks off ([input] directinput = false)");
+    }
 
     SDL_InitFlags flags = SDL_INIT_VIDEO | SDL_INIT_EVENTS;
     if (opt.gamepads) flags |= SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD;
