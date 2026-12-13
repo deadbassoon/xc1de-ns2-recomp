@@ -156,7 +156,13 @@ class Dlss final : public TemporalBackend {
 public:
     explicit Dlss(gfx::Device& dev) : dev_(&dev) {}
     const char* name() const override { return dlaa_ ? "DLAA" : "DLSS"; }
-    void set_dlaa(bool on) { dlaa_ = on; }
+    void set_dlaa(bool on) {
+        if (on != dlaa_) {   // a fresh choice at the next frame
+            unheld_ = {};
+            last_out_ = {};
+        }
+        dlaa_ = on;
+    }
 
     bool evaluate(VkCommandBuffer cb, const TemporalFrame& f) override {
         Sl& s = sl_state();
@@ -166,43 +172,56 @@ public:
         sl::FrameToken* frame = static_cast<sl::FrameToken*>(sl_frame_token());
         if (!frame) return fail("slGetNewFrameToken");
         // The mode: kept while the input size stays in its dynamic range (the game may change its render size per frame), else the one
-        // whose scale is nearest the actual ratio and whose range holds the input (DLAA at the same size).
+        // whose scale is nearest the actual ratio and whose range holds the input (DLAA at the same size). An input no known range holds
+        // keeps the mode the last search gave it while it repeats exactly (unheld_); any other size searches. DLAA asked for: fixed, no search.
         const bool same_out = f.out.width == last_out_.width && f.out.height == last_out_.height;
+        const bool held = dlss_mode::keep(same_out, range_, f.render.width, f.render.height, dlaa_);
+        const bool memo = !held && same_out && unheld_.hit(f.out.width, f.out.height, f.render.width, f.render.height);
+        const bool kept = held || (memo && unheld_.mode == static_cast<int>(last_mode_));
         const uint32_t epoch = g_dlss_preset_epoch.load(std::memory_order_acquire);
-        const WatchdogLongOp long_op(!same_out || !in_range(range_, f.render) || epoch != preset_epoch_);
-        if (epoch != preset_epoch_ && last_mode_ != sl::DLSSMode::eCount && same_out && in_range(range_, f.render)) {   // [dlss] preset changed live
+        const WatchdogLongOp long_op(!kept || epoch != preset_epoch_);
+        if (epoch != preset_epoch_ && last_mode_ != sl::DLSSMode::eCount && kept) {   // [dlss] preset changed live
             preset_epoch_ = epoch;
             if (s.set_options(vp, options(last_mode_, f.out, lm_ok(range_, f.out))) != sl::Result::eOk) return fail("slDLSSSetOptions");
             NXLOG_I(kTag, "%s: model preset %s (mode %s)", name(), dlss_preset_in_mode(last_mode_, lm_ok(range_, f.out)).c_str(), mode_name(last_mode_));
         }
-        if (!same_out || !in_range(range_, f.render)) {
+        if (!kept) {
             preset_epoch_ = epoch;
             sl::DLSSMode m = sl::DLSSMode::eDLAA;
             Range rg{f.out.width, f.out.height, f.out.width, f.out.height};
-            static constexpr struct { sl::DLSSMode m; double scale; } kModes[] = {
-                {sl::DLSSMode::eUltraQuality, 1.3}, {sl::DLSSMode::eMaxQuality, 1.5}, {sl::DLSSMode::eBalanced, 1.0 / 0.58},
-                {sl::DLSSMode::eMaxPerformance, 2.0}, {sl::DLSSMode::eUltraPerformance, 3.0}};
-            constexpr int kN = static_cast<int>(sizeof kModes / sizeof kModes[0]);
-            dlss_mode::Candidate cand[kN];
-            const bool upscale = !dlaa_ && f.render.width < f.out.width;
-            for (int i = 0; upscale && i < kN; ++i) {
-                cand[i].scale = kModes[i].scale;
-                cand[i].ok = range_for(s, kModes[i].m, f.out, &cand[i].range);
+            if (memo) {   // the memoed mode for this exact unheld size, without a search
+                m = static_cast<sl::DLSSMode>(unheld_.mode);
+                rg = unheld_.range;
+            } else {
+                static constexpr struct { sl::DLSSMode m; double scale; } kModes[] = {
+                    {sl::DLSSMode::eUltraQuality, 1.3}, {sl::DLSSMode::eMaxQuality, 1.5}, {sl::DLSSMode::eBalanced, 1.0 / 0.58},
+                    {sl::DLSSMode::eMaxPerformance, 2.0}, {sl::DLSSMode::eUltraPerformance, 3.0}};
+                constexpr int kN = static_cast<int>(sizeof kModes / sizeof kModes[0]);
+                dlss_mode::Candidate cand[kN];
+                const bool upscale = !dlaa_ && f.render.width < f.out.width;
+                for (int i = 0; upscale && i < kN; ++i) {
+                    cand[i].scale = kModes[i].scale;
+                    cand[i].ok = range_for(s, kModes[i].m, f.out, &cand[i].range);
+                }
+                const int pick = dlss_mode::pick(cand, kN, f.out.width, f.render.width, f.render.height, dlaa_);
+                if (pick >= 0) {
+                    m = kModes[pick].m;
+                    rg = cand[pick].range;
+                }
+                // Known: DLAA's output range, or a candidate's optimal settings (pick >= 0). An upscale with none known is not memoed.
+                const bool known = !upscale || pick >= 0;
+                dlss_mode::remember(unheld_, known, f.out.width, f.out.height, f.render.width, f.render.height, static_cast<int>(m), rg);
             }
-            const int pick = dlss_mode::pick(cand, kN, f.out.width, f.render.width, f.render.height, dlaa_);
-            if (pick >= 0) {
-                m = kModes[pick].m;
-                rg = cand[pick].range;
-            }
+            if (!in_range(rg, f.render) && warn_.should(f.out.width, f.out.height, dlaa_))
+                NXLOG_W(kTag, "%s: input %ux%u is outside the range of mode %s for %ux%u (logged once per output size)", name(), f.render.width,
+                        f.render.height, mode_name(m), f.out.width, f.out.height);
             if ((m != last_mode_ || !same_out) && s.set_options(vp, options(m, f.out, lm_ok(rg, f.out))) != sl::Result::eOk) return fail("slDLSSSetOptions");
             if (m != last_mode_ || !same_out)
                 NXLOG_I(kTag, "%s: mode %s, %ux%u -> %ux%u (input range %ux%u .. %ux%u), model preset %s", name(), mode_name(m), f.render.width,
                         f.render.height, f.out.width, f.out.height, rg.min_w, rg.min_h, rg.max_w, rg.max_h, dlss_preset_in_mode(m, lm_ok(rg, f.out)).c_str());
-            if (!in_range(rg, f.render) && !same_out)
-                NXLOG_W(kTag, "%s: input %ux%u is outside every mode's range for %ux%u", name(), f.render.width, f.render.height, f.out.width, f.out.height);
             last_mode_ = m;
             last_out_ = f.out;
-            range_ = rg;
+            range_ = rg;   // the mode's real range: lm_ok and the keep test never see a range stretched over the input
         }
         sl::Constants c;
         c.cameraViewToClip = mat(f.view_to_clip);
@@ -293,6 +312,8 @@ private:
     uint32_t preset_epoch_ = 0;
     VkExtent2D last_out_ = {};
     Range range_;
+    dlss_mode::Unheld unheld_;
+    dlss_mode::WarnOnce warn_;
 };
 
 }  // namespace
