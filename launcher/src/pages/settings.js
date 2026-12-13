@@ -15,7 +15,7 @@ const IS_LINUX = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.
 
 // Options not yet confirmed to work: hidden from the launcher (and the F1 page, gfx_ns2.cpp kGfxVerified), still honoured in the ini.
 // Remove an id here once the user confirms it.
-const UNVERIFIED = ['transparency_res', 'draw_distance', 'lod_distance', 'grass_distance', 'ambient_occlusion', 'ssr', 'bloom', 'god_rays',
+const UNVERIFIED = ['transparency_res', 'draw_distance', 'lod_distance', 'grass_distance', 'ssr', 'god_rays',
   'cloud_shadows', 'post_aa'];
 
 const SECTIONS = [
