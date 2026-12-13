@@ -15,6 +15,8 @@ edit are the issue file (and its plan, if it has one), on the issue's branch in 
 
 ## Method
 - Form hypotheses, and test each against evidence. Mark every finding [measured], [read in code] or [guess].
+- Game-run budget: `docs/TESTING.md`, "Game-run budget and performance runs": one run per variant, performance with
+  `tests/tt/perf_rotate.tt`, check the place before the numbers, reuse runs of the same DLL.
 - To measure, run `powershell -File tools\dev\agent-run.ps1 -Seconds N -DebugMode -Set <debug keys>` (needs a built
   DLL: `tools\dev\build-dll.ps1`). It is the only way you may start the game; never stop another process. Existing
   debug keys first (`config/keys.tsv`, `kDebugKeys` in `third_party/fefw-recomp/runtime/src/diag/config.cpp`).
