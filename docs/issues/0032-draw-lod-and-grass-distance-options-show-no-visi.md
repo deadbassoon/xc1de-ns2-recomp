@@ -2,7 +2,7 @@
 id: 0032
 title: Draw, LOD and grass distance options show no visible change
 type: bug
-status: in-progress
+status: fix-ready
 severity: S2
 area: gfx
 found_in: next@bf09733
@@ -60,7 +60,27 @@ Not a broken hook: the data path works, the options promise more than they can s
 - draw_distance / lod_distance: scale only the per-prop LOD tables of `/seamwork/inst/out/*.te` (gfx_ns2.cpp:1127 `scale_prop_lods`). In Colony 9 those props either already reach 2000-90000 units or are small clutter, and the far scenery is terrain / map models the hook does not touch [measured, findings 2-3]. So on most maps the option has no visible effect.
 
 ## Fix
-Proposal for xc1de-feature. DECISION (the user, 2026-12-13): options that do not visibly apply are dropped, per this
+Done on feature/map-distances-visible (xc1de-feature, 2026-12-13):
+- `xc1de/src/features/gfx_ns2.cpp` section 3 (now "Grass distance"): the chunk hook keeps every loaded foliage chunk (buffer,
+  layout, console radii / fade distances, what was written last). A watcher thread polls `config_generation()` (100 ms) and the
+  fx arena state; the F1 page calls `grass_apply_live()` directly. On a change each chunk is checked to be intact (copy via
+  `ReadProcessMemory`: same layout, same values as written last; else dropped as unloaded) and rewritten (`WriteProcessMemory`)
+  from the console values x the factor (cap 300 as before). Each group then places grass to its new radius the next time the
+  camera enters another grid cell (a step or a camera turn): no forced rebuild (the group object is not reachable without a
+  memory scan or a new hook site). A chunk decompressed over a kept buffer drops it first.
+- Safety line: a kind-2 group runs fn 0x6a46e0 (10-unit cells) when level + [[main+0xc0fd10]+0x3b18] >= 6 and radius >= 40, else
+  fn 0x6a2fc0 (cells from the level); both keep the group's cells indexed in their own unit, so a live change never moves a group
+  across radius 40 (held at 40 / 39.99 until the next area load, logged). The bias read was 0 in the runs, so Colony 9's level-4
+  groups are not affected (x4 live: 40 120 120 120).
+- Effect arena gate (issue 0026) kept: above 1 only while `xc1de_fx_arena::enlarged()` holds, at a load and live; the watcher
+  raises grass once the arena holds (before: an area loaded without it stayed at console until reloaded).
+- draw_distance / lod_distance removed: prop LOD scaling, keys (`config/key-docs.tsv`, `keys.tsv`), F1 entries, `kGfxVerified`
+  rows, launcher fields + UNVERIFIED ids + locale strings. `kGfxVerified` grass_distance stays false (launcher UNVERIFIED too).
+- F1 / launcher text: what it covers (sparse tufts in the middle distance, not the near grass, 4x shows most) and "applies live
+  as you move or turn the camera".
+- testtools (RT): `@config <section> <key> <value...>` = `config_set` mid-run (unit test `tt_script` group); MODIFICATIONS.md.
+
+Original proposal (investigator): DECISION (the user, 2026-12-13): options that do not visibly apply are dropped, per this
 investigation: draw_distance and lod_distance are removed (code, keys, F1, launcher); grass_distance stays, applies live, and is
 listed in F1 Advanced graphics only after the user has seen it work (kGfxVerified stays false until then).
 1. Make grass_distance apply live: keep the foliage chunk's buffer address and grid record offsets from `chunk_hook` (gfx_ns2.cpp:1212) per loaded map, and on an F1 / config change rewrite the radii (and layer distances) from the saved console values times the new factor (same cap as `scale_foliage`). Finding 4 says the per-frame code reads them from that buffer. Check first (debug run) that a live change rebuilds the cells (the group may need its last cell reset to -10000, as 0x6a3b10 does, to rebuild at once) and that the fx_arena gate (gfx_ns2.cpp:1218) still holds.
@@ -70,16 +90,42 @@ listed in F1 Advanced graphics only after the user has seen it work (kGfxVerifie
 
 
 ## Regression check
-Proposed: `tests/tt/field_0032.tt` (the script used here: title, Load Game, UP, A, A, `@sleep 45000`, `@shot field_45`, `@sleep 3000`) with `-Save film-0027`, run at grass 1 and 4; assert in a small py check that the 40-px band edge density at y 560-600 (x 560-1580, 1080p) is at least 1.5x higher at 4 than at 1 (measured 2.37 -> 4.35). For a live-apply fix: one run that changes `grass_distance` through `config_set` mid-run and shots before/after.
+`tests/tt/field_0032.tt` + `tests/tt/field_0032_check.py <run dir>`: loads fixture film-0027 slot 2 (Colony 9 outskirts), x1 at
+load, `@config xc1de grass_distance 4` mid-run, camera turn, shot, `@config ... 1`, turn, shot. The check asserts on the log that
+the loaded `ma0101/bin` chunk is rewritten live at both changes (`x1 -> x4 live: 4 grid radius(es)` and back). The shots are only
+reported: the camera does not return to the same view after a turn (drifts with or without `@rate 60`), so a same-band image
+comparison was not reliable (tried: x4_live 2.41 vs x1 2.28 at y 560 in different views). The look itself: shot x4_live shows
+grass out to the shore where x1 has bare ground (run 20261213-132848, shots x1_before / x4_live / x1_after).
+- Before (pre-fix gfx_ns2.cpp of fc8d165 + the `@config` step): `F:\Games\XB\work\sandbox\map-distances-visible\runs\20261213-134001`:
+  agent-run PASS, check **FAIL** (`live x4: not seen`).
+- After (08b1816, debug mode + grass_probe): `...\runs\20261213-132848`: agent-run PASS (0 errors), check **PASS**.
+- Unit: `scripts\build.ps1 -Test -Filter tt_script`: passed (`config_step`).
+- Issue 0026 arena gate at grass x4 (849d155): `event_theater_0026.tt -DebugMode -Seconds 420 -Set xc1de.fps=120,xc1de.fx_arena_probe=1,xc1de.grass_distance=4`:
+  `...\runs\20261213-134334` PASS, 0 errors, no `fx arena overflow` / `fx arena full` lines; ma0000, ma1401, ma0101 loaded at x4.
+- Earlier runs 20261213-132307 / 132558 crashed in the probe thread (reading a freed X); fixed by reading through ReadProcessMemory.
+
+Proposed by the investigator: `tests/tt/field_0032.tt` (the script used here: title, Load Game, UP, A, A, `@sleep 45000`, `@shot field_45`, `@sleep 3000`) with `-Save film-0027`, run at grass 1 and 4; assert in a small py check that the 40-px band edge density at y 560-600 (x 560-1580, 1080p) is at least 1.5x higher at 4 than at 1 (measured 2.37 -> 4.35). For a live-apply fix: one run that changes `grass_distance` through `config_set` mid-run and shots before/after.
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
 
 ## Diagnostics added
+- `[xc1de] grass_probe` (kDebugKeys, documented in key-docs; gfx_ns2.cpp `grass_probe_tick`): samples the grass cell pool's free
+  list at [X+0x120] (~650/s) and logs once a second how often it was empty, the free node count and each chunk's radii. Hooks on
+  fn 0x6a2fc0 / 0x6a3ba0 / 0x6a46e0 as the issue proposed would need new sites and a re-lift, so it samples instead. Result in
+  Colony 9: never empty in x1 or x4 (free nodes 2 at x1, 8..66 after x4 live): no sign of exhaustion here; hand to issue 0022
+  for Gaur Plain. Keep as a debug key until 0022 is settled, then remove.
+- `xc1de_fx_arena::last_x()` (accessor for the probe).
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Load a save in an open grass field (Colony 9 outskirts towards the shore, or Gaur Plain), daytime; grass distance at Console.
+   The dev panel (debug mode) lists Grass distance among the unverified options; or set `[xc1de] grass_distance` there.
+2. Stand still and look across the field: note where the grass tufts stop and bare ground starts.
+3. Set Grass distance to 4x; close the panel; turn the camera once around (or take a few steps). Within a second the sparse tufts
+   reach much further out (towards the shore in Colony 9); the grass near you looks the same.
+4. Set it back to Console and turn the camera again: the far tufts go away. No area change or reload needed.
+5. Say whether it is worth keeping (then it gets listed in F1 and the launcher); the launcher no longer has Draw / LOD distance.
 
 ## History
 - 2026-12-13 09:05: new
@@ -87,3 +133,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-13 09:07: status triaged -> in-progress; branch  -> feature/map-distances-visible
 - 2026-12-13 10:45: investigated (xc1de-investigator): grass works but the visible change is small; draw/LOD has no visible effect in Colony 9 (data); proposal: live grass apply, drop or redescribe draw/LOD, grass pool probe (possible link to 0022)
 - 2026-12-13 13:09: status in-progress -> in-progress; branch feature/map-distances-visible -> feature/map-distances-visible
+- 2026-12-13 13:50: status in-progress -> fix-ready
