@@ -2,11 +2,11 @@
 id: 0031
 title: next runs less steady than dev at 120 fps (116 -> 110)
 type: bug
-status: triaged
+status: in-progress
 severity: S2
 area: fps
 found_in: next@bf09733
-branch:
+branch: feature/next-perf
 plan:
 reports: []
 soak:
@@ -60,3 +60,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-13 09:05: new
 - 2026-12-13 09:06: status new -> triaged
+- 2026-12-13 09:07: status triaged -> in-progress; branch  -> feature/next-perf
