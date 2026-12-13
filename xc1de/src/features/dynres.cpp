@@ -20,7 +20,7 @@
 #include <thread>
 
 #include "nxrt/config.h"
-#include "nxrt/hooks.h"
+#include "nxrt/dispatch.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
 #include "nxrt/runtime.h"
