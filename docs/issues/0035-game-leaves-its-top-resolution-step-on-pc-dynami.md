@@ -2,7 +2,7 @@
 id: 0035
 title: Game leaves its top resolution step on PC; dynamic_res=off settles at 87.5%
 type: bug
-status: fix-ready
+status: resolved
 severity: S2
 area: graphics
 found_in: next@bf09733
@@ -223,3 +223,5 @@ Check: `agent-run -Save field-0022 -Script tests/tt/perf_rotate.tt -Seconds 200 
 - 2026-12-13 11:31: status in-progress -> fix-ready
 - 2026-12-13 11:40: xc1de-feature: dynres.cpp (meter hook), runs 112437 (console) vs 112754 (auto) recorded; fix-ready
 - 2026-12-13 11:50: review fixes: auto uses nxrt::render_quality_locks_ladder (shared with RT ladder_lock_active; unit test + standalone check ok); controller pointer cached, writes only on change, no VirtualQuery on the hot path; hold re-confirmed in run 20261213-113544 (1 level line at boot, PASS, 115.9 fps). Note: main+0x979120/0x979138 are calls the meter makes itself (period virtual), not callers of it
+- 2026-12-13: user verified on the installed build next @ 70be97c (INSTALLED.txt): "Looks good" (120 fps steady, no grass/background pulse, F1 Advanced graphics). Resolved by the user.
+- 2026-12-13 12:42: status fix-ready -> resolved

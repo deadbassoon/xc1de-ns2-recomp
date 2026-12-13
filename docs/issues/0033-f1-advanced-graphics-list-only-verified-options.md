@@ -2,7 +2,7 @@
 id: 0033
 title: F1 Advanced graphics: list only verified options, rename the section
 type: chore
-status: fix-ready
+status: resolved
 severity: S3
 area: ui
 found_in: next@bf09733
@@ -67,3 +67,5 @@ None.
 - 2026-12-13 11:15: status in-progress -> fix-ready
 - 2026-12-13: smoke PASS at 136c7bc (F:\Games\XB\work\sandbox\gfx-options-verified\runs\20261213-111412: 116.0 fps, 0 errors); fix-ready.
 - 2026-12-13: the user verified bloom and ambient occlusion in game: both are listed in F1 Advanced graphics and the launcher (kGfxVerified, UNVERIFIED).
+- 2026-12-13: user verified on the installed build next @ 70be97c (INSTALLED.txt): "Looks good" (120 fps steady, no grass/background pulse, F1 Advanced graphics). Resolved by the user.
+- 2026-12-13 12:42: status fix-ready -> resolved
