@@ -63,6 +63,7 @@ add_library(xc1de_rt SHARED
     "${XC1DE_ROOT}/xc1de/src/boot.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/debug_keys.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/film_slot.cpp"
+    "${XC1DE_ROOT}/xc1de/src/features/dynres.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/framerate.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/fx_arena.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/gfx_ns2.cpp"

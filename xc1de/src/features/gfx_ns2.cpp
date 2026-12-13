@@ -123,7 +123,6 @@ inline Overrides lib_nx_overrides() {
     // Named settings. Each one is a lib_nx.ini key the console sets to save GPU time.
     // (The NS2 parser, fn 0x672540, skips shadowHalf, dof, gamma, cube, lutnum and luttex1/2: there are no settings for those.)
     named_switch(ov, "transparency_res", "console", "full", "TransReduction", "off");    // transparencies at full instead of 0.5 x 0.5
-    named_switch(ov, "dynamic_res", "console", "off", "red_Auto", "off");                // the game's own resolution ladder
     // Post effects (console state in the comment).
     named_toggle(ov, "ambient_occlusion", "tssao", true);         // on: temporal SSAO
     named_toggle(ov, "ssr", "ssr", true);                         // on: screen-space reflections
