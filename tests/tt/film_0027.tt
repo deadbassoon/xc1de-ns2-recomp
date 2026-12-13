@@ -1,0 +1,59 @@
+# Issue 0027: Event Theater > メインストーリー > 第一章 > 未来を掴む者 (second entry), which ends in the pre-rendered 4K AV1 film.
+# Needs the save fixture film-0027 (F:\Games\XB\work\fixtures\film-0027\save, a copy of the user's saves; never committed):
+#   powershell -File tools\dev\agent-run.ps1 -Save film-0027 -Script tests\tt\film_0027.tt -Seconds 440 -DebugMode -Set xc1de.fps=120
+# Presses last 12 frames (100 ms at 120 fps): the default 4 frames (33 ms at 120 fps, one 30 Hz tick) was lost now and then.
+# Timing (host time, @sleep): with saves the boot takes longer than without, and at 45 s the title was sometimes still at
+# "Press Any Button", so the presses shifted. The chapter list also needs time to load before Down, or the Down is lost and the
+# first entry (巨神と機神) plays instead. Check shots/chapter1_pick.png: the cursor must be on 未来を掴む者.
+# With this timing the cutscene is picked at ~100 s, the film's player is set up ~164 s later (log: movie.trace:
+# MediaExtractor::Initialize), pictures run ~10-35 s after that (vcodec: read #2 ... end of stream delivered).
+@timeout 0
+@sleep 75000
+@shot title
+press A for 12
+@sleep 6000
+@shot menu
+press DOWN for 12
+@sleep 800
+press DOWN for 12
+@sleep 800
+@shot menu_event_theater
+press A for 12
+@sleep 6000
+@shot theater
+press A for 12
+@sleep 6000
+@shot main_story
+press A for 12
+@sleep 6000
+@shot chapter1
+press DOWN for 12
+@sleep 2000
+@shot chapter1_pick
+press A for 12
+@log film0027: cutscene picked
+@sleep 20000
+@shot cs_20s
+@sleep 20000
+@shot cs_40s
+@sleep 20000
+@shot cs_60s
+@sleep 20000
+@shot cs_80s
+@sleep 20000
+@shot cs_100s
+@sleep 20000
+@shot cs_120s
+@sleep 20000
+@shot cs_140s
+@sleep 20000
+@shot cs_160s
+@sleep 20000
+@shot cs_180s
+@sleep 20000
+@shot cs_200s
+@sleep 20000
+@shot cs_220s
+@sleep 20000
+@shot cs_240s
+@pass

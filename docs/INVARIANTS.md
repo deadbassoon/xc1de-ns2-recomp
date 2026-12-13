@@ -4,11 +4,17 @@ Three rules the project holds itself to. Breaking one has cost a session's work,
 
 ## 1. The game runs in a single instance, owned by the operator
 
-The game runs on the operator's machine, in one instance, and the operator decides when it starts and stops.
-Automation must not terminate or restart it. Reading logs and snapshots is always fine. An experiment that needs a
-different launch configuration is prepared as a command and run by the operator. After the process exits, wait about
-25 seconds before the next launch: the runtime releases its memory mapping lazily, and an early relaunch fails with
-`MapViewOfFileEx error 487`. Linking while the game runs fails with `permission denied`.
+The game runs on the operator's machine, in one instance, and the operator decides when their game starts and stops.
+Automation must not terminate or restart it. Reading logs and snapshots is always fine. After the process exits, wait
+about 25 seconds before the next launch: the runtime releases its memory mapping lazily, and an early relaunch fails
+with `MapViewOfFileEx error 487`. Linking while the game runs fails with `permission denied`.
+
+**Agent runs.** An agent may start the game only through `tools/dev/agent-run.ps1`, which enforces the rest of this
+rule: it refuses while any `xc1de_boot.exe` runs, holds a machine-wide lock so only one run exists, waits out the 25 s
+gap, runs from a sandbox (`F:\Games\XB\work\sandbox\<topic>\`: its own exe link, DLL, ini, save, log and pipeline
+cache; game data and the shader cache are read from the install, the preload pack is off so nothing is written beside
+it), and stops only the process it started, after a fixed time. Nothing else of the install is written by an agent:
+installing (`tools/dev/install.ps1`) is the operator's step.
 
 ## 2. The shader cache is append-only
 
