@@ -2,7 +2,7 @@
 id: 0033
 title: F1 Advanced graphics: list only verified options, rename the section
 type: chore
-status: in-progress
+status: fix-ready
 severity: S3
 area: ui
 found_in: next@bf09733
@@ -64,3 +64,5 @@ None.
 - 2026-12-13 09:06: status triaged -> in-progress; branch  -> feature/gfx-options-verified
 - 2026-12-13: implemented on feature/gfx-options-verified; port to pr/xc1de-graphics-options and pr/xc1de-map-distances later (note in 0028)
 - 2026-12-13: build + check.ps1 pass; the 60 s agent-run smoke is pending: the user's game was running (agent-run refused for ~10 min). Run it, then set fix-ready.
+- 2026-12-13 11:15: status in-progress -> fix-ready
+- 2026-12-13: smoke PASS at 136c7bc (F:\Games\XB\work\sandbox\gfx-options-verified\runs\20261213-111412: 116.0 fps, 0 errors); fix-ready.
