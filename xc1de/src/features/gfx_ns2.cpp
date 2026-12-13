@@ -123,7 +123,6 @@ inline Overrides lib_nx_overrides() {
     // Named settings. Each one is a lib_nx.ini key the console sets to save GPU time.
     // (The NS2 parser, fn 0x672540, skips shadowHalf, dof, gamma, cube, lutnum and luttex1/2: there are no settings for those.)
     named_switch(ov, "transparency_res", "console", "full", "TransReduction", "off");    // transparencies at full instead of 0.5 x 0.5
-    named_switch(ov, "dynamic_res", "console", "off", "red_Auto", "off");                // the game's own resolution ladder
     // Post effects (console state in the comment).
     named_toggle(ov, "ambient_occlusion", "tssao", true);         // on: temporal SSAO
     named_toggle(ov, "ssr", "ssr", true);                         // on: screen-space reflections
@@ -1018,6 +1017,23 @@ inline constexpr nxrt::play::GameOption kGfxOptions[] = {
      "Moving cloud shadows on the ground. Takes effect after a restart.", kOffValues, kOffZh, kOffEn, 2, false},
 };
 
+// Which kGfxOptions entries the F1 page lists (issue 0033): only options confirmed to work. The others stay readable as ini keys, so each
+// can be tested and set to true here once confirmed. Same order as kGfxOptions.
+inline constexpr bool kGfxVerified[] = {
+    true,    // shadow_scale
+    false,   // transparency_res
+    true,    // ambient_occlusion (user verified 2026-12-13)
+    false,   // ssr
+    true,    // bloom (user verified 2026-12-13)
+    false,   // god_rays
+    false,   // post_aa
+    false,   // draw_distance (issue 0032)
+    false,   // lod_distance
+    false,   // grass_distance
+    false,   // cloud_shadows
+};
+static_assert(sizeof kGfxVerified / sizeof kGfxVerified[0] == sizeof kGfxOptions / sizeof kGfxOptions[0], "one flag per option");
+
 inline void load_map_distances();   // section 3
 
 inline void option_saved(const nxrt::play::GameOption &o, const char *value) {
@@ -1043,10 +1059,19 @@ inline void option_saved(const nxrt::play::GameOption &o, const char *value) {
 const nxrt::play::GamePlay &game_play_table() {
     static const nxrt::play::GamePlay gp = [] {
         nxrt::play::GamePlay g;   // nothing else: no frame hook, display options or input hooks (play mode runs as without a table)
-        g.options_title_zh = "异度神剑 画面增强";
-        g.options_title_en = "Xenoblade: beyond the console";
-        g.graphics_options = kGfxOptions;
-        g.graphics_option_count = static_cast<int>(sizeof kGfxOptions / sizeof kGfxOptions[0]);
+        g.options_title_zh = "高级画面";
+        g.options_title_en = "Advanced graphics";
+        // F1 lists the verified options; the dev panel (debug mode) also gets the others, so they can be tried and A/B-compared
+        // there before they are marked verified.
+        static nxrt::play::GameOption shown[sizeof kGfxOptions / sizeof kGfxOptions[0]];
+        static nxrt::play::GameOption unverified[sizeof kGfxOptions / sizeof kGfxOptions[0]];
+        int n = 0, u = 0;
+        for (size_t i = 0; i < sizeof kGfxOptions / sizeof kGfxOptions[0]; ++i)
+            (kGfxVerified[i] ? shown[n++] : unverified[u++]) = kGfxOptions[i];
+        g.graphics_options = shown;
+        g.graphics_option_count = n;
+        g.dev_options = u ? unverified : nullptr;
+        g.dev_option_count = u;
         g.option_saved = &option_saved;
         return g;
     }();

@@ -46,6 +46,24 @@ The strictness follows the spike's result: exact hashes, a perceptual tolerance,
 Save fixtures are user data: `F:\Games\XB\work\fixtures\<name>\save\`, copied into the sandbox, never into the real
 save folder, never committed.
 
+## Game-run budget and performance runs (the user, 2026-12-13)
+
+Game runs are the slow, serial part (one machine-wide, minutes each). Spend them only where they answer something:
+- **Performance: one run per variant.** Runs of the same build at the 120 fps cap differ by about 1-2 fps (issue 0028, leg M).
+  Repeat a variant only when its difference to the other side is inside that noise; 5+ fps, or a clearly different hitch count,
+  needs no repeat. Measure only when a decision or a PR text needs the number.
+- **Standard script: `tests/tt/perf_rotate.tt`** (load a fixture, one warm-up turn, two measured turns of the camera in place).
+  Turning loads the view every frame, so it shows lows that standing or walking hides, and it repeats where walking drifts.
+  Report the warm-up turn apart (first-use stutter) from the measured turns (steady state). A route walked from a waypoint is
+  added when a question needs it (streaming, traversal), not by default.
+- **Check the place before the numbers:** the run's log has the expected area load and the `loaded` shot shows the scene;
+  for a 120 fps question the run presents ~116/s (a display at 60 Hz caps presents at 60/s: say so, and judge by frame time).
+- **Reuse:** a run of the same DLL (same build-info commit and clean tree) and exe is not repeated; a baseline (origin/main,
+  dev) is measured once per question and reused across legs.
+- **Regression checks:** the run without the fix is done once, when the check is added; later rounds rerun only the fixed side.
+- **Short:** 1-3 minutes a run; long runs are for soak questions only.
+- DLSS and other upscalers only run in the sandbox if agent-run links them in (issue 0031); otherwise say the run had none.
+
 ## Tier 4a: films (issue 0008)
 
 Pre-rendered films have an exact oracle that needs no footage: decode the same file from the game data with ffmpeg and

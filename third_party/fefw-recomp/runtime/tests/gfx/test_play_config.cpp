@@ -1889,3 +1889,14 @@ NXTEST(render_quality_tuning_contract) {
     CHECK(t.game_handles_render_quality.load());
     t.game_handles_render_quality.store(prev);
 }
+
+NXTEST(render_quality_locks_ladder_rule) {
+    CHECK(nxrt::render_quality_locks_ladder("native", false, false));
+    CHECK(nxrt::render_quality_locks_ladder("performance", true, false));
+    CHECK(!nxrt::render_quality_locks_ladder("console", true, false));
+    CHECK(!nxrt::render_quality_locks_ladder("native", true, true));   // the game module handles it
+    CHECK(nxrt::render_quality_locks_ladder("", true, false));         // unset: lock_render_size
+    CHECK(!nxrt::render_quality_locks_ladder("", false, false));
+    CHECK(nxrt::render_quality_locks_ladder("Console", true, false));  // unknown name (case-sensitive): lock_render_size
+    CHECK(!nxrt::render_quality_locks_ladder("Native", false, false));
+}

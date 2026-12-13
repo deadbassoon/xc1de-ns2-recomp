@@ -138,7 +138,7 @@ export const en = {
     'settings.noControlsAfter': '. The game creates it on its first start, so Window and Sound and controls become editable after that. The other options work now.',
     'settings.sec.picture': 'Picture',
     'settings.sec.frameRate': 'Frame rate',
-    'settings.sec.graphics': 'Graphics (beyond console)',
+    'settings.sec.graphics': 'Advanced graphics',
     'settings.sec.window': 'Window',
     'settings.sec.sound': 'Sound and controls',
     'settings.sec.input': 'Input, saves and log',

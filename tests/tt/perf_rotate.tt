@@ -1,0 +1,31 @@
+# Standard performance script (docs/TESTING.md, "Performance runs"): load the newest save of a fixture, then turn the camera
+# in place with the right stick. Turning brings new geometry into view every frame (culling, LOD, uploads, dynamic resolution),
+# so it shows the lows that standing or walking hides, and it repeats from run to run where walking drifts.
+#   powershell -File tools\dev\agent-run.ps1 -Save film-0027 -Script tests\tt\perf_rotate.tt -Seconds 200 -Set xc1de.fps=120
+# The turns count frames: at 60 fps they take twice as long, so give -Seconds 260 there (200 s ends before PERF_END: FAIL).
+# Fixture film-0027: Colony 9, commercial district, at night (no daytime fixture yet). Check the run's log for the area load
+# (`mpfmap/ma0101`) and the shot `loaded` before using the numbers: a run that is not there measures something else.
+# Phases (log markers): PERF_WARMUP = one turn that also builds shaders and uploads textures seen for the first time (report it
+# apart, as the stutter number); PERF_MEASURE..PERF_END = two turns, right then back left: use the 10 s `hitch:` windows that lie
+# fully inside it. `for <n>` counts frames: compare runs at the same [xc1de] fps only.
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 45000
+@shot loaded
+@log PERF_WARMUP
+stick right 1 0 for 1200
+@log PERF_MEASURE
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@log PERF_END
+@shot end
+# A script must not end on @shot: the shot is taken on the next frame, which end-of-run blocks (FREEZE, shot lost: issue 0034).
+@sleep 2000
+@pass

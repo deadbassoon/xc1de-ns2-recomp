@@ -854,7 +854,10 @@ float compute_attachment_scale(int w, int h, int target, int flags, bool compres
     if (scene == 1.0f && out == 1.0f && !quality_set && !rung_top) return 1.0f;
     float sc = w >= out_min ? out : scene;
     // A lower rung is drawn at the size of the top one, so DLSS / FSR see the same input whatever the game's dynamic resolution does.
-    if (rung_top) sc = scene * static_cast<float>(rung_top) / static_cast<float>(w);
+    // Neither side may pass the top rung's (16:9): 1120x632 is not 16:9, and scaled by its width alone it is 7 lines taller than a
+    // 2160p output (3840x2167), which is in no DLSS mode's input range, so every change to or from that rung re-created the feature.
+    if (rung_top)
+        sc = scene * std::min(static_cast<float>(rung_top) / static_cast<float>(w), static_cast<float>(rung_top) * 9.0f / 16.0f / static_cast<float>(h));
     // Output-side derivative targets (e.g. XC1DE's 1536x864 = 0.8 * 1080p) must not inherit `scene` (which assumes 720p base),
     // otherwise 4K native scales 1536x864 -> 4608x2592 and 1440p native scales it -> 3072x1728.
     if (w > 1280 && w < out_min && h > 720) sc = std::min(sc, out);
@@ -1696,10 +1699,10 @@ TexGpu* tex_gpu_scaled(Texture* t, float scale) { return tex_or_null(t, scale); 
 // Not 1 while any target scales (the scene set or, with [gfx] output_scale, only the output side): the callers ask "is scaling on".
 bool ladder_lock_active() {
     static const bool on = [] {
-        if (nxrt::gfx::tuning().game_handles_render_quality.load(std::memory_order_relaxed)) return false;   // native_res: the game module sizes the 3D pass
-        const nxrt::RenderQualityMode* m = nxrt::render_quality_mode(nxrt::config_get_str("upscale", "render_quality", "").c_str());
-        const bool lock = m ? m->share > 0.0 : nxrt::config_get_bool("upscale", "lock_render_size", true);   // "console" is the dynamic resolution on purpose
-        NXLOG_I(kTag, "dynamic-resolution lock %s (%s)", lock ? "on" : "off", m ? "[upscale] render_quality" : "[upscale] lock_render_size");
+        const std::string rq = nxrt::config_get_str("upscale", "render_quality", "");
+        const bool game = nxrt::gfx::tuning().game_handles_render_quality.load(std::memory_order_relaxed);   // native_res: the game module sizes the 3D pass
+        const bool lock = nxrt::render_quality_locks_ladder(rq.c_str(), nxrt::config_get_bool("upscale", "lock_render_size", true), game);
+        NXLOG_I(kTag, "dynamic-resolution lock %s (%s)", lock ? "on" : "off", nxrt::render_quality_mode(rq.c_str()) ? "[upscale] render_quality" : "[upscale] lock_render_size");
         return lock;
     }();
     return on;
