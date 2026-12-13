@@ -3,6 +3,7 @@
 
 #include "nxrt/log.h"
 
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -14,6 +15,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace nxrt {
@@ -35,6 +37,18 @@ std::unordered_map<std::string, std::string> g_ini;
 // every key read so far, keyed by canonical id, ordered for a stable dump.
 std::map<std::string, Seen> g_seen;
 std::string g_file;   // the path config_load_file() was last given (config_file_path)
+// config_generation(): bumped after every change of g_ini, so a ConfigValue (nxrt/config_value.h) knows when to read again.
+std::atomic<uint64_t> g_gen{1};
+void bump() { g_gen.fetch_add(1, std::memory_order_acq_rel); }
+// Keys read through a ConfigValue (config_note_live).
+std::mutex& live_mu() {
+    static std::mutex m;
+    return m;
+}
+std::unordered_set<std::string>& live_ids() {
+    static std::unordered_set<std::string> ids;   // function-local: ConfigValue objects at namespace scope register during static init
+    return ids;
+}
 
 std::string S(const char* p) { return p ? std::string(p) : std::string(); }
 
@@ -199,8 +213,11 @@ std::unordered_map<std::string, std::string> parse_ini(const std::string& text) 
 
 void replace_ini(const std::string& text) {
     auto parsed = parse_ini(text);  // parse outside the lock
-    std::lock_guard<std::mutex> g(g_mu);
-    g_ini = std::move(parsed);
+    {
+        std::lock_guard<std::mutex> g(g_mu);
+        g_ini = std::move(parsed);
+    }
+    bump();
 }
 
 std::string fmt_double(double v) {
@@ -286,13 +303,31 @@ bool config_write(const char* section, const char* key, const std::string& value
 }
 
 void config_clear() {
-    std::lock_guard<std::mutex> g(g_mu);
-    g_ini.clear();
+    {
+        std::lock_guard<std::mutex> g(g_mu);
+        g_ini.clear();
+    }
+    bump();
 }
 
 void config_set(const char* section, const char* key, const char* value) {
-    std::lock_guard<std::mutex> g(g_mu);
-    g_ini[canon_id(S(section), S(key))] = S(value);
+    {
+        std::lock_guard<std::mutex> g(g_mu);
+        g_ini[canon_id(S(section), S(key))] = S(value);
+    }
+    bump();
+}
+
+uint64_t config_generation() { return g_gen.load(std::memory_order_acquire); }
+
+void config_note_live(const char* section, const char* key) {
+    std::lock_guard<std::mutex> g(live_mu());
+    live_ids().insert(canon_id(S(section), S(key)));
+}
+
+bool config_is_live(const char* section, const char* key) {
+    std::lock_guard<std::mutex> g(live_mu());
+    return live_ids().count(canon_id(S(section), S(key))) != 0;
 }
 
 std::string config_get_str(const char* section, const char* key, const char* def) {

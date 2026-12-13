@@ -17,6 +17,7 @@
 #include "nxrt/log.h"
 #include "nxrt/kernel.h"
 #include "nxrt/config.h"
+#include "nxrt/config_value.h"
 
 namespace nxrt::media {
 bool media_film_range_hit(uint64_t addr, uint64_t size);   // video_codec.cpp: was a film frame read into this range
@@ -91,8 +92,10 @@ void nvnCommandBufferDrawArrays(NVNcommandBuffer* cmd, NVNdrawPrimitive mode, in
 std::atomic<uint64_t> g_dbg_textbox{0}, g_dbg_buffer{0};
 std::atomic<int> g_dbg_instances{0};
 
+static const nxrt::DebugFlag g_draw_bt{"nvn", "draw_bt"};   // live
+
 void draw_backtrace(int count, int instances) {
-    static const bool on = nxrt::config_get_bool("nvn", "draw_bt", false);
+    const bool on = g_draw_bt;
     static std::atomic<int> logged{0};
     static std::atomic<int> last{-1};
     if (!on || count != 6 || instances < 2 || instances > 400 || last.exchange(instances) == instances) return;

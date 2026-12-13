@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "nxrt/config.h"
+#include "nxrt/config_value.h"
 #include "nxrt/render_quality.h"
 #include "nxrt/ftrace.h"
 #include "nxrt/gfx_tuning.h"
@@ -1957,6 +1958,8 @@ bool gpu_untile_impl(Texture* t, TexGpu& g, Frame& f, const char** why) {
 }
 }  // namespace
 
+static const nxrt::DebugFlag g_tex_prep_log{"nvn", "tex_prep_log"};   // [nvn] tex_prep_log = 1: one line per upload with where the data came from (live)
+
 void tex_ensure_current(Texture* t, Frame& f) {
     NXFT_MIN("tex.ensure", 30000);
     TexGpu* g = tex_or_null(t);
@@ -2087,7 +2090,7 @@ void tex_ensure_current(Texture* t, Frame& f) {
     }
     be::tx_mark("tx.use", t);
     {
-        static const bool log_uploads = nxrt::config_get_bool("nvn", "tex_prep_log", false);      // [nvn] tex_prep_log = 1: one line per upload with where the data came from
+        const bool log_uploads = g_tex_prep_log;
         if (log_uploads)
             NXLOG_I(kTag, "upload t%u %s %ux%ux%u L%u storage %llu KB%s sched 0x%x gen %u: %s %.2f ms", t->id, t->fmt ? t->fmt->name : "?", t->b.width, t->b.height, t->b.depth, t->levels,
                     static_cast<unsigned long long>(t->storage_size >> 10), t->vpool ? " sparse" : "", static_cast<unsigned>(t->prep_sched.load()), static_cast<unsigned>(t->prep_gen.load()),

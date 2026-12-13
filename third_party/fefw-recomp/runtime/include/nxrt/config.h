@@ -28,6 +28,14 @@ double config_get_double(const char* section, const char* key, double def = 0.0)
 bool config_get_bool(const char* section, const char* key, bool def = false);       // 1/0 true/false yes/no on/off, case-insensitive
 bool config_has(const char* section, const char* key);                              // set by env or ini
 
+// ---- live values (a key changed with config_set while the program runs; nxrt/config_value.h) ----
+// Moves after every change of the in-memory config (config_set, config_write, config_load_*, config_clear). Environment variables
+// changed at run time do not move it. A reader that caches a value reads it again when the generation has moved.
+uint64_t config_generation();
+// Keys read through a ConfigValue: a change applies without a restart. ConfigValue's constructor registers its key.
+void config_note_live(const char* section, const char* key);
+bool config_is_live(const char* section, const char* key);
+
 // Where a value came from: "env", "ini" or "default". For the startup dump.
 const char* config_source(const char* section, const char* key);
 // Logs (Info, tag "config") every key read so far with its effective value and source.

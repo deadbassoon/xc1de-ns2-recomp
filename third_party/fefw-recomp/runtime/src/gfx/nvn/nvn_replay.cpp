@@ -27,6 +27,7 @@
 #include <intrin.h>
 
 #include "nxrt/config.h"
+#include "nxrt/config_value.h"
 #include "nxrt/diag.h"
 #include "nxrt/frame_limiter.h"
 #include "nxrt/ftrace.h"
@@ -2069,6 +2070,8 @@ Texture* feedback_clone(Texture* t) {
     return c.get();
 }
 
+static const nxrt::DebugFlag g_fb_debug{"nvn", "fb_debug"};   // live
+static const nxrt::ConfigValue<std::string> g_fb_debug_hash{"nvn", "fb_debug_hash", ""};
 void feedback_prepare(const ProgLayout& pl) {
     g_fb_use.clear();
     g_color_feedback = 0;
@@ -2099,8 +2102,8 @@ void feedback_prepare(const ProgLayout& pl) {
         g_fb_seen = false;
         return;
     }
-    static const bool fb_debug = nxrt::config_get_bool("nvn", "fb_debug", false);
-    static const std::string fb_debug_hash = nxrt::config_get_str("nvn", "fb_debug_hash", "");
+    const bool fb_debug = g_fb_debug;
+    const std::string fb_debug_hash = fb_debug ? g_fb_debug_hash.get() : std::string();
     Texture* rt_tex[8] = {};
     void* rt_gpu[8] = {};
     const uint32_t nrt = std::min<uint32_t>(S.ncolor, 8u);
@@ -8434,6 +8437,7 @@ void note_frame_for_pacing() {
     }
 }
 
+static const ConfigValue<int64_t> g_gpuperf_ab{"nvn", "gpuperf_ab", 0};   // live
 void replay_begin_submit(Frame& f) {
     gpl_note_presents(counters().presents.load(std::memory_order_relaxed));   // [nvn] gpl_async defers draws only while frames are flowing
     note_frame_for_pacing();
@@ -8498,7 +8502,7 @@ void replay_begin_submit(Frame& f) {
     }
     {   // S38: device-local pool copies and tracked barriers. [nvn] gpuperf_ab = N: both are off in even windows of N presents and on in odd
         // ones (the paired-window measurement of S29); without it they follow their own settings.
-        static const int64_t ab = config_get_int("nvn", "gpuperf_ab", 0);
+        const int64_t ab = g_gpuperf_ab;
         static const bool tracked = config_get_str("nvn", "pass_barriers", "tracked") != "full";
         static int last_on = -1;
         bool on = true;

@@ -26,6 +26,7 @@
 #include <unordered_map>
 
 #include "nxrt/config.h"
+#include "nxrt/config_value.h"
 #include "nxrt/diag.h"
 #include "nxrt/frame_limiter.h"
 #include "nxrt/ftrace.h"
@@ -239,8 +240,9 @@ thread_local bool t_render_thread = false;
 thread_local bool t_reporting_render_throw = false;
 // [nvn] test_throw_every = N (tests only): every Nth recorded submission and every Nth present throws std::bad_alloc, to check that
 // a failed render job costs a frame and nothing else.
+static const nxrt::ConfigValue<int64_t> g_test_throw_every{"nvn", "test_throw_every", 0};   // live
 void test_throw(std::atomic<uint64_t>& n) {
-    static const int64_t every = nxrt::config_get_int("nvn", "test_throw_every", 0);
+    const int64_t every = g_test_throw_every;
     if (every > 0 && (n.fetch_add(1) + 1) % static_cast<uint64_t>(every) == 0) throw std::bad_alloc();
 }
 std::atomic<uint64_t> g_test_records{0}, g_test_presents{0};

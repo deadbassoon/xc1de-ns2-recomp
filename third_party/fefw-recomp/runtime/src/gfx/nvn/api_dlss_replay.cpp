@@ -33,6 +33,7 @@
 #include "nvn_format.h"
 #include "nvn_gpu_internal.h"
 #include "nxrt/config.h"
+#include "nxrt/config_value.h"
 #include "nxrt/gfx_tuning.h"
 #include "nxrt/log.h"
 #include "nxrt/nvn_backend.h"
@@ -447,12 +448,13 @@ float half_to_float(uint16_t h) {
 // and, for checking the jitter and motion vector conventions on the game's frames, the raw input (_in.bin: rgba16f), the raw motion vectors
 // (_mv.bin: rg16f, when the texture is) and _frame.txt (sizes, jitter, motion vector scale). [dlss] dump_max pairs at most.
 // Debugging: the game hands over pre-exposure HDR, too dark to see as it is.
+static const ConfigValue<int64_t> g_dlss_dump_every{"dlss", "dump_every", 0};   // live
+static const ConfigValue<int64_t> g_dlss_dump_max{"dlss", "dump_max", 8};
 void maybe_dump(Frame& f, NetGpu& n, const DlssEval& e, const Region& c, const Region& rm, const gfx::Image& result,
                 Texture* final_tex, const Region& ro) {
-    static const int64_t every = config_get_int("dlss", "dump_every", 0);
     // [dlss] dump_max = N (default 8): how many pairs a run may write. A screen that only appears later in a
     // session (the blade tuning screen of issue #96) needs a cap high enough to still be reached.
-    static const int64_t max_dumps = config_get_int("dlss", "dump_max", 8);
+    const int64_t every = g_dlss_dump_every, max_dumps = g_dlss_dump_max;
     static int dumps = 0;
     const bool second = n.dump_pair;
     n.dump_pair = false;
