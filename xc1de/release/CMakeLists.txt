@@ -62,6 +62,7 @@ message(STATUS "nxrt: libvorbis ${NXRT_VORBIS_LIB} (movie audio)")
 add_library(xc1de_rt SHARED
     "${XC1DE_ROOT}/xc1de/src/boot.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/debug_keys.cpp"
+    "${XC1DE_ROOT}/xc1de/src/features/gfx_ns2.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/input.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/shader_prepare.cpp"
     "${XC1DE_ROOT}/xc1de/src/opus301.cpp"

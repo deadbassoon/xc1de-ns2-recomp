@@ -75,6 +75,32 @@ const SECTIONS = [
     ],
   },
   {
+    // Beyond the console. [gfx] shadow_scale enlarges the shadow maps in the runtime; the [xc1de] keys rewrite the game's own render
+    // settings (lib_nx.ini, xc1de/src/features/gfx_ns2.cpp). Every field's first option is the console's state, which changes nothing.
+    title: 'settings.sec.graphics', icon: 'sparkles', file: 'game',
+    fields: [
+      { id: 'shadow_scale', type: 'select', label: 'settings.shadowSize.label', sec: 'gfx', key: 'shadow_scale', def: '1',
+        options: [['1', 'settings.gfx.console'], ['2', 'settings.shadowSize.x2'], ['4', 'settings.shadowSize.x4']],
+        normalize: (v) => { const s = String(v).trim(); return s === '2' || s === '4' ? s : '1'; },
+        hint: 'settings.shadowSize.hint' },
+      { id: 'transparency_res', type: 'select', label: 'settings.transRes.label', sec: 'xc1de', key: 'transparency_res', def: 'console',
+        options: [['console', 'settings.gfx.console'], ['full', 'settings.gfx.full']],
+        normalize: (v) => (String(v).trim().toLowerCase() === 'full' ? 'full' : 'console'),
+        hint: 'settings.transRes.hint' },
+      ...[
+        // [id/key, console state, locale stem]
+        ['ambient_occlusion', true, 'ao'], ['ssr', true, 'ssr'], ['bloom', true, 'bloom'], ['god_rays', true, 'godRays'],
+        ['cloud_shadows', true, 'cloudShadows'], ['post_aa', true, 'postAa'],
+      ].map(([key, consoleOn, stem]) => {
+        const other = consoleOn ? 'off' : 'on';
+        return { id: key, type: 'select', label: `settings.${stem}.label`, sec: 'xc1de', key, def: 'console',
+          options: [['console', consoleOn ? 'settings.gfx.consoleOn' : 'settings.gfx.consoleOff'], [other, `settings.gfx.${other}`]],
+          normalize: (v) => (String(v).trim().toLowerCase() === other ? other : 'console'),
+          hint: `settings.${stem}.hint` };
+      }),
+    ],
+  },
+  {
     title: 'settings.sec.sound', icon: 'volume-2', file: 'game',
     fields: [
       { id: 'audio_device', type: 'text', file: 'controls', label: 'settings.audioDevice.label', sec: 'audio', key: 'device', def: 'default',
