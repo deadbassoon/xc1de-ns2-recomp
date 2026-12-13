@@ -107,3 +107,18 @@ NXTEST(preset_l_m_not_used_where_the_range_reaches_native_input) {
     CHECK(dm::lm_allowed(dm::Range{960, 540, 2560, 1440}, 3840));      // a range that stops at 1.5x: L / M fine
     CHECK(!dm::lm_allowed(dm::Range{}, 3840));
 }
+
+NXTEST(widen_keeps_an_input_no_range_holds) {
+    const dm::Range dlaa{3840, 2160, 3840, 2160};
+    const dm::Range w = dm::widen(dlaa, 3828, 2160);   // DLAA's range does not hold 3828x2160
+    CHECK(dm::in_range(w, 3828, 2160));
+    CHECK(dm::in_range(w, 3840, 2160));
+    CHECK(!dm::in_range(w, 3000, 2160));
+    const dm::Range same = dm::widen(dm::Range{1920, 1080, 3840, 2160}, 2560, 1440);   // held: unchanged
+    CHECK(same.min_w == 1920 && same.max_w == 3840 && same.min_h == 1080 && same.max_h == 2160);
+    const dm::Range none = dm::widen(dm::Range{}, 3828, 2160);   // no range known
+    CHECK(dm::in_range(none, 3828, 2160));
+    // The search runs once: after widening, every frame of the same size is kept.
+    CHECK(dm::keep(true, w, 3828, 2160));
+    CHECK(dm::keep(true, w, 3840, 2160));
+}

@@ -1183,9 +1183,9 @@ void tab_graphics(const LiveStatus& live, Page& p, float bottom_h) {
             }
             int pidx = dlss_preset_index(g3d.dlss_preset);
             if (card_choice("dlss_preset", "DLSS 模型", "DLSS model",
-                            "DLSS 使用的 AI 模型（实时切换）。默认 = 驱动按模式自动选择；K 是 Transformer 模型，画质最好；J 拖影更少但更闪。",
+                            "DLSS 使用的 AI 模型（实时切换）。默认 = 驱动按模式自动选择；K 是 Transformer 模型，画质最好；J 拖影更少但更闪。L / M 仅用于输入范围达不到输出尺寸的模式（2160p 输出下不生效）。",
                             "Which AI model DLSS uses (applies live). Default lets the driver choose per mode; K is the transformer model and "
-                            "looks best; J ghosts less but flickers more.",
+                            "looks best; J ghosts less but flickers more. L / M apply only to a mode whose input range stops short of the output (not used at 2160p).",
                             &pidx, kDlssPresetZh, kDlssPresetEn, kDlssPresetCount, false, true)) {
                 g3d.dlss_preset = kDlssPresetKeys[pidx];
                 mark(p);

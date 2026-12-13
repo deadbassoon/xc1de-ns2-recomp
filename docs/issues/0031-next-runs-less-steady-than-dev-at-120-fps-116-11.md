@@ -165,3 +165,10 @@ None in the game. Tooling: agent-run links Streamline into the sandbox (kept: pr
   Proof: dlss_mode unit group 5 of 5 pass (work/0031 ut.cmd); check.ps1 ok; perf_rotate (film-0027, DLSS, 120 fps, install ini)
   `F:\Games\XB\work\sandbox\n31-fixed\runs\20261213-105247`: PASS, 2 mode lines (DLAA at boot -> Quality at the first 3828x2160 frame), 0 x 3840x2167,
   115.9 fps, 1% low 95.7, 0 over 2x. Previous fixed run had Performance as second mode; now Quality (nearest scale of the ranges holding 3828).
+- 2026-12-13 11:30: xc1de-feature, review round 2 of 4e9de46:
+  1. L/M rule kept; stated plainly: `[dlss] preset` text in config/key-docs.tsv + keys.tsv and the F1 menu hint (play_ui.cpp, zh + en) say L/M
+     apply only to a mode whose input range stops short of the output (not used at 2160p output); the I-level mode line says so once per mode choice.
+  2. `dlss_mode::widen(range, w, h)` (pure): when the picked range does not hold the input (DLAA's output-only range, nearest scale not holding it,
+     no range known), temporal_dlss keeps the widened range, so the search (5 GetOptimalSettings + watchdog) runs once per size class, and logs
+     "input ... is outside the range of mode ..." once at W (no longer hidden by same_out). Test `widen_keeps_an_input_no_range_holds`.
+  Proof: dlss_mode unit group 6 of 6, build ok, check.ps1 ok. No game run: with a range that holds the input (default/K, Quality at 3828) the mode lines are unchanged.

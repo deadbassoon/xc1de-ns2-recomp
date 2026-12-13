@@ -47,6 +47,15 @@ inline int pick(const Candidate* c, int n, uint32_t out_w, uint32_t in_w, uint32
     return best_i;
 }
 
+// The range kept for a chosen mode: when no range holds the input (DLAA's output-only range, a nearest-scale mode that does not hold it, or
+// no range known) it is widened to include the input, so the next frames at that size are kept instead of re-running the whole search
+// (5 slDLSSGetOptimalSettings calls under a watchdog) every frame. The caller logs the out-of-range case once, at W.
+inline Range widen(const Range& r, uint32_t w, uint32_t h) {
+    if (in_range(r, w, h)) return r;
+    if (!r.max_w) return Range{w, h, w, h};
+    return Range{r.min_w < w ? r.min_w : w, r.min_h < h ? r.min_h : h, r.max_w > w ? r.max_w : w, r.max_h > h ? r.max_h : h};
+}
+
 // Presets L / M are the Performance / Ultra Performance models and draw rows of black lines on a ~1:1 input (native 4K). A mode whose range
 // reaches ~1:1 (max width within 1 % of the output) can get a native input later in the session without a mode change, so it keeps the
 // default preset instead of L / M. No per-frame input test: that would re-create DLSS on every swing of the game's resolution.

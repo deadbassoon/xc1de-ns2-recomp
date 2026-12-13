@@ -198,8 +198,11 @@ public:
             if (m != last_mode_ || !same_out)
                 NXLOG_I(kTag, "%s: mode %s, %ux%u -> %ux%u (input range %ux%u .. %ux%u), model preset %s", name(), mode_name(m), f.render.width,
                         f.render.height, f.out.width, f.out.height, rg.min_w, rg.min_h, rg.max_w, rg.max_h, dlss_preset_in_mode(m, lm_ok(rg, f.out)).c_str());
-            if (!in_range(rg, f.render) && !same_out)
-                NXLOG_W(kTag, "%s: input %ux%u is outside every mode's range for %ux%u", name(), f.render.width, f.render.height, f.out.width, f.out.height);
+            if (!in_range(rg, f.render)) {   // once per search: the range is widened so the next frames at this size are kept
+                NXLOG_W(kTag, "%s: input %ux%u is outside the range of mode %s for %ux%u: kept as is", name(), f.render.width, f.render.height,
+                        mode_name(m), f.out.width, f.out.height);
+                rg = dlss_mode::widen(rg, f.render.width, f.render.height);
+            }
             last_mode_ = m;
             last_out_ = f.out;
             range_ = rg;
