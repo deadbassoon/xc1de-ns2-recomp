@@ -1062,12 +1062,17 @@ const nxrt::play::GamePlay &game_play_table() {
         nxrt::play::GamePlay g;   // nothing else: no frame hook, display options or input hooks (play mode runs as without a table)
         g.options_title_zh = "高级画面";
         g.options_title_en = "Advanced graphics";
+        // F1 lists the verified options; the dev panel (debug mode) also gets the others, so they can be tried and A/B-compared
+        // there before they are marked verified.
         static nxrt::play::GameOption shown[sizeof kGfxOptions / sizeof kGfxOptions[0]];
-        int n = 0;
+        static nxrt::play::GameOption unverified[sizeof kGfxOptions / sizeof kGfxOptions[0]];
+        int n = 0, u = 0;
         for (size_t i = 0; i < sizeof kGfxOptions / sizeof kGfxOptions[0]; ++i)
-            if (kGfxVerified[i]) shown[n++] = kGfxOptions[i];
+            (kGfxVerified[i] ? shown[n++] : unverified[u++]) = kGfxOptions[i];
         g.graphics_options = shown;
         g.graphics_option_count = n;
+        g.dev_options = u ? unverified : nullptr;
+        g.dev_option_count = u;
         g.option_saved = &option_saved;
         return g;
     }();
