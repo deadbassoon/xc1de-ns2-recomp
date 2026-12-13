@@ -55,6 +55,7 @@
 #include "nvn_spirv_patch.h"
 #include "nvn_shaders.h"
 #include "nvn_texprep.h"
+#include "nvn_film_probe.h"
 
 namespace nxrt::media { bool media_film_active(); }
 
@@ -373,6 +374,54 @@ bool lean_setting() {
 inline bool lean_on() { return g_lean; }
 // The bound slots of S.vtx / S.ubo / S.ssbo as bit masks (kept by the BindBuffers op and by apply buffered state, made again at every submission).
 uint32_t g_bm_vtx = 0, g_bm_ubo[6] = {}, g_bm_ssbo[6] = {};
+
+// [nvn] film_slot_trace (debug key, issue 0027): the film picture's storage binding as the replay resolves it (CPU bytes now) and, read
+// back at the end of the submission, as the GPU's buffer holds it.
+struct FilmProbeRb { uint64_t addr, present; VkBuffer buf; VkDeviceSize off, range; uint64_t cpu; };
+std::vector<FilmProbeRb> g_film_rb;
+void film_probe_note(uint64_t addr, uint64_t size, VkBuffer buf, VkDeviceSize off, VkDeviceSize range, bool snapped, VkDeviceSize avail) {
+    if (size != film_probe::kNv12Bytes || !film_probe::on()) return;
+    static uint32_t n = 0;
+    if (n >= 4000) return;
+    ++n;
+    const uint64_t cpu = film_probe::hash_y(host_ptr(addr));
+    const uint64_t pr = counters().presents.load(std::memory_order_relaxed);
+    NXLOG_I("nvn.film", "rep present %llu addr %llx y %016llx %s range %llu avail %llu", static_cast<unsigned long long>(pr),
+            static_cast<unsigned long long>(addr), static_cast<unsigned long long>(cpu), snapped ? "mirror" : "pool",
+            static_cast<unsigned long long>(range), static_cast<unsigned long long>(avail));
+    if (buf && buf != dummy_buffer()) g_film_rb.push_back({addr, pr, buf, off, range, cpu});
+}
+void film_probe_flush(Frame& f) {
+    if (g_film_rb.empty()) return;
+    for (const FilmProbeRb& r : g_film_rb) {
+        gfx::Buffer rb;
+        if (device().create_buffer(512, VK_BUFFER_USAGE_TRANSFER_DST_BIT, gfx::MemoryUse::Readback, &rb, "film probe") != VK_SUCCESS || !rb.mapped) continue;
+        std::memset(rb.mapped, 0xEE, 512);
+        VkBufferCopy cp[64];
+        uint32_t nc = 0;
+        for (uint32_t i = 0; i < 64; ++i) {
+            const VkDeviceSize o = i * (film_probe::kYBytes / 64) + film_probe::kYBytes / 128;
+            if (o + 8 <= r.range) cp[nc++] = VkBufferCopy{r.off + o, i * 8u, 8};
+        }
+        memory_barrier(f.cb);
+        if (nc) vkCmdCopyBuffer(f.cb, r.buf, rb.buffer, nc, cp);
+        const FilmProbeRb rr = r;
+        f.defer([rb, rr, nc]() mutable {
+            uint64_t h = 1469598103934665603ull;
+            const uint8_t* m = static_cast<const uint8_t*>(rb.mapped);
+            for (uint32_t i = 0; i < 64; ++i) {
+                uint64_t w = 0;
+                std::memcpy(&w, m + i * 8, 8);
+                h = (h ^ w) * 1099511628211ull;
+            }
+            NXLOG_I("nvn.film", "gpu present %llu addr %llx y %016llx cpu-at-replay %016llx %s (%u samples)", static_cast<unsigned long long>(rr.present),
+                    static_cast<unsigned long long>(rr.addr), static_cast<unsigned long long>(h), static_cast<unsigned long long>(rr.cpu),
+                    h == rr.cpu ? "same" : "DIFF", nc);
+            device().destroy_buffer(rb);
+        });
+    }
+    g_film_rb.clear();
+}
 // What set 0 of the graphics bind point holds from the last push: valid for one command buffer and one pipeline layout, until
 // something else binds graphics state (begin_draw then finds no bound pipeline).
 struct PushedSet0 {
@@ -1203,6 +1252,7 @@ void flush_rt_cpu_readback() {
                 device().invalidate_buffer(rb);
                 const tegra::LevelLayout& lv = L.layout.levels[0];   // only level 0 was copied
                 tegra::tile_level(L.desc, lv, static_cast<const uint8_t*>(rb.mapped) + lv.linear_offset, ref->mem + lv.tiled_offset);
+                tev(ref.get(), "readback_landed", reinterpret_cast<uint64_t>(ref->mem), lv.tiled_size);
                 static std::atomic<int> s_big{0};
                 if (s_big.fetch_add(1) < 8)
                     NXLOG_I(kTag, "rt_cpu_readback: texture %u (%s %ux%u) -> pool 0x%llx", ref->id, ref->fmt && ref->fmt->name ? ref->fmt->name : "?",
@@ -2384,6 +2434,22 @@ void prepare_textures(const ProgLayout& pl) {
         const DescriptorBinding& b = d.shader->refl.bindings[d.index];
         const TexResolved& r = resolve_texture_ref(d, tmp);
         if (!r.tex) continue;
+        // [nvn] trace_tex_size: what a draw into a traced texture samples, once per (target, source) pair; the source is traced from then on
+        // (XC1DE NS2's save-slot pictures are drawn from a texture that is not one of the traced sizes, 2026-12-09).
+        if (tev_any()) {
+            for (uint32_t ci = 0; ci < S.ncolor && ci < 8; ++ci) {
+                Texture* ct = S.color_tex[ci].get();
+                if (!ct || ct == r.tex || !tev_traced(ct)) continue;
+                static std::set<std::pair<uint32_t, uint32_t>> s_seen;
+                if (!s_seen.insert({ct->id, r.tex->id}).second) continue;
+                tev_add(r.tex);
+                NXLOG_I("nvn.tev", "t%u is drawn from t%u: %s %ux%ux%u L%u layers %u target %d %s mem %p size %llu scale %.2f%s%s, fs %s binding %s",
+                        ct->id, r.tex->id, r.tex->fmt ? r.tex->fmt->name : "?", r.tex->b.width, r.tex->b.height, r.tex->b.depth, r.tex->levels,
+                        r.tex->layers, static_cast<int>(r.tex->b.target), r.tex->block_linear ? "tiled" : "linear", static_cast<const void*>(r.tex->mem),
+                        static_cast<unsigned long long>(r.tex->storage_size), tex_scale(r.tex), tex_gpu_rendered(r.tex) ? " gpu_written" : "",
+                        r.has_view ? " (view)" : "", d.shader->hash.c_str(), b.name.c_str());
+            }
+        }
         // [fs] tag_textures (HANDOVER 87): log the tagged resource this draw samples, once per texture per frame, so a UI element that
         // shows up in the frame can be named. Untagged textures (the game's own render targets, the effects) stay silent.
         if (ui_probe && r.tex->dbg_frame != g_dbg_frame) {
@@ -3280,6 +3346,7 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
                             br = mirror_capture_bind(bind.addr, bind.size, wr, gfx_no_wb);
                             if (br.ok && br.snapped) {
                                 bi = {br.buffer, br.offset, std::min<VkDeviceSize>(bind.size ? bind.size : br.avail, br.avail)};
+                                film_probe_note(bind.addr, bind.size, bi.buffer, bi.offset, bi.range, true, br.avail);
                                 break;
                             }
                         } else {
@@ -3341,6 +3408,7 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
                             }
                         }
                         if (br.ok && !read_only_gfx) gpu_wrote(bind.addr, bi.range, kWriteStorage);      // a storage buffer may be written by the shader
+                        film_probe_note(bind.addr, bind.size, bi.buffer, bi.offset, bi.range, false, br.avail);
                     }
                     break;
                 }
@@ -8745,6 +8813,7 @@ void replay_end_submit(Frame& f) {
     }
     flush_pending_reports();
     end_pass();
+    film_probe_flush(f);
     flush_rt_cpu_readback();
     if (mirror_capture_on()) mirror_capture_end(F->cb);   // GPU writes in the copies back to the pools before the serial signals
     mirror_end_submit();

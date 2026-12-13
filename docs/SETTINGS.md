@@ -8,8 +8,8 @@ There are two settings files, read by different code:
 | `controls.ini` | the play layer (`src/gfx/play/**`) | the F1 settings page: window, resolution, audio, HDR, input |
 
 `nxrt.ini` sits in the install folder. It is rendered by setup from `config/nxrt.ini.in`; the launcher edits values and
-leaves other lines alone. An `NXRT_*` environment variable wins over the file. Every key is documented in
-`third_party/fefw-recomp/runtime/docs/CONFIG.md`, and `config/keys.tsv` is the key table.
+leaves other lines alone. An `NXRT_*` environment variable wins over the file. `config/keys.tsv` is the key table
+(generated from the code by `tools/ci/config_table.py`); `third_party/fefw-recomp/runtime/docs/CONFIG.md` has the rules and notes.
 
 `controls.ini` is written by the F1 page and read back at start. The repository root holds a development copy.
 
@@ -58,8 +58,8 @@ If a change alters a default that existing files already hold, add an entry to `
 `kRuntimeFactoryRev` in `play_config.cpp` instead of changing the constant: an old `controls.ini` then moves once and
 a value the player picked stays.
 
-If the runtime needs to see the setting too, it belongs in `nxrt.ini`: add a row to `config/keys.tsv` and document it in
-`CONFIG.md`.
+If the runtime needs to see the setting too, it belongs in `nxrt.ini`: read it with `config_get_*`, describe it in
+`config/key-docs.tsv` and run `py -3 tools/ci/config_table.py` to regenerate `config/keys.tsv`.
 
 ## When the page misbehaves
 

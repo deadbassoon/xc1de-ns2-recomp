@@ -17,6 +17,7 @@
 #include "nxrt/config.h"
 #include "nxrt/diag.h"
 #include "nxrt/frame_limiter.h"
+#include "nxrt/game.h"
 #include "nxrt/gfx.h"
 #include "nxrt/log.h"
 
@@ -38,11 +39,17 @@ int fg_setting() {
     static const int v = [] {
         std::string m = config_get_str("dlss", "frame_gen", "0");
         for (char& c : m) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (m == "1" || m == "dlss" || m == "dlssg" || m == "on") return 1;
-        if (m == "2") return 2;
-        if (m == "3" || m == "fsr3" || m == "fsr") return 3;
-        if (m != "0" && m != "off" && !m.empty()) NXLOG_W(kTag, "[dlss] frame_gen = %s is not known: off", m.c_str());
-        return 0;
+        int mode = 0;
+        if (m == "1" || m == "dlss" || m == "dlssg" || m == "on") mode = 1;
+        else if (m == "2") mode = 2;
+        else if (m == "3" || m == "fsr3" || m == "fsr") mode = 3;
+        else if (m != "0" && m != "off" && !m.empty()) NXLOG_W(kTag, "[dlss] frame_gen = %s is not known: off", m.c_str());
+        if (mode != 0 && nxrt::game::info().frame_gen_unsupported) {
+            NXLOG_W(kTag, "[dlss] frame_gen = %s ignored: frame generation is not supported for %s (it has hung the GPU driver); off",
+                    m.c_str(), nxrt::game::info().title);
+            return 0;
+        }
+        return mode;
     }();
     return v;
 }

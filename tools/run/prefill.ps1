@@ -34,7 +34,6 @@ function Set-Status([string]$phase, [double]$elapsed, [int]$collected, [string]$
 $sw = [Diagnostics.Stopwatch]::StartNew()
 Write-Output ('PREFILL: collecting shaders the cache lacks, up to ' + $Seconds + ' s (measured on a 12,104 cache: 24 s)')
 $env:NXRT_NVN_DUMP_MISSING = $missing
-$env:NXRT_NVN_DS_DEBUG = '1'
 
 # The headless run starts the whole game, so it can die early for reasons that do not repeat: a device loss, or a guest
 # assertion during bring-up (issue #25: svcBreak 6 s in, 12,132 records already loaded, nothing collected). One retry turns

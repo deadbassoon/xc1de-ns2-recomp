@@ -375,6 +375,20 @@ struct Overlay::Impl {
     std::atomic<bool> picker_needs_refresh{true};
     std::atomic<bool> want_hide{false};   // request_hide: applied at the start of the next draw (the menu runs with mu held)
 
+    // The dev panel strip (set_strip): drawn while the menu is closed, at the right edge. The mouse goes to it only over its rectangle.
+    std::function<void()> strip_fn;
+    std::atomic<bool> strip_shown{false};
+    std::atomic<bool> strip_collapsed{false};
+    int strip_sc = 0;                     // [debug] panel_key (debug mode only), 0 = none
+    std::atomic<float> strip_x0{0}, strip_y0{0}, strip_x1{0}, strip_y1{0};   // the rectangle drawn last (window pixels); x1 <= x0: none
+    unsigned strip_buttons = 0;           // handle_event: mouse buttons that went down on the strip (they go to it until released)
+    float strip_mx = -1.f, strip_my = -1.f;   // handle_event: the pointer's last position (the wheel goes to the strip only over it)
+    bool strip_over(float x, float y) const;
+    bool strip_event(const input::Event& e);   // mu not held
+    void draw_strip(const FrameInfo& f);       // mu held, inside an ImGui frame
+    void diag_header();                        // the Diagnostics window's read-only parts (also the strip's Status: draw_status_info)
+    void diag_timing();
+
     // The pad for the menu (set_menu_pad, on the thread that polls the pads)
     uint64_t menu_chord = 0;              // [gfx] overlay_pad as npad bits; 0 = no chord
     uint64_t menu_prev = 0;               // the buttons at the last poll
@@ -537,12 +551,7 @@ void Overlay::Impl::build_ui() {
     ImGui::SetNextWindowSize(ImVec2(diag_w, 0), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowCollapsed(true, ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Diagnostics")) {
-        const GpuInfo& g = ctx.device->gpu();
-        ImGui::Text("GPU: %s", g.name.c_str());
-        ImGui::Text("Vulkan 1.3, driver 0x%08x, validation %s%s", g.driver_version, ctx.device->validation_enabled() ? "on" : "off",
-                    ctx.device->headless() ? ", headless" : "");
-        const VkExtent2D e = r.extent();
-        ImGui::Text("Target: %ux%u, %u images, %u frames in flight", e.width, e.height, r.image_count(), r.frames_in_flight());
+        diag_header();
 
         ImGui::SeparatorText("Presentation");
         const PresentMode modes[] = {PresentMode::Fifo, PresentMode::FifoRelaxed, PresentMode::Mailbox, PresentMode::Immediate};
@@ -590,33 +599,7 @@ void Overlay::Impl::build_ui() {
             ImGui::TextDisabled(platform::relative_mouse_is_raw() ? "(unaccelerated)" : "(system scaling!)");
         }
 
-        ImGui::SeparatorText("Timing");
-        const RendererStats rs = r.stats();
-        const float dt_ms = ImGui::GetIO().DeltaTime * 1000.f;
-        frame_ms[frame_ms_pos] = dt_ms;
-        frame_ms_pos = (frame_ms_pos + 1) % 120;
-        ImGui::Text("CPU frame %.2f ms (%.0f fps)   GPU %.2f ms (avg %.2f)", dt_ms, dt_ms > 0 ? 1000.f / dt_ms : 0.f, rs.gpu_ms_last, rs.gpu_ms_avg);
-        ImGui::PlotLines("##ft", frame_ms, 120, frame_ms_pos, nullptr, 0.f, 33.f, ImVec2(0, 48));
-        ImGui::Text("frames %llu, swapchains %llu, out-of-date %llu, screenshots %llu", static_cast<unsigned long long>(rs.frames),
-                    static_cast<unsigned long long>(rs.swapchain_creates), static_cast<unsigned long long>(rs.out_of_date),
-                    static_cast<unsigned long long>(rs.screenshots));
-        const ValidationStats vs = ctx.device->validation_stats();
-        ImGui::Text("validation: %llu errors, %llu warnings", static_cast<unsigned long long>(vs.errors), static_cast<unsigned long long>(vs.warnings));
-
-        ImGui::SeparatorText("NVN front end");
-        ImGui::Text("%zu entry points, %zu implemented; stub calls %llu (%zu distinct)", nvn::entry_count(), nvn::implemented_count(),
-                    static_cast<unsigned long long>(nvn::stub_calls_total()), nvn::stubs_called_distinct());
-        if (ImGui::TreeNode("Most called stubs")) {
-            auto calls = nvn::called_entries();
-            int shown = 0;
-            for (auto& c : calls) {
-                if (c.implemented) continue;
-                ImGui::Text("%8llu  %s", static_cast<unsigned long long>(c.calls), c.entry->name);
-                if (++shown >= 12) break;
-            }
-            if (!shown) ImGui::TextDisabled("none called");
-            ImGui::TreePop();
-        }
+        diag_timing();
     }
     ImGui::End();
     for (auto& p : panels) {
@@ -625,6 +608,47 @@ void Overlay::Impl::build_ui() {
                                  ImGuiCond_FirstUseEver);
         if (ImGui::Begin(p.title.c_str())) p.fn();
         ImGui::End();
+    }
+}
+
+void Overlay::Impl::diag_header() {
+    Renderer& r = *ctx.renderer;
+    const GpuInfo& g = ctx.device->gpu();
+    ImGui::TextWrapped("GPU: %s", g.name.c_str());
+    ImGui::TextWrapped("Vulkan 1.3, driver 0x%08x, validation %s%s", g.driver_version, ctx.device->validation_enabled() ? "on" : "off",
+                       ctx.device->headless() ? ", headless" : "");
+    const VkExtent2D e = r.extent();
+    ImGui::TextWrapped("Target: %ux%u, %u images, %u frames in flight", e.width, e.height, r.image_count(), r.frames_in_flight());
+}
+
+void Overlay::Impl::diag_timing() {
+    Renderer& r = *ctx.renderer;
+    ImGui::SeparatorText("Timing");
+    const RendererStats rs = r.stats();
+    const float dt_ms = ImGui::GetIO().DeltaTime * 1000.f;
+    frame_ms[frame_ms_pos] = dt_ms;
+    frame_ms_pos = (frame_ms_pos + 1) % 120;
+    ImGui::TextWrapped("CPU frame %.2f ms (%.0f fps)   GPU %.2f ms (avg %.2f)", dt_ms, dt_ms > 0 ? 1000.f / dt_ms : 0.f, rs.gpu_ms_last, rs.gpu_ms_avg);
+    ImGui::PlotLines("##ft", frame_ms, 120, frame_ms_pos, nullptr, 0.f, 33.f, ImVec2(-1.f, 48.f * (ui_scale > 0.f ? ui_scale : 1.f)));
+    ImGui::TextWrapped("frames %llu, swapchains %llu, out-of-date %llu, screenshots %llu", static_cast<unsigned long long>(rs.frames),
+                       static_cast<unsigned long long>(rs.swapchain_creates), static_cast<unsigned long long>(rs.out_of_date),
+                       static_cast<unsigned long long>(rs.screenshots));
+    const ValidationStats vs = ctx.device->validation_stats();
+    ImGui::TextWrapped("validation: %llu errors, %llu warnings", static_cast<unsigned long long>(vs.errors), static_cast<unsigned long long>(vs.warnings));
+
+    ImGui::SeparatorText("NVN front end");
+    ImGui::TextWrapped("%zu entry points, %zu implemented; stub calls %llu (%zu distinct)", nvn::entry_count(), nvn::implemented_count(),
+                       static_cast<unsigned long long>(nvn::stub_calls_total()), nvn::stubs_called_distinct());
+    if (ImGui::TreeNode("Most called stubs")) {
+        auto calls = nvn::called_entries();
+        int shown = 0;
+        for (auto& c : calls) {
+            if (c.implemented) continue;
+            ImGui::Text("%8llu  %s", static_cast<unsigned long long>(c.calls), c.entry->name);
+            if (++shown >= 12) break;
+        }
+        if (!shown) ImGui::TextDisabled("none called");
+        ImGui::TreePop();
     }
 }
 
@@ -663,6 +687,15 @@ std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error)
     const std::string key = config_get_str("gfx", "overlay_key", "F1");
     if (const SDL_Scancode sc = SDL_GetScancodeFromName(key.c_str()); sc != SDL_SCANCODE_UNKNOWN) s.toggle_sc = sc;
     else NXLOG_W(kTag, "unknown [gfx] overlay_key '%s': using F1", key.c_str());
+    if (config_debug_enabled()) {   // [debug] panel_key: the dev panel strip, debug mode only ("none": no key)
+        const std::string pk = config_get_str("debug", "panel_key", "F3");
+        if (const SDL_Scancode sc = SDL_GetScancodeFromName(pk.c_str()); sc != SDL_SCANCODE_UNKNOWN) s.strip_sc = sc;
+        else if (pk != "none") NXLOG_W(kTag, "unknown [debug] panel_key '%s': the dev panel has no key", pk.c_str());
+        if (s.strip_sc == s.toggle_sc) {
+            NXLOG_W(kTag, "[debug] panel_key is the menu key: the dev panel has no key");
+            s.strip_sc = 0;
+        }
+    }
     {   // [gfx] overlay_pad: Switch buttons joined by '+' (after the player's mapping), "none" = no chord
         std::string chord = config_get_str("gfx", "overlay_pad", "minus+plus");
         for (char& c : chord) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -1257,6 +1290,167 @@ bool Overlay::wants_mouse() const { return impl_->visible && imgui_wants(impl_->
 bool Overlay::wants_keyboard() const { return impl_->visible && imgui_wants(impl_->mu, impl_->imgui, false, true); }
 
 void Overlay::add_panel(const std::string& title, std::function<void()> fn) { impl_->panels.push_back({title, std::move(fn)}); }
+
+void Overlay::set_strip(std::function<void()> fn) { impl_->strip_fn = std::move(fn); }
+bool Overlay::strip_shown() const { return impl_->strip_fn && impl_->strip_shown.load(std::memory_order_relaxed); }
+int Overlay::strip_scancode() const { return impl_->strip_sc; }
+bool Overlay::wants_pointer() const { return blocks_game() || strip_shown(); }
+void Overlay::toggle_strip() {
+    Impl& s = *impl_;
+    if (!s.strip_fn) return;
+    const bool now = !s.strip_shown.load(std::memory_order_relaxed);
+    s.strip_shown.store(now, std::memory_order_relaxed);
+    if (!now) {
+        s.strip_x0.store(0.f);
+        s.strip_x1.store(0.f);
+        std::lock_guard<std::mutex> lk(s.mu);
+        s.strip_buttons = 0;
+        clear_imgui_input(s.imgui);
+    }
+    NXLOG_I(kTag, "dev panel %s", now ? "shown" : "hidden");
+}
+void Overlay::draw_status_info() {
+    impl_->diag_header();
+    impl_->diag_timing();
+}
+
+bool Overlay::Impl::strip_over(float x, float y) const {
+    const float x0 = strip_x0.load(std::memory_order_relaxed), x1 = strip_x1.load(std::memory_order_relaxed);
+    const float y0 = strip_y0.load(std::memory_order_relaxed), y1 = strip_y1.load(std::memory_order_relaxed);
+    return x1 > x0 && x >= x0 && x < x1 && y >= y0 && y < y1;
+}
+
+// The strip takes the mouse only over its rectangle (and a button pressed there until it is released), the keyboard only while one of
+// its text fields is being edited. Everything else goes on to the game: blocks_game() stays false while only the strip is up.
+bool Overlay::Impl::strip_event(const input::Event& e) {
+    using input::EventType;
+    std::lock_guard<std::mutex> lk(mu);
+    ImGuiContext* prev = ImGui::GetCurrentContext();
+    ImGui::SetCurrentContext(imgui);
+    ImGuiIO& io = ImGui::GetIO();
+    bool consumed = false;
+    switch (e.type) {
+        case EventType::MouseMotion:
+            if (e.flags & input::kFlagRelative) break;   // a captured pointer has no position
+            io.AddMousePosEvent(e.u.motion.x, e.u.motion.y);   // also outside, so hovering ends when the pointer leaves
+            strip_mx = e.u.motion.x;
+            strip_my = e.u.motion.y;
+            consumed = strip_buttons != 0 || strip_over(e.u.motion.x, e.u.motion.y);
+            break;
+        case EventType::MouseButtonDown:
+        case EventType::MouseButtonUp: {
+            const int b = e.u.button.button;   // SDL: 1 left, 2 middle, 3 right
+            const int ib = b == 1 ? 0 : b == 3 ? 1 : b == 2 ? 2 : b - 1;
+            const unsigned bit = ib >= 0 && ib < 5 ? 1u << ib : 0u;
+            if (e.type == EventType::MouseButtonDown) {
+                if (!bit || !strip_over(e.u.button.x, e.u.button.y)) {
+                    if (io.WantTextInput) {   // a click in the game ends a field's edit (ImGui drops it on a left click outside), else
+                        io.AddMousePosEvent(e.u.button.x, e.u.button.y);   // the field would keep the keyboard from the game
+                        io.AddMouseButtonEvent(0, true);
+                        io.AddMouseButtonEvent(0, false);
+                    }
+                    break;   // the game gets the click
+                }
+                strip_buttons |= bit;
+            } else {
+                if (!(strip_buttons & bit)) break;
+                strip_buttons &= ~bit;
+            }
+            io.AddMousePosEvent(e.u.button.x, e.u.button.y);
+            io.AddMouseButtonEvent(ib, e.type == EventType::MouseButtonDown);
+            consumed = true;
+            break;
+        }
+        case EventType::MouseWheel: {
+            if (!strip_over(strip_mx, strip_my)) break;
+            io.AddMouseWheelEvent(e.u.wheel.dx, e.u.wheel.dy);
+            consumed = true;
+            break;
+        }
+        case EventType::KeyDown:
+        case EventType::KeyUp: {
+            const ImGuiKey k = map_key(e.u.key.scancode);
+            if (io.WantTextInput) {
+                if (k != ImGuiKey_None) io.AddKeyEvent(k, e.type == EventType::KeyDown);
+                consumed = true;
+            } else if (e.type == EventType::KeyUp && k != ImGuiKey_None) {
+                io.AddKeyEvent(k, false);   // a key pressed while a field was being edited is released in ImGui too
+            }
+            break;
+        }
+        case EventType::Text:
+            if (io.WantTextInput) {
+                io.AddInputCharactersUTF8(e.u.text.utf8);
+                consumed = true;
+            }
+            break;
+        case EventType::WindowFocusLost:   // the release of a button held on the strip may never come: stop holding the pointer
+            strip_buttons = 0;
+            io.AddFocusEvent(false);
+            break;
+        case EventType::WindowFocusGained: io.AddFocusEvent(true); break;
+        default: break;
+    }
+    ImGui::SetCurrentContext(prev);
+    return consumed;
+}
+
+// A narrow translucent column at the right edge (about 280 px at 1080p), or folded to a small tab. No dimming, no modal: the game is
+// drawn and runs as before beside it. The contents (strip_fn) are the dev panel of play mode.
+void Overlay::Impl::draw_strip(const FrameInfo& f) {
+    const float k = ui_scale > 0.f ? ui_scale : 1.f;
+    const float W = static_cast<float>(f.extent.width), H = static_cast<float>(f.extent.height);
+    const bool folded = strip_collapsed.load(std::memory_order_relaxed);
+    const ImGuiWindowFlags base = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings |
+                                  ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoCollapse;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.f * k, 6.f * k));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.f * k, 4.f * k));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.f * k, 2.f * k));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.f * k);
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.09f, 0.15f, 0.22f, 0.60f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.11f, 0.21f, 0.30f, 0.70f));
+    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.12f, 0.28f, 0.36f, 0.55f));
+    ImGui::PushFont(nullptr, 15.f);
+    float x0, y0, x1, y1;
+    if (folded) {
+        const float tw = 30.f * k, th = 96.f * k;
+        x0 = W - tw; y0 = H * 0.35f; x1 = W; y1 = y0 + th;
+        ImGui::SetNextWindowPos(ImVec2(x0, y0));
+        ImGui::SetNextWindowSize(ImVec2(tw, th));
+        ImGui::SetNextWindowBgAlpha(0.55f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(2.f * k, 4.f * k));
+        if (ImGui::Begin("##dev_tab", nullptr, base | ImGuiWindowFlags_NoDecoration)) {
+            if (ImGui::Button("<\nD\nE\nV", ImVec2(-1.f, -1.f))) strip_collapsed.store(false, std::memory_order_relaxed);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open the dev panel ([debug] panel_key hides it)");
+        }
+        ImGui::End();
+        ImGui::PopStyleVar();
+    } else {
+        const float sw = std::min(280.f * k, W * 0.5f);
+        x0 = W - sw; y0 = 0.f; x1 = W; y1 = H;
+        ImGui::SetNextWindowPos(ImVec2(x0, y0));
+        ImGui::SetNextWindowSize(ImVec2(sw, H));
+        ImGui::SetNextWindowBgAlpha(0.40f);
+        if (ImGui::Begin("Dev###dev_strip", nullptr, base | ImGuiWindowFlags_NoTitleBar)) {
+            ImGui::TextDisabled("DEV PANEL");
+            ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - ImGui::CalcTextSize(">>").x - 2.f * ImGui::GetStyle().FramePadding.x);
+            if (ImGui::SmallButton(">>")) strip_collapsed.store(true, std::memory_order_relaxed);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Fold to a tab");
+            ImGui::Separator();
+            if (strip_fn) strip_fn();
+        }
+        ImGui::End();
+    }
+    ImGui::PopFont();
+    ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar(6);
+    strip_x0.store(x0, std::memory_order_relaxed);
+    strip_y0.store(y0, std::memory_order_relaxed);
+    strip_y1.store(y1, std::memory_order_relaxed);
+    strip_x1.store(x1, std::memory_order_relaxed);
+}
 void Overlay::set_menu(std::function<void()> fn) { impl_->menu = std::move(fn); }
 void Overlay::request_hide() { impl_->want_hide.store(true); }
 const Overlay::Context& Overlay::context() const { return impl_->ctx; }
@@ -1337,6 +1531,10 @@ bool Overlay::handle_event(const input::Event& e) {
         if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) toggle();
         return true;   // the toggle key never reaches the game (press, repeat and release)
     }
+    if (s.strip_sc && s.strip_fn && (e.type == EventType::KeyDown || e.type == EventType::KeyUp) && e.u.key.scancode == s.strip_sc) {
+        if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) toggle_strip();
+        return true;   // the dev panel key, the same way
+    }
     const bool kb = s.kb_poll();
     if (kb && (e.type == EventType::KeyDown || e.type == EventType::KeyUp || e.type == EventType::Text)) return s.kb_key_event(e);
     const bool p_open = s.picker_open.load(std::memory_order_relaxed);
@@ -1344,8 +1542,9 @@ bool Overlay::handle_event(const input::Event& e) {
         toggle_picker();
         return true;
     }
-    if (!s.visible && !p_open && !kb) return false;
+    if (!s.visible && !p_open && !kb) return strip_shown() && s.strip_event(e);
     std::lock_guard<std::mutex> lk(s.mu);
+    s.strip_buttons = 0;   // the menu, picker or keyboard has the input now: a button held on the strip is released elsewhere
     ImGuiContext* prev = ImGui::GetCurrentContext();
     ImGui::SetCurrentContext(s.imgui);
     ImGuiIO& io = ImGui::GetIO();
@@ -2018,7 +2217,12 @@ void Overlay::draw(const FrameInfo& f) {
     const bool ptr_on = s.ptr_show.load(std::memory_order_relaxed) && (s.ptr_in_shots.load(std::memory_order_relaxed) || !s.ctx.renderer->capture_pending());
     const bool kb_on = s.kb_poll();
     const bool hud_on = s.has_hud_cb.load(std::memory_order_relaxed);
-    if (!s.visible && !p_open && !counter_on && !note_on && !ptr_on && !kb_on && !hud_on) {
+    const bool strip_on = strip_shown() && !s.visible && !p_open && !kb_on;   // the menu, the picker and the keyboard hide the strip
+    if (!strip_on) {
+        s.strip_x0.store(0.f, std::memory_order_relaxed);
+        s.strip_x1.store(0.f, std::memory_order_relaxed);
+    }
+    if (!s.visible && !p_open && !counter_on && !note_on && !ptr_on && !kb_on && !hud_on && !strip_on) {
         s.last_frame = now;
         s.counter_was_on = false;
         return;
@@ -2046,7 +2250,7 @@ void Overlay::draw(const FrameInfo& f) {
     }
     // a screenshot leaves the counter out unless asked for; with the menu hidden there is then nothing to draw
     const bool show_counter = counter_on && (s.counter_in_shots.load(std::memory_order_relaxed) || !s.ctx.renderer->capture_pending());
-    if (!s.visible && !p_open && !show_counter && !note_on && !ptr_on && !kb_on && !hud_on) {
+    if (!s.visible && !p_open && !show_counter && !note_on && !ptr_on && !kb_on && !hud_on && !strip_on) {
         s.last_frame = now;
         return;
     }
@@ -2066,6 +2270,7 @@ void Overlay::draw(const FrameInfo& f) {
     ImGui::NewFrame();
     if (s.visible && !kb_on) s.build_ui();    // the keyboard is modal: the menu comes back once it is answered
     if (kb_on) s.draw_keyboard(now_s);
+    if (strip_on) s.draw_strip(f);
     if (p_open && !kb_on) {
         PickerCallbacks pcb;
         { std::lock_guard<std::mutex> plk(s.picker_mu); pcb = s.picker_cb; }

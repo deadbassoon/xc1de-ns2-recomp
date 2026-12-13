@@ -18,7 +18,7 @@ bc7_cache = {bc7_cache}
 [log]
 ; The path is deliberately not set. A [log] path here outranks the launcher's --log (log.cpp: NXRT_LOG > [log] path
 ; > --log), so pinning it made every Play session overwrite one nxrt.log and work\logs\play-<stamp>.log was never
-; written - the folder tools/report.py reads. Unset, the runtime falls back to nxrt.log by itself.
+; written - the folder session reports are read from. Unset, the runtime falls back to nxrt.log by itself.
 
 [am]
 operation_mode = docked

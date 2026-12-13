@@ -1,5 +1,5 @@
 # Translate the blocks a run could not find, and retype the samplers the run reported, so the next launch is complete.
-# Called by play-301.cmd after the game exits: the blocks the game asked for and the cache lacked are already on disk,
+# Run after the game exits (prefill.ps1 calls it): the blocks the game asked for and the cache lacked are already on disk,
 # so this costs a translation of a handful of shaders, not another run.
 param(
     [Parameter(Mandatory = $true)][string]$Cache,

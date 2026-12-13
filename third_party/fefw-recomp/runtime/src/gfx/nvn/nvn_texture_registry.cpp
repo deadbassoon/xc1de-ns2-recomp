@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
+#include <string>
 #include <set>
 #include <map>
 #include <mutex>
@@ -11,6 +13,7 @@
 #include <vector>
 
 #include "nxrt/config.h"
+#include "nxrt/config_value.h"
 #include "nxrt/ftrace.h"
 #include "nxrt/gauge.h"
 #include "nvn_texdata.h"
@@ -72,11 +75,82 @@ void tx_mark(const char* what, const Texture* t) {
     if (t && ft::on()) ft::mark(what, t->id);
 }
 
+namespace {
+// [nvn] trace_tex_size = "320x180,256x256": the textures of these sizes are traced too (any format, levels and layers), for a texture that
+// shows garbage now and then (XC1DE NS2's save-slot pictures, 2026-12-09).
+std::vector<std::pair<uint32_t, uint32_t>> trace_sizes(const std::string& v) {
+    std::vector<std::pair<uint32_t, uint32_t>> out;
+    size_t i = 0;
+    while (i < v.size()) {
+        size_t j = v.find(',', i);
+        if (j == std::string::npos) j = v.size();
+        unsigned w = 0, h = 0;
+        if (std::sscanf(v.substr(i, j - i).c_str(), " %ux%u", &w, &h) == 2 && w && h) out.emplace_back(w, h);
+        i = j + 1;
+    }
+    return out;
+}
+}  // namespace
+
+namespace {
+// Textures traced because a traced texture was drawn from them (tev_add): ids, which are never reused.
+std::mutex g_tev_mu;
+std::set<uint32_t> g_tev_ids;
+std::atomic<bool> g_tev_ids_any{false};
+}  // namespace
+
+// Both keys are live (dev panel): the size list is parsed again when the config changed.
+const nxrt::ConfigValue<int64_t> g_tev_events{"nvn", "trace_tex_events", 0};
+const nxrt::ConfigValue<std::string> g_tev_size{"nvn", "trace_tex_size", ""};
+std::mutex g_tev_size_mu;
+std::vector<std::pair<uint32_t, uint32_t>> g_tev_sizes;   // g_tev_size_mu
+std::atomic<uint64_t> g_tev_size_gen{0};
+std::atomic<bool> g_tev_sizes_any{false};
+
+bool tev_sizes_any() {
+    const uint64_t gen = nxrt::config_generation();
+    if (g_tev_size_gen.load(std::memory_order_acquire) != gen) {
+        std::vector<std::pair<uint32_t, uint32_t>> sizes = trace_sizes(g_tev_size.get());
+        std::lock_guard<std::mutex> lk(g_tev_size_mu);
+        if (g_tev_size_gen.load(std::memory_order_relaxed) < gen) {   // a thread that read an older generation does not overwrite a newer list
+            g_tev_sizes_any.store(!sizes.empty(), std::memory_order_relaxed);
+            g_tev_sizes = std::move(sizes);
+            g_tev_size_gen.store(gen, std::memory_order_release);
+        }
+    }
+    return g_tev_sizes_any.load(std::memory_order_relaxed);
+}
+
+bool tev_any() { return g_tev_events.get() != 0 || tev_sizes_any(); }
+
+void tev_add(const Texture* t) {
+    if (!t) return;
+    std::lock_guard<std::mutex> lk(g_tev_mu);
+    g_tev_ids.insert(t->id);
+    g_tev_ids_any.store(true, std::memory_order_release);
+}
+
+bool tev_traced(const Texture* t) {
+    if (!t || !t->fmt) return false;
+    const bool cube = g_tev_events.get() != 0;
+    if (cube && t->b.width == 128 && t->layers == 6 && t->levels == 8) return true;
+    if (tev_sizes_any()) {
+        std::lock_guard<std::mutex> lk(g_tev_size_mu);
+        for (const auto& s : g_tev_sizes)
+            if (t->b.width == s.first && t->b.height == s.second) return true;
+    }
+    if (g_tev_ids_any.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> lk(g_tev_mu);
+        return g_tev_ids.count(t->id) != 0;
+    }
+    return false;
+}
+
 void tev(const Texture* t, const char* what, uint64_t a, uint64_t b) {
-    static const bool on = nxrt::config_get_int("nvn", "trace_tex_events", 0) != 0;
-    if (!on || !t || !t->fmt || t->b.width != 128 || t->layers != 6 || t->levels != 8) return;
-    NXLOG_I("nvn.tev", "t%u %s mem %p size %llu: %llx %llx", t->id, what, static_cast<const void*>(t->mem), static_cast<unsigned long long>(t->storage_size),
-            static_cast<unsigned long long>(a), static_cast<unsigned long long>(b));
+    if (!tev_traced(t)) return;
+    NXLOG_I("nvn.tev", "t%u %s mem %p size %llu (%s %ux%u L%u%s%s): %llx %llx", t->id, what, static_cast<const void*>(t->mem),
+            static_cast<unsigned long long>(t->storage_size), t->fmt->name, t->b.width, t->b.height, t->levels, t->block_linear ? " tiled" : " linear",
+            t->cpu_coherent ? " coherent" : "", static_cast<unsigned long long>(a), static_cast<unsigned long long>(b));
 }
 
 void texture_registry_add_virtual(Texture* t) {

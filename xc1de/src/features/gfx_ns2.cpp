@@ -14,6 +14,9 @@
 //
 // 3. [xc1de] draw_distance, lod_distance, grass_distance: the map's own prop LOD and grass distances, scaled as each area loads
 //    (entry hooks on the chunk decompressors; see section 3).
+//
+// D1 / D2 (carried, development only; both need [debug] enabled = 1): XC1DE_GFX_POKE_FILE=<path>, a text file of guest memory
+//    writes re-read every 500 ms (format at section D1), and XC1DE_GFX_FADE_PROBE=1, the instanced draw groups' distance fade.
 #include "features/gfx_ns2.h"
 
 #include "features/fx_arena.h"
@@ -357,6 +360,353 @@ inline void prepare_lib_nx() {
     NXLOG_I("xc1de", "graphics: lib_nx.ini rewritten (%d line(s) changed, %zu -> %zu bytes) into %s", changed, orig_size, text.size(),
             utf8_of(out_file).c_str());
     nxrt::services::fsapi::add_romfs_overlay(utf8_of(layer), "xc1de-graphics");
+}
+
+// ---- D1. XC1DE_GFX_POKE_FILE: live guest memory writes for finding the distance parameters ------------------------------------------
+
+struct Poke {
+    std::string line;       // as written, for the log
+    std::string addr_expr;
+    char type = 'f';        // f = f32, i = i32, u = u32, b = u8
+    char op = '=';          // '=' hold value, '*' hold original x factor, '?' watch
+    double value = 0;
+};
+
+inline size_t poke_size(char t) { return t == 'b' ? 1 : 4; }
+
+inline bool poke_read(uint64_t a, char t, double *v) {
+    if (!nxrt::mem::is_mapped(a, poke_size(t))) return false;
+    switch (t) {
+    case 'f': { float f; std::memcpy(&f, reinterpret_cast<const void *>(a), 4); *v = f; break; }
+    case 'i': { int32_t i; std::memcpy(&i, reinterpret_cast<const void *>(a), 4); *v = i; break; }
+    case 'u': { uint32_t u; std::memcpy(&u, reinterpret_cast<const void *>(a), 4); *v = u; break; }
+    default: { uint8_t b; std::memcpy(&b, reinterpret_cast<const void *>(a), 1); *v = b; break; }
+    }
+    return true;
+}
+
+// Makes the page(s) writable when they are read-only data; refuses code. True when the write may go ahead.
+inline bool poke_writable(uint64_t a, size_t n) {
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!VirtualQuery(reinterpret_cast<LPCVOID>(a), &mbi, sizeof mbi)) return false;
+    const DWORD p = mbi.Protect & 0xff;
+    if (p == PAGE_READWRITE || p == PAGE_WRITECOPY) return true;
+    if (p == PAGE_EXECUTE || p == PAGE_EXECUTE_READ || p == PAGE_EXECUTE_READWRITE || p == PAGE_EXECUTE_WRITECOPY) {
+        NXLOG_W("xc1de", "poke: 0x%llx is in a code page: refused", static_cast<unsigned long long>(a));
+        return false;
+    }
+    const uint64_t page = a & ~0xfffull;
+    const uint64_t len = ((a + n + 0xfff) & ~0xfffull) - page;
+    if (!nxrt::mem::protect(page, len, nxrt::mem::Prot::RW)) {
+        NXLOG_W("xc1de", "poke: cannot make 0x%llx writable", static_cast<unsigned long long>(a));
+        return false;
+    }
+    NXLOG_I("xc1de", "poke: read-only page(s) at 0x%llx made writable", static_cast<unsigned long long>(page));
+    return true;
+}
+
+inline void poke_write(uint64_t a, char t, double v) {
+    switch (t) {
+    case 'f': { const float f = static_cast<float>(v); std::memcpy(reinterpret_cast<void *>(a), &f, 4); break; }
+    case 'i': { const int32_t i = static_cast<int32_t>(v); std::memcpy(reinterpret_cast<void *>(a), &i, 4); break; }
+    case 'u': { const uint32_t u = static_cast<uint32_t>(v); std::memcpy(reinterpret_cast<void *>(a), &u, 4); break; }
+    default: { const uint8_t b = static_cast<uint8_t>(v); std::memcpy(reinterpret_cast<void *>(a), &b, 1); break; }
+    }
+}
+
+// <addr> := main+0xHEX | 0xHEX | [<addr>]+0xHEX | [<addr>]. False when it cannot be parsed or a pointer on the way is not mapped.
+inline bool poke_resolve(const std::string &s, size_t &i, uint64_t main_base, uint64_t *out) {
+    while (i < s.size() && s[i] == ' ') ++i;
+    uint64_t a = 0;
+    if (i < s.size() && s[i] == '[') {
+        ++i;
+        uint64_t inner = 0;
+        if (!poke_resolve(s, i, main_base, &inner)) return false;
+        while (i < s.size() && s[i] == ' ') ++i;
+        if (i >= s.size() || s[i] != ']') return false;
+        ++i;
+        if (!nxrt::mem::is_mapped(inner, 8)) return false;
+        std::memcpy(&a, reinterpret_cast<const void *>(inner), 8);
+        if (!a) return false;
+    } else if (s.compare(i, 5, "main+") == 0) {
+        i += 5;
+        a = main_base;
+        char *end = nullptr;
+        a += std::strtoull(s.c_str() + i, &end, 0);
+        i = static_cast<size_t>(end - s.c_str());
+        *out = a;
+        return true;
+    } else {
+        char *end = nullptr;
+        a = std::strtoull(s.c_str() + i, &end, 0);
+        if (end == s.c_str() + i) return false;
+        i = static_cast<size_t>(end - s.c_str());
+        *out = a;
+        return true;
+    }
+    while (i < s.size() && s[i] == ' ') ++i;
+    if (i < s.size() && (s[i] == '+' || s[i] == '-')) {
+        const bool neg = s[i] == '-';
+        ++i;
+        char *end = nullptr;
+        const uint64_t off = std::strtoull(s.c_str() + i, &end, 0);
+        i = static_cast<size_t>(end - s.c_str());
+        a = neg ? a - off : a + off;
+    }
+    *out = a;
+    return true;
+}
+
+inline std::vector<Poke> poke_parse(const std::string &text) {
+    std::vector<Poke> out;
+    std::istringstream in(text);
+    std::string raw;
+    while (std::getline(in, raw)) {
+        std::string line = raw;
+        const size_t hash = line.find('#');
+        if (hash != std::string::npos) line.resize(hash);
+        line = trim_copy(line);
+        if (line.empty()) continue;
+        // The type is the first of the words f32/i32/u32/u8 after the address; the address may itself contain spaces inside [].
+        static const char *kTypes[] = {" f32 ", " i32 ", " u32 ", " u8 "};
+        static const char kCodes[] = {'f', 'i', 'u', 'b'};
+        const std::string padded = line + " ";
+        size_t at = std::string::npos;
+        int which = -1;
+        for (int t = 0; t < 4; ++t) {
+            const size_t p = padded.find(kTypes[t]);
+            if (p != std::string::npos && p < at) {
+                at = p;
+                which = t;
+            }
+        }
+        if (which < 0) {
+            NXLOG_W("xc1de", "poke: no type (f32 i32 u32 u8) in '%s': skipped", raw.c_str());
+            continue;
+        }
+        Poke p;
+        p.line = line;
+        p.addr_expr = trim_copy(line.substr(0, at));
+        p.type = kCodes[which];
+        std::string rest = trim_copy(padded.substr(at + std::strlen(kTypes[which])));
+        if (rest == "?") {
+            p.op = '?';
+        } else if (rest.compare(0, 2, "*=") == 0) {
+            p.op = '*';
+            p.value = std::atof(rest.c_str() + 2);
+        } else if (!rest.empty() && rest[0] == '=') {
+            p.op = '=';
+            p.value = std::atof(rest.c_str() + 1);
+        } else {
+            NXLOG_W("xc1de", "poke: '%s' has no '= value', '*= factor' or '?': skipped", raw.c_str());
+            continue;
+        }
+        out.push_back(std::move(p));
+    }
+    return out;
+}
+
+inline void arm_poke_file(uint64_t main_base) {
+    const char *path = std::getenv("XC1DE_GFX_POKE_FILE");
+    if (!path || !*path) return;
+    if (!nxrt::config_debug_enabled()) {   // a development aid: only in debug mode ([debug] enabled)
+        NXLOG_W("xc1de", "poke: XC1DE_GFX_POKE_FILE is set but debug mode is off ([debug] enabled = 1): ignored");
+        return;
+    }
+    const std::string file = path;
+    NXLOG_I("xc1de", "poke: watching %s (main at 0x%llx)", file.c_str(), static_cast<unsigned long long>(main_base));
+    std::thread([file, main_base] {
+        struct Held {
+            char type = 'f';
+            double original = 0;   // the value before the first write
+            double last = 0;       // last value written or seen
+            bool wrote = false;
+            bool refused = false;   // the page could not be made writable: not tried again
+            bool warned_rewrite = false;
+        };
+        std::string text;
+        std::vector<Poke> pokes;
+        std::map<std::pair<std::string, uint64_t>, Held> held;   // (line, resolved address) -> state
+        std::map<std::string, bool> unresolved_logged;
+        for (;;) {
+            std::ifstream in(file, std::ios::binary);
+            std::stringstream ss;
+            if (in) ss << in.rdbuf();
+            const std::string now = ss.str();
+            if (now != text) {
+                text = now;
+                pokes = poke_parse(text);
+                // Lines that went away put back what they replaced.
+                for (auto it = held.begin(); it != held.end();) {
+                    bool still = false;
+                    for (const Poke &p : pokes)
+                        if (p.line == it->first.first) still = true;
+                    if (still) {
+                        ++it;
+                        continue;
+                    }
+                    // Only where our value is still there: a pointer that moved on may have left the address to something else.
+                    double there = 0;
+                    if (it->second.wrote && poke_read(it->first.second, it->second.type, &there) && there == it->second.last) {
+                        poke_write(it->first.second, it->second.type, it->second.original);
+                        NXLOG_I("xc1de", "poke: '%s' removed: 0x%llx back to %g", it->first.first.c_str(),
+                                static_cast<unsigned long long>(it->first.second), it->second.original);
+                    }
+                    it = held.erase(it);
+                }
+                unresolved_logged.clear();
+                NXLOG_I("xc1de", "poke: %zu line(s) from %s", pokes.size(), file.c_str());
+            }
+            for (const Poke &p : pokes) {
+                size_t i = 0;
+                uint64_t a = 0;
+                double cur = 0;
+                if (!poke_resolve(p.addr_expr, i, main_base, &a) || !poke_read(a, p.type, &cur)) {
+                    if (!unresolved_logged[p.line]) {
+                        unresolved_logged[p.line] = true;
+                        NXLOG_W("xc1de", "poke: '%s' does not resolve to mapped memory (yet)", p.line.c_str());
+                    }
+                    continue;
+                }
+                const auto key = std::make_pair(p.line, a);
+                auto it = held.find(key);
+                if (it == held.end()) {
+                    Held h;
+                    h.type = p.type;
+                    h.original = cur;
+                    h.last = cur;
+                    it = held.emplace(key, h).first;
+                    if (p.op == '?') {
+                        NXLOG_I("xc1de", "poke: watch '%s' at 0x%llx = %g", p.line.c_str(), static_cast<unsigned long long>(a), cur);
+                        continue;
+                    }
+                }
+                Held &h = it->second;
+                if (p.op == '?') {
+                    if (cur != h.last) {
+                        NXLOG_I("xc1de", "poke: watch '%s' at 0x%llx: %g -> %g", p.line.c_str(), static_cast<unsigned long long>(a),
+                                h.last, cur);
+                        h.last = cur;
+                    }
+                    continue;
+                }
+                const double target = p.op == '*' ? h.original * p.value : p.value;
+                double want = target;
+                if (p.type == 'f') want = static_cast<float>(target);   // compare as the stored type
+                if (cur == want) continue;
+                if (h.wrote && !h.warned_rewrite) {
+                    h.warned_rewrite = true;
+                    NXLOG_I("xc1de", "poke: the game rewrote 0x%llx ('%s') to %g; holding %g", static_cast<unsigned long long>(a),
+                            p.line.c_str(), cur, target);
+                }
+                if (h.refused) continue;
+                if (!h.wrote && !poke_writable(a, poke_size(p.type))) {
+                    h.refused = true;
+                    continue;
+                }
+                poke_write(a, p.type, target);
+                if (!h.wrote) {
+                    NXLOG_I("xc1de", "poke: '%s' at 0x%llx: %g -> %g", p.line.c_str(), static_cast<unsigned long long>(a), cur, target);
+                }
+                h.wrote = true;
+                h.last = want;   // as stored, so the removal check compares like with like
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        }
+    }).detach();
+}
+
+// ---- D2. XC1DE_GFX_FADE_PROBE=1: the instanced draw groups' distance fade (development only, log only) -------------------------------
+// XC1 DE NS2 main (work/gfx/FINDINGS.md): fn 0x74ea60 draws the groups of a manager M = R + frame * 0x2040 + 0x10, where
+// R = [[[[[[D+0x78]+0x11d0]+0x170]+8]+0x80]+0x18]+0x58 and frame = [[R]+0x393c]. M+0x1b20 holds up to 128 group pointers (count at
+// M+0x1f20). A group G draws when [G+0x3f4] == 1, has [G+0x18] records of 0x1e0 bytes at [G+0x20], and each record carries the vec4s
+// the shader gets as gFadeParamMul (+0x130) and gFadeParamCenter (+0x140). D, the frame object, is the argument of fn 0x67a90c, which
+// nothing in main references directly; it is wrapped here in case it is called through a pointer (no re-lift). Every 2 s the groups
+// are read and each group's first record is logged when it changes, with absolute addresses to try in XC1DE_GFX_POKE_FILE.
+inline std::atomic<uint64_t> g_fade_frame_obj{0};
+inline nxrt::GuestFn g_fade_orig_dispatch = nullptr;
+
+inline void fade_wrap_dispatch(::Ctx *c) {
+    if (!g_fade_frame_obj.load(std::memory_order_relaxed)) {
+        g_fade_frame_obj.store(c->x[0], std::memory_order_relaxed);
+        NXLOG_I("xc1de", "fade probe: frame object 0x%llx (main+0x67a90c is called through a pointer)",
+                static_cast<unsigned long long>(c->x[0]));
+    }
+    if (g_fade_orig_dispatch) g_fade_orig_dispatch(c);
+}
+
+inline uint64_t fade_u64(uint64_t a) {
+    uint64_t v = 0;
+    if (a && nxrt::mem::is_mapped(a, 8)) std::memcpy(&v, reinterpret_cast<const void *>(a), 8);
+    return v;
+}
+
+inline uint32_t fade_u32(uint64_t a) {
+    uint32_t v = 0;
+    if (a && nxrt::mem::is_mapped(a, 4)) std::memcpy(&v, reinterpret_cast<const void *>(a), 4);
+    return v;
+}
+
+inline void arm_fade_probe(uint64_t main_base) {
+    const char *on = std::getenv("XC1DE_GFX_FADE_PROBE");
+    if (!on || !*on || *on == '0') return;
+    if (!nxrt::config_debug_enabled()) {   // a development aid: only in debug mode ([debug] enabled)
+        NXLOG_W("xc1de", "fade probe: XC1DE_GFX_FADE_PROBE is set but debug mode is off ([debug] enabled = 1): ignored");
+        return;
+    }
+    g_fade_orig_dispatch = nxrt::fn_lookup(main_base + 0x67a90c);
+    if (!g_fade_orig_dispatch) {
+        NXLOG_W("xc1de", "fade probe: main+0x67a90c is not a lifted function of this build: not armed");
+        return;
+    }
+    nxrt::fn_register(main_base + 0x67a90c, fade_wrap_dispatch);
+    NXLOG_I("xc1de", "fade probe: main+0x67a90c wrapped; waiting for the frame object");
+    std::thread([] {
+        std::map<uint64_t, std::string> last;   // group -> what was logged
+        int lines = 0;
+        bool told_no_call = false;
+        for (int tick = 0;; ++tick) {
+            std::this_thread::sleep_for(std::chrono::seconds(2));
+            const uint64_t d = g_fade_frame_obj.load(std::memory_order_relaxed);
+            if (!d) {
+                if (tick == 30 && !told_no_call) {
+                    told_no_call = true;
+                    NXLOG_W("xc1de", "fade probe: main+0x67a90c not called through a pointer after 60 s: it needs an entry hook");
+                }
+                continue;
+            }
+            uint64_t r = fade_u64(d + 0x78);
+            for (uint64_t off : {0x11d0ull, 0x170ull, 0x8ull, 0x80ull, 0x18ull, 0x58ull}) r = r ? fade_u64(r + off) : 0;
+            if (!r) continue;
+            const int32_t frame = static_cast<int32_t>(fade_u32(fade_u64(r) + 0x393c));
+            if (frame < 0 || frame > 7) continue;
+            const uint64_t m = r + static_cast<uint64_t>(frame) * 0x2040 + 0x10;
+            const int32_t n = static_cast<int32_t>(fade_u32(m + 0x1f20));
+            if (n <= 0 || n > 128) continue;
+            for (int32_t g = 0; g < n && lines < 4000; ++g) {
+                const uint64_t grp = fade_u64(m + 0x1b20 + 8ull * static_cast<uint64_t>(g));
+                if (!grp || !nxrt::mem::is_mapped(grp + 0x3f4, 1)) continue;
+                const uint32_t cnt = fade_u32(grp + 0x18);
+                const uint64_t recs = fade_u64(grp + 0x20);
+                float mul[4] = {}, ctr[4] = {};
+                if (cnt && recs && nxrt::mem::is_mapped(recs + 0x130, 0x20)) {
+                    std::memcpy(mul, reinterpret_cast<const void *>(recs + 0x130), 16);
+                    std::memcpy(ctr, reinterpret_cast<const void *>(recs + 0x140), 16);
+                }
+                char buf[320];
+                std::snprintf(buf, sizeof buf,
+                              "draw %u, %u record(s); rec0 FadeMul (%g %g %g %g) at 0x%llx, FadeCenter (%g %g %g %g) at 0x%llx",
+                              static_cast<unsigned>(*reinterpret_cast<const uint8_t *>(grp + 0x3f4)), cnt, mul[0], mul[1], mul[2],
+                              mul[3], static_cast<unsigned long long>(recs ? recs + 0x130 : 0), ctr[0], ctr[1], ctr[2], ctr[3],
+                              static_cast<unsigned long long>(recs ? recs + 0x140 : 0));
+                std::string &prev = last[grp];
+                if (prev == buf) continue;
+                prev = buf;
+                ++lines;
+                NXLOG_I("xc1de", "fade probe: group %d/%d at 0x%llx: %s", g, n, static_cast<unsigned long long>(grp), buf);
+            }
+        }
+    }).detach();
 }
 
 // ---- 2. The F1 page's Graphics options and live changes ----------------------------------------------------------------------------
@@ -948,8 +1298,10 @@ inline void arm_map_distances(uint64_t main_base) {
 // Called from main() once the modules are mapped: the lib_nx.ini overrides must be in place before the guest first mounts the RomFS.
 void install(uint64_t main_base) {
     prepare_lib_nx();
+    arm_poke_file(main_base);       // XC1DE_GFX_POKE_FILE (development only, debug mode)
     arm_map_distances(main_base);   // draw / LOD / grass distance (map data scaled as areas load)
     arm_live(main_base);            // F1 graphics options applied live (reads nothing until one is saved)
+    arm_fade_probe(main_base);      // XC1DE_GFX_FADE_PROBE=1 (development only, debug mode)
 }
 
 }  // namespace xc1de_gfx

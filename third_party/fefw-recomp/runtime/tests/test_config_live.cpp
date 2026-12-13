@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Unit tests for live config values: config_generation() and ConfigValue / DebugFlag (nxrt/config_value.h): a key changed with config_set
-// takes effect at the next read, without a restart.
+// Unit tests for live config values: config_generation() and ConfigValue / DebugFlag (nxrt/config_value.h), which the dev panel relies on
+// to change a key while the game runs.
 //   scripts\tt_unit.cmd config_live tests\test_config_live.cpp src\diag\config.cpp src\diag\ini_merge.cpp src\diag\log.cpp
 #include "test_framework.h"
 
@@ -97,11 +97,16 @@ NXTEST(config_live_debug_key_needs_debug_mode) {
     config_clear();
 }
 
-NXTEST(config_live_registry) {
+NXTEST(config_live_registry_and_debug_list) {
     CHECK(config_is_live("livetest", "registered"));
     CHECK(config_is_live("LIVETEST", "Registered"));   // case-insensitive like every key
     CHECK(!config_is_live("livetest", "never_declared"));
     CHECK(g_ns_value.get() == 3);
+    bool found = false;
+    for (const auto& k : config_debug_keys())
+        if (k.first == "nvn" && k.second == "trace_tex_events") found = true;
+    CHECK(found);
+    CHECK(!config_debug_keys().empty());
 }
 
 NXTEST(config_live_older_read_does_not_overwrite_newer) {
@@ -132,5 +137,27 @@ NXTEST(config_live_threads_end_on_the_last_value) {
     stop.store(true);
     for (auto& r : readers) r.join();
     CHECK(v.get() == 20000);
+    config_clear();
+}
+
+NXTEST(config_live_key_type_and_peek) {
+    clear_env();
+    config_clear();
+    char kind = 0;
+    std::string def;
+    CHECK(config_key_type("livetest", "registered", &kind, &def));   // declared as ConfigValue<int64_t>, default 3
+    CHECK(kind == 'i' && def == "3");
+    CHECK(!config_key_type("livetest", "never_read", &kind, &def));
+    (void)config_get_bool("livetest", "a_bool", true);
+    CHECK(config_key_type("livetest", "a_bool", &kind, &def) && kind == 'b' && def == "true");
+    (void)config_get_str("livetest", "a_str", "x.txt");
+    CHECK(config_key_type("livetest", "a_str", &kind, &def) && kind == 's' && def == "x.txt");
+    std::string v;
+    const char* src = nullptr;
+    CHECK(!config_peek("livetest", "a_str", &v, &src));
+    config_set("livetest", "a_str", "y.txt");
+    CHECK(config_peek("livetest", "a_str", &v, &src) && v == "y.txt" && std::string(src) == "ini");
+    config_set("nvn", "trace_tex_events", "1");                       // a debugging key outside debug mode: unset
+    CHECK(!config_peek("nvn", "trace_tex_events", &v, nullptr));
     config_clear();
 }

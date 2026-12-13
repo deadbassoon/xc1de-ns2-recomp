@@ -40,6 +40,8 @@ public:
     // Queues new settings: the game's main thread applies them at its next frame (bindings, sensitivity, window mode, vsync, frame cap)
     // and writes them to the settings file. Cheap to call; the page calls it when the user changes something (not every frame).
     virtual void apply(const Settings& s) = 0;
+    // The same without writing the settings file (the dev panel with "save to ini" off). The page itself always saves.
+    virtual void apply_unsaved(const Settings& s) { apply(s); }
     virtual LiveStatus status() const = 0;
     virtual std::string settings_path() const = 0;
     // Rebinding: after begin_capture() the next key press, mouse button or wheel notch does not reach the game or the page; it is returned

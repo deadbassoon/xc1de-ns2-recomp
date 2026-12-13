@@ -2055,12 +2055,43 @@ bool gpu_untile_impl(Texture* t, TexGpu& g, Frame& f, const char** why) {
 }
 }  // namespace
 
-static const nxrt::DebugFlag g_tex_prep_log{"nvn", "tex_prep_log"};   // [nvn] tex_prep_log = 1: one line per upload with where the data came from (live)
+namespace {
+// ---- [nvn] trace_tex_size: unreported writes ----------------------------------------------------------------------------------------
+// A traced texture's storage is hashed when an upload starts from it, and again whenever it is used with nothing reported since. A
+// different hash then means the game's memory changed without a flush (or a write-watch report) reaching textures_cpu_wrote: the image
+// keeps the old content, which is how a picture the game finished writing after its upload stays garbage. XC1DE NS2 save-slot pictures
+// (random colours, sometimes the bottom rows right), 2026-12-09. [nvn] trace_tex_heal = 1 also uploads it again. Render thread only.
+std::unordered_map<uint32_t, uint64_t>& tev_upload_hash() {
+    static std::unordered_map<uint32_t, uint64_t> m;
+    return m;
+}
 
+static const nxrt::DebugFlag g_trace_tex_heal{"nvn", "trace_tex_heal"};   // live (dev panel)
+void tev_check_unreported(Texture* t, const TexGpu& g) {
+    auto& m = tev_upload_hash();
+    auto it = m.find(t->id);
+    if (it == m.end() || !it->second) return;
+    uint64_t h = 0;
+    if (!texprep::hash_storage(*t, h) || h == it->second) return;
+    static std::unordered_map<uint32_t, uint64_t> reported;
+    uint64_t& last = reported[t->id];
+    if (last == h) return;
+    last = h;
+    const bool heal = g_trace_tex_heal;
+    NXLOG_W(kTag, "texture %u (%ux%u %s): its memory changed since the upload with no write reported (upload hash %llx, now %llx)%s%s", t->id,
+            t->b.width, t->b.height, t->fmt ? t->fmt->name : "?", static_cast<unsigned long long>(it->second), static_cast<unsigned long long>(h),
+            g.gpu_written ? "; the GPU rendered it" : "", heal && !g.gpu_written ? ": uploaded again" : "");
+    tev(t, "unreported_write", it->second, h);
+    if (heal && !g.gpu_written) t->cpu_dirty.store(true);
+}
+}  // namespace
+
+static const nxrt::DebugFlag g_tex_prep_log{"nvn", "tex_prep_log"};   // [nvn] tex_prep_log = 1: one line per upload with where the data came from (live)
 void tex_ensure_current(Texture* t, Frame& f) {
     NXFT_MIN("tex.ensure", 30000);
     TexGpu* g = tex_or_null(t);
     if (!g || g->depth) return;
+    const bool traced = tev_traced(t);
     if (t->b.samples > 1 || target_is_multisample(t->b.target)) return;   // multisampled images are only ever rendered
     if (t->overflow) {   // host-backed storage (nvn_core.h): no bytes in the game's memory; the image starts cleared, then only the GPU writes it
         ++g->h_ensure;
@@ -2090,9 +2121,16 @@ void tex_ensure_current(Texture* t, Frame& f) {
         g->streamed = false;                     // the untile path no longer takes it: back to write-watched uploads below
         t->cpu_dirty.store(true);
     }
+    if (traced && g->uploaded && !t->cpu_dirty.load()) tev_check_unreported(t, *g);
     const bool dirty = t->cpu_dirty.load();
     ++g->h_ensure;
     if (g->uploaded && !dirty) { ++g->h_skip_uploaded; return; }   // the image already holds the storage's content
+    if (traced && !(g->gpu_written && !dirty)) {   // what this upload starts from (a write after this point comes with its own flush, or shows in the check above)
+        uint64_t h = 0;
+        const bool ok = texprep::hash_storage(*t, h);
+        tev_upload_hash()[t->id] = ok ? h : 0;
+        tev(t, g->gpu_written ? "upload_begin(gpu_written)" : "upload_begin", h, dirty ? 1 : 0);
+    }
     nxrt::HitchTimer ht_upload(nxrt::kHpRenderUpload);   // the hitch line: an upload (or its GPU untile) on the render thread
     if (dirty && g->uploaded && stream_on && t->cpu_coherent) {   // an upload for a CPU write (not the first one)
         g->cpu_streak = now - g->cpu_upload_at <= kStreamGap ? g->cpu_streak + 1 : 1;
@@ -2142,6 +2180,7 @@ void tex_ensure_current(Texture* t, Frame& f) {
     if (arm_later && t->levels == 1 && t->layers == 1 && t->storage_size >= (64u << 10) && !g->transcoded && g->fmt && g->format == g->fmt->vk)
         have_hash = texprep::hash_storage(*t, content_hash);
     if (gpu_untile(t, *g, f)) {
+        tev(t, "upload_untile", have_hash ? content_hash : 0, dirty ? 1 : 0);
         if (arm_later) tex_ww_arm_later(t, *g, have_hash, content_hash);
         g->untiled = true;
         ft::mark("tex.untile", t->id);
@@ -2208,7 +2247,7 @@ void tex_ensure_current(Texture* t, Frame& f) {
     {
         uint64_t w0 = 0;
         if (!prep.data.empty()) std::memcpy(&w0, prep.data.data(), std::min<size_t>(8, prep.data.size()));
-        tev(t, "upload", w0, dirty ? 1 : 0);
+        tev(t, from_job ? "upload_job" : "upload_cpu", w0, (dirty ? 1 : 0) | (prep.provisional ? 2 : 0));
     }
     const uint64_t bytes = staged ? staged.size : prep.data.size();
     UploadAlloc st = staged ? f.adopt_staging(staged) : f.staging(bytes);
@@ -2274,6 +2313,7 @@ void tex_mark_gpu_written(Texture* t) {
     TexGpu* g = tex_or_null(t);
     if (!g) return;
     ++g->h_gpu_writes;
+    if (!g->gpu_written) tev(t, "gpu_drawn", g->uploaded ? 1 : 0, 0);   // first GPU write since an upload (or ever)
     g->gpu_written = true;
     t->cpu_dirty.store(false);                   // the GPU data is the newer one until the CPU writes again
 }

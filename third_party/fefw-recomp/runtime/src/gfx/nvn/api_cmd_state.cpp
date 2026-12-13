@@ -20,9 +20,12 @@
 #include <cstring>
 
 #include "nvn_cmd.h"
+#include "nvn_film_probe.h"
+#include "nvn_gpu_internal.h"
+#include "nxrt/log.h"
+#include "nxrt/nvn_backend.h"
 #include "nvn_gpu.h"
 #include "nvn_impl.h"
-#include "nxrt/nvn_backend.h"
 
 namespace nxrt::nvn::be { extern std::atomic<bool> g_tex_prep_on; }
 
@@ -93,6 +96,14 @@ void emit_buffers(NVNcommandBuffer* c, uint32_t kind, uint32_t stage, int first,
     const P_BindBuffers p{kind, stage, static_cast<uint32_t>(first), static_cast<uint32_t>(count)};
     const uint32_t bytes = static_cast<uint32_t>(count) * static_cast<uint32_t>(sizeof(NVNbufferRange));
     with_rec(c, [&](CmdList& l) { l.emit(Op::BindBuffers, p, ranges, bytes); });
+    if (kind == kBufStorage && film_probe::on()) {   // [nvn] film_slot_trace (issue 0027): the game records the film picture's bind
+        static std::atomic<uint32_t> n{0};
+        for (int i = 0; i < count; ++i)
+            if (ranges[i].size == film_probe::kNv12Bytes && n.fetch_add(1, std::memory_order_relaxed) < 4000)
+                NXLOG_I("nvn.film", "rec present %llu cb %p stage %u slot %d addr %llx y %016llx", static_cast<unsigned long long>(film_probe::present_now()),
+                        static_cast<void*>(c), stage, first + i, static_cast<unsigned long long>(ranges[i].address),
+                        static_cast<unsigned long long>(film_probe::hash_y(host_ptr(ranges[i].address))));
+    }
 }
 
 void emit_buffer(NVNcommandBuffer* c, uint32_t kind, uint32_t stage, int index, NVNbufferAddress addr, size_t size) {
@@ -448,3 +459,10 @@ void register_api_cmd_state() {
 namespace nxrt::nvn {
 void set_storage_bind_remap(const StorageBindRemap* r) { t_storage_remap = r; }
 }  // namespace nxrt::nvn
+
+namespace nxrt::nvn::film_probe {
+uint64_t present_now() {
+    const be::gpu::Counters* c = be::gpu::counters_if();
+    return c ? c->presents.load(std::memory_order_relaxed) : 0;
+}
+}  // namespace nxrt::nvn::film_probe

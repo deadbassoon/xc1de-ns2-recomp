@@ -10,6 +10,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nxrt {
@@ -34,13 +35,22 @@ bool config_has(const char* section, const char* key);                          
 bool config_debug_enabled();
 bool config_is_debug_key(const char* section, const char* key);
 
-// ---- live values (a key changed with config_set while the program runs; nxrt/config_value.h) ----
+// ---- live values (the dev panel changes keys with config_set while the game runs; nxrt/config_value.h) ----
 // Moves after every change of the in-memory config (config_set, config_write, config_load_*, config_clear). Environment variables
 // changed at run time do not move it. A reader that caches a value reads it again when the generation has moved.
 uint64_t config_generation();
-// Keys read through a ConfigValue: a change applies without a restart. ConfigValue's constructor registers its key.
-void config_note_live(const char* section, const char* key);
+// The debugging keys (the list in config.cpp), section and key in table order.
+std::vector<std::pair<std::string, std::string>> config_debug_keys();
+// Keys read through a ConfigValue: a change applies without a restart. ConfigValue's constructor registers its key, with its type
+// ('b' bool, 'i' int, 'd' double, 's' string) and default as text, as config_key_type reports them.
+void config_note_live(const char* section, const char* key, char kind = 0, const char* def = nullptr);
 bool config_is_live(const char* section, const char* key);
+// What the code reads a key as: kind 'b' bool, 'i' int, 'd' double, 's' string, and the default it passes (as text). False while no
+// code has read the key yet nor declared a ConfigValue for it. The dev panel shows a debugging key by its type.
+bool config_key_type(const char* section, const char* key, char* kind, std::string* def);
+// The value the environment or the ini gives a key (a debugging key outside debug mode: none) and where it came from, without counting as
+// a read (the config dump lists reads). False: unset, the key reads as its default.
+bool config_peek(const char* section, const char* key, std::string* value, const char** source = nullptr);
 
 // Where a value came from: "env", "ini" or "default". For the startup dump.
 const char* config_source(const char* section, const char* key);

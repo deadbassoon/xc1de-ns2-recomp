@@ -31,6 +31,7 @@
 #include "features/film_slot.h"
 #include "features/film_slot_pick.h"
 
+#include <atomic>
 #include <cstring>
 #include <mutex>
 
@@ -82,6 +83,7 @@ constexpr Word kWords[] = {
 
 uint64_t g_main = 0;
 nxrt::GuestFn g_orig_draw = nullptr, g_orig_copy = nullptr;
+bool g_trace = false;   // [nvn] film_slot_trace: log each completed copy (nvn.film), read by tools/dev/film_slots.py
 
 template <class T> T rd(uint64_t a) {
     T v{};
@@ -145,6 +147,8 @@ void wrap_copy(::Ctx *c) {
         }
     }
     g_orig_copy(c);
+    uint64_t seq = 0;
+    bool took = false;
     {
         std::lock_guard<std::mutex> lock(g_mu);
         Slot *s = start ? slot_of(dst, false) : nullptr;
@@ -152,8 +156,15 @@ void wrap_copy(::Ctx *c) {
         // Only the last copy started into the slot, of the film it was started for, counts (a copy of the previous film still running
         // when the next film starts is not taken). A call that only cleared the slot leaves no picture there.
         if (s && s->start == start && s->film == film) {
-            s->done = ready ? ++g_seq : 0;
+            took = true;
+            s->done = ready ? (seq = ++g_seq) : 0;
         }
+    }
+    if (g_trace) {
+        static std::atomic<uint32_t> n{0};
+        if (n.fetch_add(1, std::memory_order_relaxed) < 4000)
+            NXLOG_I("nvn.film", "copy %s #%llu slot %llx film %llx", !took ? "ignored" : ready ? "done" : "clear", static_cast<unsigned long long>(seq),
+                    static_cast<unsigned long long>(dst), static_cast<unsigned long long>(film));
     }
 }
 
@@ -232,6 +243,7 @@ void install(uint64_t main_base) {
         return;
     }
     g_main = main_base;
+    g_trace = nxrt::config_get_bool("nvn", "film_slot_trace", false);
     nxrt::fn_register(main_base + kCopyVirtual, wrap_copy);
     nxrt::fn_register(main_base + kDrawVirtual, wrap_draw);
     NXLOG_I(kTag, "film slot: armed (the film's picture is drawn from the newest slot the game completed a copy into, above 30 fps)");

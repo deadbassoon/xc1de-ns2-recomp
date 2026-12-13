@@ -63,6 +63,16 @@ uint64_t create_hud_texture_bc7(uint32_t w, uint32_t h, const void* bc7_linear, 
 void set_picker(gfx::PickerCallbacks cb);                                // optional searchable destination picker window (e.g. F4)
 void toggle_picker();                                                    // toggle destination picker window
 bool overlay_blocks_game();                 // true while the F1 overlay (or on-screen keyboard) wants keyboard/mouse/pad input
+// True while the pointer must stay free for the overlay: overlay_blocks_game(), or the dev panel strip is shown (it does not block the game,
+// but the mouse needs a pointer to reach it). A game that captures the mouse itself releases it meanwhile.
+bool overlay_wants_pointer();
+
+// The dev panel (debug mode only; [debug] panel_key, default F3: a translucent strip at the right edge, the game keeps running and keeps
+// its input; src/gfx/play/dev_panel.cpp). A game adds its own buttons to the Actions section and lines to the Status section; its own
+// settings rows are GamePlay::graphics_options and GamePlay::dev_options. Any thread; the callbacks run on the presenting thread while
+// the strip is drawn (status: every frame, keep it cheap). An action with a label already added replaces it.
+void dev_panel_add_action(const std::string& label, std::function<void()> fn);
+void dev_panel_set_status(std::function<std::string()> fn);   // lines separated by '\n'; an empty function removes it
 
 // The binding engine's contribution at `now_ns`: Switch buttons plus stick deflection in -1..1. Play mode installs its
 // own input source (PlaySource) that already merges this, but a game whose own source replaces it (xc1de_boot's LiveInput

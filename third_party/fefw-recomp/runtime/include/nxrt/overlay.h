@@ -157,6 +157,20 @@ public:
     // the press that closed it until they are released.
     uint64_t set_menu_pad(uint64_t buttons, int lx, int ly);
 
+    // The dev panel (play mode, debug mode only): a narrow translucent strip at the right edge, drawn while the menu, the picker and the
+    // on-screen keyboard are closed; fn draws its contents (between NewFrame and Render on the presenting thread, mu held). The game keeps
+    // the keyboard and the pad and blocks_game() stays false; the mouse goes to the strip only over it (and a button pressed there until
+    // it is released), the keyboard only while one of its text fields is edited. [debug] panel_key (default F3; "none": no key; read at
+    // create in debug mode only) shows and hides it like the menu key, and a button folds it to a small tab at the edge.
+    void set_strip(std::function<void()> fn);
+    void toggle_strip();
+    bool strip_shown() const;
+    int strip_scancode() const;              // [debug] panel_key, 0 = none (outside debug mode always)
+    bool wants_pointer() const;              // blocks_game() or the strip is shown: the pointer should be free (no mouse capture)
+    // The Diagnostics window's read-only part (GPU, target, frame-time graph, renderer and NVN counters), for the strip's Status section.
+    // Only inside the overlay's ImGui frame (a menu or strip callback).
+    void draw_status_info();
+
     // Applies menu choices that cannot be made in the middle of a frame. Call before Renderer::begin_frame().
     void apply_pending();
     // The same in two halves for a multi-threaded caller: the present mode must change on the thread that presents (before its begin_frame), the

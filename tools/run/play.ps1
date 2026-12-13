@@ -68,7 +68,7 @@ foreach ($d in $logs, $missing, $save) { if ($d) { New-Item -ItemType Directory 
 
 # The retail 3.0.1 switches come from tools/setup/xc1de_setup.py (GAME_ENV), the list a package writes into
 # launch.env, so a dev run cannot drift from a package run. The profile's [env] applies afterwards and is for
-# dev-only switches (NXRT_NVN_DS_DEBUG, a wider language list) - never for a copy of GAME_ENV.
+# dev-only switches (a wider language list, ...) - never for a copy of GAME_ENV.
 $gameEnvPy = if ($env:XC1DE_PYTHON) { $env:XC1DE_PYTHON } else { 'python' }
 try {
     $gameEnv = & $gameEnvPy (Join-Path $repo 'tools/setup/xc1de_setup.py') --emit-env 2>$null

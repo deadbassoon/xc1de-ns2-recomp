@@ -61,6 +61,8 @@
 #include "play_types.h"
 #include "play_vpad.h"
 #include "play_ui.h"
+#include "dev_panel.h"
+#include "play_rows.h"
 #include "prompts.h"
 #include "pad_map.h"
 #include "pad_orient.h"
@@ -136,7 +138,7 @@ public:
         n.buttons = pf.buttons | kb.buttons;
         n.left = combine(pf.left, kb.lx, kb.ly);
         n.right = combine(pf.right, kb.rx, kb.ry);
-        {   // [input] debug (diagnostic key): the hid analog range is ±32767; anything past it makes XC1DE's ml::DevPadNx::Impl::updateTpad assert
+        {   // [input] debug (debug key): the hid analog range is ±32767; anything past it makes XC1DE's ml::DevPadNx::Impl::updateTpad assert
             // (`mi<=ma` on the scaled value), so show which input produced it: the pad frame, the keyboard's unit contribution, the result.
             static const bool dbg = nxrt::config_get_bool("input", "debug", false);
             if (dbg && (std::abs(n.left.x) > 32767 || std::abs(n.left.y) > 32767 || std::abs(n.right.x) > 32767 || std::abs(n.right.y) > 32767))
@@ -219,6 +221,10 @@ struct G {
     Settings settings;
     Settings pending;
     bool have_pending = false;
+    bool pending_unsaved = false;        // the pending settings came from UiHost::apply_unsaved (the dev panel): not written to the file
+    Settings saved;                      // as last loaded from or written to the file
+    UnsavedRows unsaved;                 // rows the dev panel changed without saving: a later save writes their saved choice (play_rows.h)
+    int ab_sc = 0;                       // [debug] ab_key (debug mode only): the dev panel's A/B flip, 0 = none
     bool dirty = false;                  // settings changed in the game (Alt+Enter): written at stop
     std::string path;
     bool loaded = false, started = false, load_ok = true;
@@ -444,7 +450,14 @@ Game3dSettings hydrate_game3d_from_config() {
     return r;
 }
 
-void apply_game3d_settings(const Game3dSettings& old_g, const Game3dSettings& g3d) {
+// persist false (the dev panel without "Save to ini"): the keys change in memory only (config_set), nxrt.ini is left alone.
+void apply_game3d_settings(const Game3dSettings& old_g, const Game3dSettings& g3d, bool persist) {
+    auto config_write = [persist](const char* sec, const char* key, const std::string& v, std::string* err) {
+        if (persist) return nxrt::config_write(sec, key, v, err);
+        config_set(sec, key, v.c_str());
+        return true;
+    };
+    const char* const saved_to = persist ? "saved to nxrt.ini" : "set, not saved";
     const bool up_changed = (g3d.upscaler != old_g.upscaler || g3d.fsr_version != old_g.fsr_version ||
                              std::fabs(g3d.sharpness - old_g.sharpness) > 1e-4);
     if (up_changed) {
@@ -466,7 +479,7 @@ void apply_game3d_settings(const Game3dSettings& old_g, const Game3dSettings& g3
     if (g3d.capture != old_g.capture) {   // [nvn] mirror_capture: decided at start-up (the copies, the frame lead), so it waits for a restart
         std::string err;
         if (!config_write("nvn", "mirror_capture", g3d.capture, &err)) NXLOG_W(kTag, "cannot persist [nvn] mirror_capture to nxrt.ini: %s", err.c_str());
-        else NXLOG_I(kTag, "mirror_capture -> %s saved to nxrt.ini (takes effect on restart)", g3d.capture.c_str());
+        else NXLOG_I(kTag, "mirror_capture -> %s %s (takes effect on restart)", g3d.capture.c_str(), saved_to);
     }
     if (g3d.out_res != old_g.out_res) {   // the output resolution: what the game is told its TV is (and initial window size)
         std::string err;
@@ -480,13 +493,13 @@ void apply_game3d_settings(const Game3dSettings& old_g, const Game3dSettings& g3
             config_write("gfx", "window_height", "0", &err);
         }
         if (!ok_am) NXLOG_W(kTag, "cannot persist [am] resolution to nxrt.ini: %s", err.c_str());
-        else NXLOG_I(kTag, "output resolution -> %s saved to nxrt.ini (takes effect on restart)",
-                     g3d.out_res.empty() ? "auto" : g3d.out_res.c_str());
+        else NXLOG_I(kTag, "output resolution -> %s %s (takes effect on restart)",
+                     g3d.out_res.empty() ? "auto" : g3d.out_res.c_str(), saved_to);
     }
     if (g3d.ultrawide != old_g.ultrawide) {
         std::string err;
         if (!config_write("xc1de", "ultrawide", g3d.ultrawide, &err)) NXLOG_W(kTag, "cannot persist [xc1de] ultrawide to nxrt.ini: %s", err.c_str());
-        else NXLOG_I(kTag, "ultrawide -> %s saved to nxrt.ini (takes effect on restart)", g3d.ultrawide.c_str());
+        else NXLOG_I(kTag, "ultrawide -> %s %s (takes effect on restart)", g3d.ultrawide.c_str(), saved_to);
     }
     // The mode is stored as intent: the runtime derives the scales and the lock from it and [am] resolution at start-up
     // (nxrt/render_quality.h), so changing the output resolution here or in the launcher cannot leave the scales of another output.
@@ -502,7 +515,7 @@ void apply_game3d_settings(const Game3dSettings& old_g, const Game3dSettings& g3
             ok = config_write("xc1de", "native_res", "0", &err) && config_write("xc1de", "res_class", "0", &err);
         }
         if (!ok) NXLOG_W(kTag, "cannot persist the 3D render quality to nxrt.ini: %s", err.c_str());
-        else NXLOG_I(kTag, "3D render quality -> %s saved to nxrt.ini (takes effect on restart)", rq.key);
+        else NXLOG_I(kTag, "3D render quality -> %s %s (takes effect on restart)", rq.key, saved_to);
     }
 }
 
@@ -618,7 +631,8 @@ void vib_sink(uint32_t slot, int hand, const hid::VibrationValue& v, void*) {
     if (st.dirty) {
         std::string err;
         std::lock_guard<std::mutex> lk(st.mu);
-        if (!save_settings(st.path, st.settings, &err)) NXLOG_W(kTag, "cannot save %s: %s", st.path.c_str(), err.c_str());
+        st.saved = for_save(st.settings, st.saved, st.unsaved);
+        if (!save_settings(st.path, st.saved, &err)) NXLOG_W(kTag, "cannot save %s: %s", st.path.c_str(), err.c_str());
         st.dirty = false;
     }
     nvn::backend_flush_caches();                    // the pipeline cache; this path does not shut the back end down
@@ -672,6 +686,7 @@ void toggle_fullscreen() {
 }
 
 void toggle_fps_counter();       // defined after the settings page host
+void dev_ab_flip();              // the same: the dev panel's A/B key
 
 // Tells the overlay how the frame rate counter should look (the overlay draws it; nothing happens while it is off).
 void apply_fps_counter(const FpsSettings& f) {
@@ -782,6 +797,11 @@ void handle_event(const input::Event& e, uint64_t now) {
     if (st.overlay && (e.type == EventType::KeyDown || e.type == EventType::KeyUp) && st.settings.fps.key.kind == InKind::Key &&
         e.u.key.scancode == st.settings.fps.key.code) {
         if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) toggle_fps_counter();
+        return;
+    }
+    // The dev panel's A/B key (debug mode): flips the pinned row and never reaches the game, the same way.
+    if (st.ab_sc && (e.type == EventType::KeyDown || e.type == EventType::KeyUp) && e.u.key.scancode == st.ab_sc) {
+        if (e.type == EventType::KeyDown && !(e.flags & input::kFlagRepeat)) dev_ab_flip();
         return;
     }
     if (st.overlay && st.overlay->handle_event(e)) return;
@@ -957,12 +977,18 @@ void apply_pending_settings(uint64_t now) {
     if (!st.have_pending) return;
     Settings s = st.pending;
     st.have_pending = false;
+    const bool unsaved = st.pending_unsaved;
     const std::string old_mode = st.settings.display.window_mode;
     const int old_monitor = st.settings.display.monitor;
     const int old_w = st.settings.display.width, old_h = st.settings.display.height;
     const Game3dSettings old_g3d = st.settings.game3d;
     st.settings = s;
     st.settings_epoch++;
+    Settings to_file;
+    if (!unsaved) {
+        to_file = for_save(s, st.saved, st.unsaved);   // what the dev panel set without saving keeps its saved value in the file
+        st.saved = to_file;
+    }
     lk.unlock();
     if (st.engine) st.engine->set_settings(s, now);
     publish_live_pad_config(s.pad);
@@ -972,7 +998,7 @@ void apply_pending_settings(uint64_t now) {
     apply_frame_cap(s);
     display_tuning(s.display);
     nvn::set_keep_aspect(s.display.keep_aspect);
-    apply_game3d_settings(old_g3d, s.game3d);
+    apply_game3d_settings(old_g3d, s.game3d, !unsaved);
     if (const GamePlay* gp = game_play(); gp && gp->settings_changed) gp->settings_changed(s);     // the game's display options, lock-on
     extras::set_settings(s.extras);
     extras::hdr_refresh_levels();
@@ -991,8 +1017,12 @@ void apply_pending_settings(uint64_t now) {
     if (st.window && (s.display.width != old_w || s.display.height != old_h) && s.display.width >= 320 && s.display.height >= 240 &&
         platform::fullscreen_mode() == platform::FullscreenMode::Windowed)
         platform::set_window_size(s.display.width, s.display.height);
+    if (unsaved) {
+        NXLOG_I(kTag, "settings applied (dev panel, not saved)");
+        return;
+    }
     std::string err;
-    if (!save_settings(st.path, s, &err)) NXLOG_W(kTag, "cannot save %s: %s", st.path.c_str(), err.c_str());
+    if (!save_settings(st.path, to_file, &err)) NXLOG_W(kTag, "cannot save %s: %s", st.path.c_str(), err.c_str());
     else NXLOG_I(kTag, "settings applied and saved to %s", st.path.c_str());
 }
 
@@ -1104,7 +1134,8 @@ int update_hook(::Ctx*, uint64_t, void*) {
 
     if (st.window) {
         platform::set_text_input(st.overlay && st.overlay->keyboard_open());   // typed text for the on-screen keyboard only
-        const bool want = st.capture_mouse && platform::focused() && !platform::minimized() && !overlay_visible && playing &&
+        const bool strip_up = st.overlay && st.overlay->strip_shown();   // the dev panel: the pointer stays free to reach it
+        const bool want = st.capture_mouse && platform::focused() && !platform::minimized() && !overlay_visible && !strip_up && playing &&
                           st.capture_state.load() == 0 && !hid::jc2_mouse_wants_pointer() &&
                           !g_external_mouse.load(std::memory_order_relaxed);
         if (want != platform::relative_mouse()) {
@@ -1158,9 +1189,10 @@ int update_hook(::Ctx*, uint64_t, void*) {
         if (st.overlay && st.pointer_draw) st.overlay->set_pointer(menu_up && ptr.enabled() && ptr.cursor_visible(menu_up), ptr.x(), ptr.y(), true);
         // In play with the Joy-Con 2 mouse on its surface the game draws its own cursor: the OS cursor is hidden (unless the overlay is up).
         const bool game_cursor = playing && !overlay_visible && hid::jc2_mouse_active();
-        const bool auto_hide = should_autohide_fullscreen_cursor(now, overlay_visible);
+        const bool strip_up = st.overlay && st.overlay->strip_shown();
+        const bool auto_hide = should_autohide_fullscreen_cursor(now, overlay_visible || strip_up);
         if (st.window && !platform::relative_mouse())
-            platform::set_cursor_visible(!auto_hide && !game_cursor && (overlay_visible || !(ptr.enabled() && menu_up) || ptr.cursor_visible(menu_up)));
+            platform::set_cursor_visible(!auto_hide && (strip_up || (!game_cursor && (overlay_visible || !(ptr.enabled() && menu_up) || ptr.cursor_visible(menu_up)))));
         if (st.window) {   // the Joy-Con 2 mouse (hid): the pointer on the picture, the buttons and the wheel
             hid::HostMouse hm;
             bool inside = false;
@@ -1219,7 +1251,7 @@ void keyboard_service() {
             platform::set_cursor_visible(true);
         } else if (st.overlay) {
             platform::set_text_input(false);
-            if (st.overlay->blocks_game()) {
+            if (st.overlay->wants_pointer()) {   // the menu, or the dev panel strip (which does not block the game)
                 if (platform::relative_mouse()) platform::set_relative_mouse(false);
                 platform::set_cursor_visible(true);
             }
@@ -1232,7 +1264,7 @@ void keyboard_service() {
         for (size_t i = 0; i < got; ++i) handle_event(buf[i], now);
     }
     if (st.window && !platform::relative_mouse()) {
-        const bool overlay_blocks = swkbd || (st.overlay && st.overlay->blocks_game());
+        const bool overlay_blocks = swkbd || (st.overlay && st.overlay->wants_pointer());
         platform::set_cursor_visible(!should_autohide_fullscreen_cursor(now, overlay_blocks));
     }
     if (swkbd) {
@@ -1314,7 +1346,19 @@ class Host : public UiHost {
 public:
     Settings settings() const override { G& st = g(); std::lock_guard<std::mutex> lk(st.mu); return st.have_pending ? st.pending : st.settings; }
     Settings factory() const override { return default_settings(); }
-    void apply(const Settings& s) override { G& st = g(); std::lock_guard<std::mutex> lk(st.mu); st.pending = s; st.have_pending = true; }
+    void apply(const Settings& s) override { G& st = g(); std::lock_guard<std::mutex> lk(st.mu); st.pending = s; st.have_pending = true; st.pending_unsaved = false; }
+    void apply_unsaved(const Settings& s) override {
+        G& st = g();
+        std::lock_guard<std::mutex> lk(st.mu);
+        note_unsaved(st.unsaved, st.have_pending ? st.pending : st.settings, s);
+        if (st.have_pending && !st.pending_unsaved) {   // a page change not applied yet is still saved, without the rows noted here
+            st.pending = s;
+            return;
+        }
+        st.pending = s;
+        st.have_pending = true;
+        st.pending_unsaved = true;
+    }
     LiveStatus status() const override {
         G& st = g();
         LiveStatus s;
@@ -1381,7 +1425,9 @@ public:
     void cancel_capture() override { g().capture_state.store(0); }
     bool reserved_key(const InputId& id) const override {
         G& st = g();
-        return st.overlay && id.kind == InKind::Key && id.code == st.overlay->toggle_scancode();
+        return st.overlay && id.kind == InKind::Key &&
+               (id.code == st.overlay->toggle_scancode() || (st.overlay->strip_scancode() && id.code == st.overlay->strip_scancode()) ||
+                (st.ab_sc && id.code == st.ab_sc));
     }
     void request_exit() override {
         diag_set_exiting();
@@ -1389,6 +1435,8 @@ public:
     }
 };
 Host g_host;
+
+void dev_ab_flip() { dev_panel_ab_flip(g_host); }
 
 void toggle_fps_counter() {
     Settings s = g_host.settings();
@@ -1482,6 +1530,7 @@ bool load() {
     std::string err;
     const bool existed = GetFileAttributesA(st.path.c_str()) != INVALID_FILE_ATTRIBUTES;
     st.load_ok = load_settings(st.path, &st.settings, &err);
+    st.saved = st.settings;
     if (!existed) {
         std::string e2;
         if (save_settings(st.path, st.settings, &e2)) NXLOG_I(kTag, "wrote the factory settings to %s", st.path.c_str());
@@ -1610,6 +1659,16 @@ bool start(const StartOptions& opt) {
                 } else {
                     st.overlay->set_menu([ov] { draw_settings_menu(g_host, *ov); });
                 }
+                if (config_debug_enabled()) {   // the dev panel strip and its A/B key (dev_panel.h): debug mode only
+                    st.overlay->set_strip([ov] { draw_dev_panel(g_host, *ov); });
+                    const std::string ak = config_get_str("debug", "ab_key", "F6");
+                    const SDL_Scancode sc = SDL_GetScancodeFromName(ak.c_str());
+                    if (sc != SDL_SCANCODE_UNKNOWN && sc != ov->toggle_scancode() && sc != ov->strip_scancode()) st.ab_sc = sc;
+                    else if (ak != "none") NXLOG_W(kTag, "[debug] ab_key '%s' is unknown or taken: the dev panel has no A/B key", ak.c_str());
+                    NXLOG_I(kTag, "dev panel: %s shows it, %s flips the pinned row",
+                            ov->strip_scancode() ? SDL_GetScancodeName(static_cast<SDL_Scancode>(ov->strip_scancode())) : "no key",
+                            st.ab_sc ? SDL_GetScancodeName(static_cast<SDL_Scancode>(st.ab_sc)) : "no key");
+                }
                 st.overlay->install_on_renderer();
                 apply_fps_counter(st.settings.fps);
             }
@@ -1675,7 +1734,8 @@ void stop() {
     if (st.dirty) {
         std::string err;
         std::lock_guard<std::mutex> lk(st.mu);
-        save_settings(st.path, st.settings, &err);
+        st.saved = for_save(st.settings, st.saved, st.unsaved);
+        save_settings(st.path, st.saved, &err);
         st.dirty = false;
     }
     st.limiter.set_pre_frame_hook(nullptr, nullptr);
@@ -1685,6 +1745,11 @@ void stop() {
 bool overlay_blocks_game() {
     const G& st = g();
     return st.started && st.overlay && st.overlay->blocks_game();
+}
+
+bool overlay_wants_pointer() {
+    const G& st = g();
+    return st.started && st.overlay && st.overlay->wants_pointer();
 }
 
 void set_hud_callback(std::function<void(const gfx::HudCanvas&)> fn) {

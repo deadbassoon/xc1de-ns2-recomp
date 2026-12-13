@@ -28,6 +28,10 @@ const game::Info& data_info() {
         g.nvn_api_minor = 30;
         g.present_interval_hz = 0;             // XC1DE paces itself; set once the boot log shows its vsync handling
         g.frame_gen_hudless_default = true;    // XC1DE draws its HUD directly (blended) onto the window texture after DLSS eval (#53)
+        // Frame generation off whatever [dlss] frame_gen says: its first run (DLSS-G, 4K, FIFO, 120 fps cap) stalled every
+        // present for 1-2 s on the loading screen, and the swapchain rebuild after VK_ERROR_OUT_OF_DATE_KHR never returned from
+        // the NVIDIA driver, freezing the whole desktop until a power-button shutdown (2026-12-10). Not validated for this game.
+        g.frame_gen_unsupported = true;
         g.exe_name = "xc1dens2.exe";
         g.setup_exe_name = "xc1dens2_setup.exe";
         g.launcher_ini = "xc1dens2_launcher.ini";

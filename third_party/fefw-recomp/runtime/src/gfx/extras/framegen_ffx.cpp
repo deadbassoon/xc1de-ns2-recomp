@@ -307,12 +307,12 @@ ffxReturnCode_t compose(ffxCallbackDescFrameGenerationPresent* d, void*) {
     return FFX_API_RETURN_OK;
 }
 
-static const ConfigValue<int64_t> g_frame_gen_dump_every{"dlss", "frame_gen_dump_every", 0};   // live
+static const ConfigValue<int64_t> g_frame_gen_dump_every{"dlss", "frame_gen_dump_every", 0};   // live (dev panel)
 int64_t dump_every() { return g_frame_gen_dump_every; }
 
 // Render thread: arm a dump every N frames (4 at most), write the PNGs once the frames are surely done.
 void dump_tick(Ffx& f, VkExtent2D bb, VkFormat fmt) {
-    const int64_t every = dump_every();   // once: a live key can change between two reads
+    const int64_t every = dump_every();   // once: the dev panel can set it to 0 between two reads
     if (every <= 0) return;
     const int k = f.next.load();
     if (k == 3 && f.frame_id - f.armed_at > 12) {

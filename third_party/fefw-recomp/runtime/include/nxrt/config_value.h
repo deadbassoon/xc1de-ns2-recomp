@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A config key read live: ConfigValue<T> caches the value and reads it again only when config_generation() has moved, so a key that
-// config_set (or config_write, config_load_*) changes takes effect at the next get() without a restart, at the cost of one atomic load per
+// A config key read live: ConfigValue<T> caches the value and reads it again only when config_generation() has moved, so a key the dev
+// panel changes with config_set (or config_write) takes effect at the next get() without a restart, at the cost of one atomic load per
 // call otherwise. The debug-mode rule (config.h config_debug_enabled) applies as for config_get_*: a debugging key reads as its default
 // outside debug mode, and turning debug mode on or off is a config change too.
 //
-// Declare one at namespace scope (constructed at load, so config_is_live reports the key from the start):
+// Declare one at namespace scope (constructed at load, so the dev panel can list the key as live from the start):
 //   const nxrt::DebugFlag g_draw_bt{"nvn", "draw_bt"};
 //   if (g_draw_bt) ...
 // T is bool, int64_t, double or std::string. Any thread.
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <mutex>
 #include <string>
 #include <type_traits>
@@ -27,7 +28,14 @@ class ConfigValue {
 
 public:
     ConfigValue(const char* section, const char* key, T def = T()) : section_(section), key_(key), def_(std::move(def)) {
-        config_note_live(section, key);
+        if constexpr (std::is_same_v<T, bool>) config_note_live(section, key, 'b', def_ ? "true" : "false");
+        else if constexpr (std::is_same_v<T, int64_t>) config_note_live(section, key, 'i', std::to_string(def_).c_str());
+        else if constexpr (std::is_same_v<T, double>) {
+            char b[32];
+            std::snprintf(b, sizeof b, "%g", def_);
+            config_note_live(section, key, 'd', b);
+        }
+        else config_note_live(section, key, 's', def_.c_str());
     }
     ConfigValue(const ConfigValue&) = delete;
     ConfigValue& operator=(const ConfigValue&) = delete;

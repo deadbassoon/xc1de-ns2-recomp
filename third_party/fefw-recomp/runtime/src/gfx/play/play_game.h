@@ -130,6 +130,10 @@ struct GamePlay {
     const GameOption* graphics_options = nullptr;
     int graphics_option_count = 0;
     void (*option_saved)(const GameOption& o, const char* value) = nullptr;
+    // The dev panel (debug mode) only: more of the game's options, listed after graphics_options in its Quick settings and applied the same
+    // way (config_set, or config_write with "save to ini"; then option_saved). Settings worth testing live that the F1 page does not offer.
+    const GameOption* dev_options = nullptr;
+    int dev_option_count = 0;
 };
 
 const GamePlay* game_play();         // the registered game's table, or nullptr

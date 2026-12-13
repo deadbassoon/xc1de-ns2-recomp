@@ -40,7 +40,7 @@ std::string g_file;   // the path config_load_file() was last given (config_file
 // config_generation(): bumped after every change of g_ini, so a ConfigValue (nxrt/config_value.h) knows when to read again.
 std::atomic<uint64_t> g_gen{1};
 void bump() { g_gen.fetch_add(1, std::memory_order_acq_rel); }
-// Keys read through a ConfigValue (config_note_live).
+// Keys read through a ConfigValue (config_note_live): the dev panel marks them as following a change at once.
 std::mutex& live_mu() {
     static std::mutex m;
     return m;
@@ -48,6 +48,20 @@ std::mutex& live_mu() {
 std::unordered_set<std::string>& live_ids() {
     static std::unordered_set<std::string> ids;   // function-local: ConfigValue objects at namespace scope register during static init
     return ids;
+}
+// What the code reads each key as (config_key_type): the first read or ConfigValue declaration wins; not cleared by config_clear.
+// Under live_mu, function-local for the same reason.
+struct KeyType {
+    char kind;          // 'b', 'i', 'd' or 's'
+    std::string def;    // the default the code passes, as text
+};
+std::unordered_map<std::string, KeyType>& key_types() {
+    static std::unordered_map<std::string, KeyType> types;
+    return types;
+}
+void note_type(const std::string& id, char kind, const std::string& def) {
+    std::lock_guard<std::mutex> g(live_mu());
+    key_types().try_emplace(id, KeyType{kind, def});
 }
 
 std::string S(const char* p) { return p ? std::string(p) : std::string(); }
@@ -86,23 +100,27 @@ struct Found {
 // [xc1de] ui_lerp interpolation, workaround switches) are not here, nor is [nvn] dump_missing: the launcher and Set up's
 // shader prefill use it to collect the shaders the cache still lacks. docs/CONFIG.md lists the same keys under "Debug mode".
 constexpr const char* kDebugKeys[][2] = {
-    {"nvn", "trace_tex_events"}, {"nvn", "trace_frame"}, {"nvn", "trace_after_fs"}, {"nvn", "trace_min_sec"}, {"nvn", "trace_sec"},
-    {"nvn", "trace_dump_tex"}, {"nvn", "trace_snap"}, {"nvn", "trace_snap_fs"}, {"nvn", "trace_snap_sampled"}, {"nvn", "trace_snap_cs"},
-    {"nvn", "draw_log_vs"}, {"nvn", "draw_bt"}, {"nvn", "frame_csv"}, {"nvn", "shot_dir"}, {"nvn", "shot_frames"},
-    {"nvn", "log_first_calls"}, {"nvn", "fb_debug"}, {"nvn", "fb_debug_hash"}, {"nvn", "debug_labels"}, {"nvn", "tex_prep_log"},
-    {"nvn", "tex_prep_verify"}, {"nvn", "test_throw_every"}, {"nvn", "gpuperf_ab"}, {"nvn", "gpl_ab"}, {"nvn", "gpl_ab_pause"},
+    {"nvn", "trace_tex_size"}, {"nvn", "trace_tex_events"}, {"nvn", "trace_tex_heal"}, {"nvn", "trace_frame"},
+    {"nvn", "trace_after_fs"}, {"nvn", "trace_min_sec"}, {"nvn", "trace_sec"}, {"nvn", "trace_dump_tex"}, {"nvn", "trace_snap"},
+    {"nvn", "trace_snap_fs"}, {"nvn", "trace_snap_sampled"}, {"nvn", "trace_snap_cs"}, {"nvn", "draw_log_vs"}, {"nvn", "draw_bt"},
+    {"nvn", "frame_csv"}, {"nvn", "shot_dir"}, {"nvn", "shot_frames"}, {"nvn", "log_first_calls"},
+    {"nvn", "fb_debug"}, {"nvn", "fb_debug_hash"}, {"nvn", "debug_labels"}, {"nvn", "tex_prep_log"}, {"nvn", "tex_prep_verify"},
+    {"nvn", "test_throw_every"}, {"nvn", "gpuperf_ab"}, {"nvn", "gpl_ab"}, {"nvn", "gpl_ab_pause"},
     {"prof", "trace"}, {"prof", "trace_events"}, {"prof", "stall_ms"}, {"prof", "sample_hz"}, {"prof", "sample_out"},
-    {"prof", "sample_offsets"}, {"prof", "sample_window_s"}, {"prof", "gpu_passes"}, {"kernel", "wait_stats"}, {"kernel", "thread_log"},
-    {"kernel", "occupancy"}, {"sched", "place_log"}, {"diag", "soak_csv"}, {"diag", "soak_interval_s"},
-    {"hle", "trace"}, {"hle", "trace_limit"}, {"dlss", "dump_every"}, {"dlss", "dump_max"}, {"dlss", "verbose"},
-    {"dlss", "frame_gen_dump_every"}, {"dlss", "hot_file"}, {"latency", "log_timings"}, {"latency", "ab_toggle_s"},
-    {"time", "log_every"}, {"time", "csv"}, {"gfx", "validation"}, {"gfx", "screenshot"}, {"gfx", "screenshot_frame"},
-    {"gfx", "log_fps"}, {"audio", "wav_dump"}, {"audio", "stats_interval"}, {"media", "movie_log"},
-    {"menu", "debug_nav"}, {"play", "log_status"}, {"play", "selftest"}, {"fefw", "tw_probe"}, {"fefw", "clock_log"},
-    {"fefw", "prompt_dump"}, {"fiber", "trace"}, {"loader", "log_imports"}, {"input", "debug"},
-    {"media", "film_trace"}, {"media", "film_dump"}, {"nvn", "mirror_sweep_diag"}, {"nvn", "dump_xfb"}, {"nvn", "dump_int_out"},
-    {"nvn", "trace_span"}, {"nvn", "test_mask0"}, {"nvn", "test_logic_or"}, {"nvn", "test_logic_set"}, {"nvn", "test_logic_off"},
-    {"dlss", "scale"}, {"dlss", "min_scale"},
+    {"prof", "sample_offsets"}, {"prof", "sample_window_s"}, {"prof", "gpu_passes"},
+    {"kernel", "wait_stats"}, {"kernel", "thread_log"}, {"kernel", "occupancy"}, {"sched", "place_log"},
+    {"diag", "soak_csv"}, {"diag", "soak_interval_s"}, {"hle", "trace"}, {"hle", "trace_limit"},
+    {"dlss", "dump_every"}, {"dlss", "dump_max"}, {"dlss", "verbose"}, {"dlss", "frame_gen_dump_every"}, {"dlss", "hot_file"},
+    {"latency", "log_timings"}, {"latency", "ab_toggle_s"}, {"time", "log_every"}, {"time", "csv"},
+    {"gfx", "validation"}, {"gfx", "screenshot"}, {"gfx", "screenshot_frame"}, {"gfx", "log_fps"},
+    {"audio", "wav_dump"}, {"audio", "stats_interval"}, {"media", "movie_log"}, {"menu", "debug_nav"},
+    {"play", "log_status"}, {"play", "selftest"},
+    {"fefw", "tw_probe"}, {"fefw", "clock_log"}, {"fefw", "prompt_dump"},
+    // issue 0002: the runtime's former raw environment switches
+    {"fiber", "trace"}, {"loader", "log_imports"}, {"input", "debug"}, {"media", "film_trace"}, {"media", "film_dump"},
+    {"nvn", "mirror_sweep_diag"}, {"nvn", "dump_xfb"}, {"nvn", "dump_int_out"}, {"nvn", "trace_span"}, {"nvn", "test_mask0"},
+    {"nvn", "test_logic_or"}, {"nvn", "test_logic_set"}, {"nvn", "test_logic_off"}, {"dlss", "scale"}, {"dlss", "min_scale"},
+    {"nvn", "film_slot_trace"},   // issue 0027 (tools/dev/film_slots.py)
 };
 
 bool is_debug_key(const std::string& id) {
@@ -131,7 +149,9 @@ Found lookup_raw(const std::string& section, const std::string& key) {
     return {false, std::string(), "default"};
 }
 
-void record(const std::string& section, const std::string& key, const std::string& value, const char* source) {
+void record(const std::string& section, const std::string& key, const std::string& value, const char* source, char kind = 0,
+            const std::string& def = std::string()) {
+    if (kind) note_type(canon_id(section, key), kind, def);
     std::lock_guard<std::mutex> g(g_mu);
     Seen& s = g_seen[canon_id(section, key)];
     s.section = section;
@@ -361,9 +381,34 @@ void config_set(const char* section, const char* key, const char* value) {
 
 uint64_t config_generation() { return g_gen.load(std::memory_order_acquire); }
 
-void config_note_live(const char* section, const char* key) {
+std::vector<std::pair<std::string, std::string>> config_debug_keys() {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const auto& k : kDebugKeys) out.emplace_back(k[0], k[1]);
+    return out;
+}
+
+void config_note_live(const char* section, const char* key, char kind, const char* def) {
+    {
+        std::lock_guard<std::mutex> g(live_mu());
+        live_ids().insert(canon_id(S(section), S(key)));
+    }
+    if (kind) note_type(canon_id(S(section), S(key)), kind, S(def));
+}
+
+bool config_key_type(const char* section, const char* key, char* kind, std::string* def) {
     std::lock_guard<std::mutex> g(live_mu());
-    live_ids().insert(canon_id(S(section), S(key)));
+    auto it = key_types().find(canon_id(S(section), S(key)));
+    if (it == key_types().end()) return false;
+    if (kind) *kind = it->second.kind;
+    if (def) *def = it->second.def;
+    return true;
+}
+
+bool config_peek(const char* section, const char* key, std::string* value, const char** source) {
+    Found f = lookup(S(section), S(key));
+    if (value) *value = f.found ? f.value : std::string();
+    if (source) *source = f.source;
+    return f.found;
 }
 
 bool config_is_live(const char* section, const char* key) {
@@ -375,7 +420,7 @@ std::string config_get_str(const char* section, const char* key, const char* def
     std::string sec = S(section), k = S(key);
     Found f = lookup(sec, k);
     std::string v = f.found ? f.value : S(def);
-    record(sec, k, v, f.source);
+    record(sec, k, v, f.source, 's', S(def));
     return v;
 }
 
@@ -387,7 +432,7 @@ int64_t config_get_int(const char* section, const char* key, int64_t def) {
         int64_t parsed;
         if (parse_int(f.value, parsed)) v = parsed;  // invalid text: keep default
     }
-    record(sec, k, std::to_string(v), f.source);
+    record(sec, k, std::to_string(v), f.source, 'i', std::to_string(def));
     return v;
 }
 
@@ -399,7 +444,7 @@ double config_get_double(const char* section, const char* key, double def) {
         double parsed;
         if (parse_double(f.value, parsed)) v = parsed;
     }
-    record(sec, k, fmt_double(v), f.source);
+    record(sec, k, fmt_double(v), f.source, 'd', fmt_double(def));
     return v;
 }
 
@@ -411,7 +456,7 @@ bool config_get_bool(const char* section, const char* key, bool def) {
         bool parsed;
         if (parse_bool(f.value, parsed)) v = parsed;
     }
-    record(sec, k, v ? "true" : "false", f.source);
+    record(sec, k, v ? "true" : "false", f.source, 'b', def ? "true" : "false");
     return v;
 }
 

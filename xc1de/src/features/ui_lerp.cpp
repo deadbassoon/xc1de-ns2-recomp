@@ -50,6 +50,7 @@ constexpr int kFrame = 0, kDraw50First = 1;
 nxrt::GuestFn g_orig[kN] = {};
 std::atomic<uint64_t> g_frames{0};   // calls of the frame commit
 std::atomic<bool> g_live{false};     // the wrappers are installed and the interpolation applies
+std::atomic<bool> g_ab_off{false};   // F10 (debug mode): drawn as the game steps it, for an A/B look
 float g_lerp_snap = 0.25f;
 std::mutex g_lerp_mu;
 std::unordered_map<uint64_t, LerpState> g_lerp_nodes;
@@ -73,7 +74,7 @@ void draw50(::Ctx *c, int i) {
     std::memcpy(v, reinterpret_cast<const void *>(m), 6 * sizeof(float));
     std::memcpy(v + 6, reinterpret_cast<const void *>(col), 4 * sizeof(float));
     float out[10];
-    if (g_live.load(std::memory_order_relaxed) && lerp_node(node, g_frames.load(std::memory_order_relaxed), v, out)) {
+    if (g_live.load(std::memory_order_relaxed) && !g_ab_off.load(std::memory_order_relaxed) && lerp_node(node, g_frames.load(std::memory_order_relaxed), v, out)) {
         std::memcpy(reinterpret_cast<void *>(m), out, 6 * sizeof(float));
         std::memcpy(reinterpret_cast<void *>(col), out + 6, 4 * sizeof(float));
         g_orig[i](c);
@@ -104,6 +105,16 @@ constexpr std::array<nxrt::GuestFn, sizeof...(Is)> make_wraps(std::integer_seque
 constexpr auto kWraps = make_wraps(std::make_integer_sequence<int, kN>{});
 
 }  // namespace
+
+void toggle_lerp() {
+    if (!g_live.load()) {
+        NXLOG_I("xc1de", "ui lerp: F10 does nothing: not armed ([xc1de] ui_lerp off, fps 60 or below, or another build of main)");
+        return;
+    }
+    const bool off = !g_ab_off.load();
+    g_ab_off.store(off);
+    NXLOG_I("xc1de", "ui lerp: F10 -> %s", off ? "OFF" : "ON");
+}
 
 void install(uint64_t main_base) {
     // On by default, and only armed with [xc1de] fps above 60: at 30 and 60 fps every tick is drawn as it is, so there is nothing to

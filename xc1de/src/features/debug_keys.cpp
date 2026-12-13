@@ -18,6 +18,7 @@
 #include "nxrt/play.h"
 
 #include "common.h"
+#include "features/ui_lerp.h"
 
 namespace {
 
@@ -104,6 +105,12 @@ void poll(bool focused) {
         const bool f4 = key_down(VK_F4) || key_tapped(VK_F4);
         if (f4 && !f4_was_down) nxrt::play::toggle_picker();
         f4_was_down = f4;
+        // Debugging hotkeys (F10, F9 / Ctrl+F11 below) only in debug mode ([debug] enabled, the launcher's "Debug mode").
+        static const bool debug_mode = nxrt::config_debug_enabled();
+        static bool f10_was_down = false;
+        const bool f10 = debug_mode && (key_down(VK_F10) || key_tapped(VK_F10));
+        if (f10 && !f10_was_down) xc1de_ui_lerp::toggle_lerp();   // UI interpolation A/B (carried)
+        f10_was_down = f10;
         if (shot_raw) {
             if (f12_left > 0 && shot_raw_have) {
                 write_raw_frame();     // the buffer filled at the end of the previous frame
@@ -122,8 +129,6 @@ void poll(bool focused) {
             if (--f12_left == 0) NXLOG_I("input", "F12: %u screenshots written", shots);
         }
         // F9 or Ctrl+F11: trace the next presented frame (plain F11 is fullscreen toggle in play mode).
-        // The F9 / Ctrl+F11 trace hotkey only in debug mode ([debug] enabled, the launcher's "Debug mode").
-        static const bool debug_mode = nxrt::config_debug_enabled();
         const bool trace_key = debug_mode && ((key_down(VK_F9) || key_tapped(VK_F9)) || (key_down(VK_CONTROL) && (key_down(VK_F11) || key_tapped(VK_F11))));
         if (trace_key && !f11_was_down) {
             static const int trace_span = static_cast<int>(nxrt::config_get_int("nvn", "trace_span", 0));   // the key the runtime reads for the span's snapshot names

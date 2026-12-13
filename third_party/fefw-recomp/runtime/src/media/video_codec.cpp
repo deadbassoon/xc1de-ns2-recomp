@@ -48,6 +48,7 @@
 #include <vector>
 
 #include "film_debug.h"
+#include "../gfx/nvn/nvn_film_probe.h"
 #include "nxrt/abi.h"
 #include "nxrt/config.h"
 #include "nxrt/dispatch.h"
@@ -1025,6 +1026,13 @@ void read_nv12(::Ctx* c) {
     // range the way the runtime does after its own CPU writes (2026-11-21).
     nxrt::nvn::be::textures_cpu_wrote(ydst, static_cast<uint64_t>(h) * ystride);
     if (uvdst) nxrt::nvn::be::textures_cpu_wrote(uvdst, static_cast<uint64_t>(h / 2) * uvstride);
+    if (nxrt::nvn::film_probe::on() && ystride == 3840 && h == 2160 && ysize >= nxrt::nvn::film_probe::kYBytes) {   // [nvn] film_slot_trace (issue 0027)
+        static std::atomic<uint32_t> fp_n{0};
+        const uint32_t k = fp_n.fetch_add(1, std::memory_order_relaxed);
+        if (k < 2000)
+            NXLOG_I("nvn.film", "read #%u present %llu image %u y %016llx", k + 1, static_cast<unsigned long long>(nxrt::nvn::film_probe::present_now()),
+                    image_index, static_cast<unsigned long long>(nxrt::nvn::film_probe::hash_y(ydst)));
+    }
     if (g_log) {
         static std::atomic<uint32_t> stat_n{0};
         if (stat_n.fetch_add(1, std::memory_order_relaxed) < 4 && p && !p->imgs.empty() && !nv12.empty()) {

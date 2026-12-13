@@ -289,7 +289,11 @@ void texture_virtual_tile_ptrs(const Texture& t, std::vector<const uint8_t*>& ou
 // texture: one at the same pool and offset.
 Ref<Texture> texture_registry_find_alias(const Texture* t);
 size_t texture_registry_overflow_size();   // host-backed textures registered
-// [nvn] trace_tex_events = 1: logs the life of block-compressed 128x128 cube textures (init, writes by the CPU, copies, uploads) as nvn.tev lines.
+// [nvn] trace_tex_events = 1: logs the life of block-compressed 128x128 cube textures (init, writes by the CPU, copies, uploads) as nvn.tev lines;
+// [nvn] trace_tex_size = "WxH,...": the same for textures of those sizes, and tex_ensure_current checks them for unreported writes.
+bool tev_traced(const Texture* t);
+bool tev_any();                     // any texture tracing configured
+void tev_add(const Texture* t);     // trace this texture too (a source a traced texture is drawn from)
 void tev(const Texture* t, const char* what, uint64_t a = 0, uint64_t b = 0);
 void textures_mark_override_candidates_dirty();   // small BC7 sRGB textures: upload again (nxrt/tex_override.h)
 // Every live registered texture (storage in the game's memory) for which pred answers true, referenced. pred runs under the registry lock: it must be

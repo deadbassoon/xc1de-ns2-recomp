@@ -409,7 +409,7 @@ export const en = {
     'settings.logPath.placeholder': 'nxrt.log',
     'settings.logPath.hint': 'The runtime writes its log here, relative to the run folder.',
     'settings.debugMode.label': 'Debug mode',
-    'settings.debugMode.hint': 'Off ignores every probe, trace and profiler setting in nxrt.ini and the debugging hotkeys (F9 frame trace). Turn it on only to investigate a problem.',
+    'settings.debugMode.hint': 'Off ignores every probe, trace and profiler setting in nxrt.ini and the debugging hotkeys (F9 frame trace, F10 UI interpolation toggle). Turn it on only to investigate a problem.',
     'setup.err.noAddon': 'The add-on content 0100FF500E34B001 is missing. The game cannot run without it: use the complete .nup.',
   },
 };

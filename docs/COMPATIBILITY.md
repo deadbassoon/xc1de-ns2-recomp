@@ -40,7 +40,7 @@ The first setup takes a long time (extraction, lift, compile, shader translation
 - **Some textures and cinematic effects may still look wrong.** These are not catalogued yet.
 - **GPU coverage is thin.** Testing so far is limited; no per-vendor results are recorded yet. Vulkan driver faults and `VK_ERROR_DEVICE_LOST` are possible; see
   [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for the switches to try.
-- **Frame generation** options exist in the runtime but have not been validated for this game.
+- **Frame generation is off for this game.** `[dlss] frame_gen` is ignored (the log says so): its first test froze the PC through the NVIDIA driver, and it has not been validated here.
 - **Stencil samplers on NVIDIA.** A float sampler reading a stencil plane (`VUID-vkCmdDrawIndexed-format-07753`) is
   undefined behaviour on NVIDIA. `tools/shader/patch_ds_samplers.py` retypes the affected samplers on your own cache
   from a log; see `tools/shader/PATCHES.md`.
