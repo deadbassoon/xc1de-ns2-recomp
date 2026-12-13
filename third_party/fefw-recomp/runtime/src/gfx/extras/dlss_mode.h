@@ -17,8 +17,11 @@ inline bool in_range(const Range& r, uint32_t w, uint32_t h) {
     return r.max_w && w >= r.min_w && h >= r.min_h && w <= r.max_w && h <= r.max_h;
 }
 
-// The current mode stays (no re-create) while the output is the same and the input is in the mode's range.
-inline bool keep(bool same_out, const Range& current, uint32_t in_w, uint32_t in_h) { return same_out && in_range(current, in_w, in_h); }
+// The current mode stays (no re-create) while the output is the same and the input is in the mode's range. DLAA asked for (dlaa): the mode
+// is fixed at the same output for any input, with no search (every input below the output is outside DLAA's output-only range).
+inline bool keep(bool same_out, const Range& current, uint32_t in_w, uint32_t in_h, bool dlaa = false) {
+    return same_out && (dlaa || in_range(current, in_w, in_h));
+}
 
 // A mode the picker may choose: its nominal scale (output / input) and its range at the current output (ok false: none known).
 struct Candidate {
@@ -50,6 +53,8 @@ inline int pick(const Candidate* c, int n, uint32_t out_w, uint32_t in_w, uint32
 // The one-entry memo of an input the picked mode's range does not hold (a mode that is nearest in scale but stops short of the input, or
 // DLAA's output-only range): a later frame at the same output and exactly the same input keeps that mode without searching again (the
 // search is 5 slDLSSGetOptimalSettings calls under a watchdog). Any other size searches as before. The range stays the mode's real one.
+// One entry: two unheld sizes alternating search on each change, as upstream did; that does not occur at the game's rungs (every rung is
+// held by a mode's range at 2160p since the ladder lock fix), and with DLAA asked for keep() never searches.
 struct Unheld {
     uint32_t out_w = 0, out_h = 0, in_w = 0, in_h = 0;
     int mode = 0;   // the caller's mode id
@@ -61,13 +66,26 @@ struct Unheld {
 };
 // After a search: memo the result when its range does not hold the input and the range was known (known: DLAA's output range, or a
 // candidate whose optimal settings were known; false when none was, e.g. a transient slDLSSGetOptimalSettings failure: no memo, the
-// next frame searches again). Returns true when the entry is new, so the caller logs the out-of-range case once per entry.
+// next frame searches again). Returns true when the entry is new.
 inline bool remember(Unheld& u, bool known, uint32_t out_w, uint32_t out_h, uint32_t in_w, uint32_t in_h, int mode, const Range& r) {
     if (!known || in_range(r, in_w, in_h)) return false;
     const bool fresh = !u.hit(out_w, out_h, in_w, in_h) || u.mode != mode;
     u = Unheld{out_w, out_h, in_w, in_h, mode, r, true};
     return fresh;
 }
+
+// The out-of-range W line ("input ... is outside the range of mode ..."): once per output size and DLAA request, not per search, so
+// alternating unheld sizes do not fill the log.
+struct WarnOnce {
+    uint32_t out_w = 0, out_h = 0;
+    bool dlaa = false, done = false;
+    bool should(uint32_t ow, uint32_t oh, bool dlaa_req) {
+        if (ow != out_w || oh != out_h || dlaa_req != dlaa) *this = WarnOnce{ow, oh, dlaa_req, false};
+        if (done) return false;
+        done = true;
+        return true;
+    }
+};
 
 // Presets L / M are the Performance / Ultra Performance models and draw rows of black lines on a ~1:1 input (native 4K). A mode whose range
 // reaches ~1:1 (max width within 1 % of the output) can get a native input later in the session without a mode change, so it keeps the

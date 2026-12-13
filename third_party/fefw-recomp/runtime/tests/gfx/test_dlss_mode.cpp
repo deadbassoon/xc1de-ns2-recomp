@@ -31,16 +31,18 @@ std::vector<dm::Candidate> candidates_2160p() {
 // What a sequence of input sizes at a fixed output does through keep() / Unheld / pick() / remember(), as temporal_dlss.cpp plays it.
 struct Run {
     int recreates = 0;   // mode changes after the first choice
-    int searches = 0;    // pick() runs (each a round of slDLSSGetOptimalSettings calls)
+    int searches = 0;    // candidate searches (each a round of slDLSSGetOptimalSettings calls under a watchdog)
+    int warnings = 0;    // out-of-range W lines
 };
-Run play(const std::vector<Size>& inputs, uint32_t out_w, uint32_t out_h, const std::vector<dm::Candidate>& c) {
+Run play(const std::vector<Size>& inputs, uint32_t out_w, uint32_t out_h, const std::vector<dm::Candidate>& c, bool dlaa = false) {
     Run run;
     int mode = -2;   // -2: none yet, -1: DLAA
     dm::Range cur;
     dm::Unheld unheld;
+    dm::WarnOnce warn;
     bool have_out = false;
     for (const Size& in : inputs) {
-        if (dm::keep(have_out, cur, in.w, in.h)) continue;
+        if (dm::keep(have_out, cur, in.w, in.h, dlaa)) continue;
         const bool memo = have_out && unheld.hit(out_w, out_h, in.w, in.h);
         if (memo && unheld.mode == mode) continue;
         int m;
@@ -49,12 +51,13 @@ Run play(const std::vector<Size>& inputs, uint32_t out_w, uint32_t out_h, const 
             m = unheld.mode;
             rg = unheld.range;
         } else {
-            ++run.searches;
-            const bool upscale = in.w < out_w;
-            m = dm::pick(c.data(), upscale ? static_cast<int>(c.size()) : 0, out_w, in.w, in.h, false);
+            const bool upscale = !dlaa && in.w < out_w;
+            if (upscale) ++run.searches;
+            m = dm::pick(c.data(), upscale ? static_cast<int>(c.size()) : 0, out_w, in.w, in.h, dlaa);
             rg = m >= 0 ? c[static_cast<size_t>(m)].range : dm::Range{out_w, out_h, out_w, out_h};
             dm::remember(unheld, !upscale || m >= 0, out_w, out_h, in.w, in.h, m, rg);
         }
+        if (!dm::in_range(rg, in.w, in.h) && warn.should(out_w, out_h, dlaa)) ++run.warnings;
         if (mode != -2 && m != mode) ++run.recreates;
         mode = m;
         cur = rg;
@@ -174,6 +177,7 @@ NXTEST(unheld_input_is_memoed_for_the_same_size_only) {
     const Run r = play(two, 3840, 2160, c);
     CHECK_EQ(r.searches, 20);
     CHECK_EQ(r.recreates, 0);
+    CHECK_EQ(r.warnings, 1);   // the W line once for the output, not per search
 }
 
 // No candidate's optimal settings known (a transient slDLSSGetOptimalSettings failure): nothing is memoed, every frame searches again.
@@ -194,6 +198,33 @@ NXTEST(unheld_input_not_memoed_when_no_range_is_known) {
 NXTEST(unheld_dlaa_input_is_memoed) {
     std::vector<Size> same(10, Size{3840, 2167});
     const Run r = play(same, 3840, 2160, candidates_2160p());
-    CHECK_EQ(r.searches, 1);
+    CHECK_EQ(r.searches, 0);   // DLAA needs no candidates
     CHECK_EQ(r.recreates, 0);
+    CHECK_EQ(r.warnings, 1);
+}
+
+// DLAA asked for (render quality DLAA): the mode is fixed; the game's 3828x2160 / 1920x1080 swing, both below the output and so outside
+// DLAA's range, neither searches nor re-creates, and the out-of-range line is logged once.
+NXTEST(dlaa_requested_never_searches) {
+    std::vector<Size> alt;
+    for (int i = 0; i < 50; ++i) {
+        alt.push_back({3828, 2160});
+        alt.push_back({1920, 1080});
+    }
+    const Run r = play(alt, 3840, 2160, candidates_2160p(), true);
+    CHECK_EQ(r.searches, 0);
+    CHECK_EQ(r.recreates, 0);
+    CHECK_EQ(r.warnings, 1);
+    CHECK(dm::keep(true, dm::Range{}, 1920, 1080, true));
+    CHECK(!dm::keep(false, dm::Range{}, 1920, 1080, true));   // another output: chosen again
+}
+
+NXTEST(out_of_range_line_once_per_output_and_dlaa_request) {
+    dm::WarnOnce w;
+    CHECK(w.should(3840, 2160, false));
+    CHECK(!w.should(3840, 2160, false));
+    CHECK(w.should(2560, 1440, false));   // another output
+    CHECK(!w.should(2560, 1440, false));
+    CHECK(w.should(2560, 1440, true));    // DLAA request changed
+    CHECK(!w.should(2560, 1440, true));
 }
