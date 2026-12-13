@@ -2,7 +2,7 @@
 id: 0035
 title: Game leaves its top resolution step on PC; dynamic_res=off settles at 87.5%
 type: bug
-status: in-progress
+status: fix-ready
 severity: S2
 area: graphics
 found_in: next@bf09733
@@ -180,22 +180,39 @@ render_quality):
 Not proposed: lib_nx values (none holds, Q1); `[upscale] pin_render_size` / `pin_scale_field` (FSR path only:
 temporal_ffx.cpp:384, never called with DLSS, which is why run M "logged nothing").
 
+
+**Implemented (feature/render-hold).** New feature `xc1de/src/features/dynres.cpp`: wrapper on the load meter main+0x9790d0 (device
+vtable slot +0x108, an indirect call). It sets D+0x44 = 1 and D+0x38 = 0 (D = [[main+0xc0fd10]+0x9d8]) and runs the original. The
+update main+0x65c520 itself is a direct call, so an entry hook would need a re-lift (new site); the meter is reached through the vtable
+and needs none. The update calls the meter before it reads the switch (0x65c538, then 0x65c574), so the first call sets it in time.
+Once the switch is set the update stops calling the meter; a re-created renderer zeroes the switch, the meter is called again and the
+wrapper re-arms. Armed only after `xc1de_framerate::wait_for_build` recognises the build. The game's force-lowest flag
+(renderer+0x3944) is left alone: it is set once at 86.7 s in the field-0022 run (area load), and in hold mode the meter is no longer
+called, so the trace cannot show whether the update then applies rung 4 for it (open question, see report).
+`[xc1de] dynamic_res = auto | off | console` (default `auto`, the user's decision); the red_Auto rewrite is gone from gfx_ns2.cpp.
+Debug key `[xc1de] trace_dynres` (kDebugKeys) logs `dynres: level A -> B`. keys.tsv / key-docs.tsv updated; no launcher or F1 text
+shows dynamic_res.
+
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
-Proposed (the logs cannot show the rung today: rungs 0, 1 and 3 print nothing while DLSS stays in its mode). As the first
-step of the fix, add a debug key `[xc1de] trace_dynres` (kDebugKeys). In the hook on 0x65c520, after the original has run,
-it logs `dynres: level A -> B` (D+0x38) each time the level changes, plus D+0x44 / renderer+0x3944 once. Check: agent-run
-field-0022 with tests/tt/field_0022.tt (text in issue 0022's grass-flicker copy, l.152-158) and -DebugMode
--Set xc1de.trace_dynres=1. Before (`dynamic_res = console`): level changes about once a second between the `0022: field
-steady` lines. After (`off`): none in that window (one 4..0 -> 0 at most at boot).
+Check: `agent-run -Save field-0022 -Script tests	tperf_rotate.tt -Seconds 200 -DebugMode -Set xc1de.trace_dynres=1,xc1de.fps=120,gfx.shadow_scale=4,xc1de.dynamic_res=<mode>`
+(install ini: render_quality native). Count `dynres: level` lines.
+- Before (`dynamic_res=console`): F:GamesXBworksandboxender-holduns�61213-112437: 186 level changes after the area load
+  (t > 100 s), 12 inside the 21 s PERF_MEASURE window (rung 0 -> 4 -> 2 -> 0 cycles). PASS, 0 errors, 115.8 fps.
+- After (`dynamic_res=auto`): ...uns�61213-112754: 1 line in the whole run (`-1000 -> 0 (fixed 1, hold on)` at boot), 0 in the
+  window. PASS, 0 errors, 115.8 fps. (Stable 1% low 87.9 vs 93.3: within the 1-2 fps/low noise of TESTING.md; not a result.)
+- A GPU-time histogram was not logged. Smoke with the unit-less hook: runs 20261213-112212 / 112345 (45 s) PASS.
+- Not automatable without the game (guest controller state); the trace key is the check, rerun the two commands above.
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+- `[xc1de] trace_dynres` (kDebugKeys, config/keys.tsv): promoted as a permanent debug key (logs level changes in console mode, the
+  first level and the force-lowest flag in hold mode). No other probe; the temporary "update called" log line was removed.
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1. 120 fps, shadow_scale 4, DLSS, render quality native, `[xc1de] dynamic_res = off`: in Colony 9, distant grass and terrain stay sharp while standing and panning (no once-a-second softening).
+1. 120 fps, shadow_scale 4, DLSS, render quality native, `[xc1de] dynamic_res = auto` (default): in Colony 9, distant grass and terrain stay sharp while standing and panning (no once-a-second softening).
 2. F1 perf overlay: GPU time per frame is steady, not alternating between two levels.
 
 ## History
@@ -203,3 +220,5 @@ steady` lines. After (`off`): none in that window (one 4..0 -> 0 at most at boot
 - 2026-12-13 10:58: status new -> triaged
 - 2026-12-13 10:58: status triaged -> in-progress; branch  -> feature/render-hold
 - 2026-12-13 11:20: xc1de-investigator: cause found (controller 0x65c520: 84 % line on the runtime replay clock + the ladder lock leaves only rung 4 as relief -> 1 Hz swing, still running after 0031, measured by GPU time); red_Auto is reset by the game (0x70ae20, 0x39640); next: xc1de-feature, fixed-level switch D+0x44 (Fix 1)
+- 2026-12-13 11:31: status in-progress -> fix-ready
+- 2026-12-13 11:40: xc1de-feature: dynres.cpp (meter hook), runs 112437 (console) vs 112754 (auto) recorded; fix-ready
