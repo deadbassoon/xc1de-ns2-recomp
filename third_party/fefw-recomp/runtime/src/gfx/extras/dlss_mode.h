@@ -47,13 +47,26 @@ inline int pick(const Candidate* c, int n, uint32_t out_w, uint32_t in_w, uint32
     return best_i;
 }
 
-// The range kept for a chosen mode: when no range holds the input (DLAA's output-only range, a nearest-scale mode that does not hold it, or
-// no range known) it is widened to include the input, so the next frames at that size are kept instead of re-running the whole search
-// (5 slDLSSGetOptimalSettings calls under a watchdog) every frame. The caller logs the out-of-range case once, at W.
-inline Range widen(const Range& r, uint32_t w, uint32_t h) {
-    if (in_range(r, w, h)) return r;
-    if (!r.max_w) return Range{w, h, w, h};
-    return Range{r.min_w < w ? r.min_w : w, r.min_h < h ? r.min_h : h, r.max_w > w ? r.max_w : w, r.max_h > h ? r.max_h : h};
+// The one-entry memo of an input the picked mode's range does not hold (a mode that is nearest in scale but stops short of the input, or
+// DLAA's output-only range): a later frame at the same output and exactly the same input keeps that mode without searching again (the
+// search is 5 slDLSSGetOptimalSettings calls under a watchdog). Any other size searches as before. The range stays the mode's real one.
+struct Unheld {
+    uint32_t out_w = 0, out_h = 0, in_w = 0, in_h = 0;
+    int mode = 0;   // the caller's mode id
+    Range range;    // that mode's real range
+    bool set = false;
+    bool hit(uint32_t ow, uint32_t oh, uint32_t iw, uint32_t ih) const {
+        return set && out_w == ow && out_h == oh && in_w == iw && in_h == ih;
+    }
+};
+// After a search: memo the result when its range does not hold the input and the range was known (known: DLAA's output range, or a
+// candidate whose optimal settings were known; false when none was, e.g. a transient slDLSSGetOptimalSettings failure: no memo, the
+// next frame searches again). Returns true when the entry is new, so the caller logs the out-of-range case once per entry.
+inline bool remember(Unheld& u, bool known, uint32_t out_w, uint32_t out_h, uint32_t in_w, uint32_t in_h, int mode, const Range& r) {
+    if (!known || in_range(r, in_w, in_h)) return false;
+    const bool fresh = !u.hit(out_w, out_h, in_w, in_h) || u.mode != mode;
+    u = Unheld{out_w, out_h, in_w, in_h, mode, r, true};
+    return fresh;
 }
 
 // Presets L / M are the Performance / Ultra Performance models and draw rows of black lines on a ~1:1 input (native 4K). A mode whose range

@@ -28,23 +28,41 @@ std::vector<dm::Candidate> candidates_2160p() {
     return c;
 }
 
-// Plays a sequence of input sizes at a fixed output through keep() / pick() as temporal_dlss.cpp does; returns the mode changes
-// (re-creates) after the first choice.
-int recreates(const std::vector<Size>& inputs, uint32_t out_w, uint32_t out_h) {
-    const auto c = candidates_2160p();
-    int mode = -2, changes = 0;   // -2: none yet, -1: DLAA
+// What a sequence of input sizes at a fixed output does through keep() / Unheld / pick() / remember(), as temporal_dlss.cpp plays it.
+struct Run {
+    int recreates = 0;   // mode changes after the first choice
+    int searches = 0;    // pick() runs (each a round of slDLSSGetOptimalSettings calls)
+};
+Run play(const std::vector<Size>& inputs, uint32_t out_w, uint32_t out_h, const std::vector<dm::Candidate>& c) {
+    Run run;
+    int mode = -2;   // -2: none yet, -1: DLAA
     dm::Range cur;
+    dm::Unheld unheld;
     bool have_out = false;
     for (const Size& in : inputs) {
         if (dm::keep(have_out, cur, in.w, in.h)) continue;
-        const int m = dm::pick(c.data(), static_cast<int>(c.size()), out_w, in.w, in.h, false);
-        if (mode != -2 && m != mode) ++changes;
+        const bool memo = have_out && unheld.hit(out_w, out_h, in.w, in.h);
+        if (memo && unheld.mode == mode) continue;
+        int m;
+        dm::Range rg;
+        if (memo) {
+            m = unheld.mode;
+            rg = unheld.range;
+        } else {
+            ++run.searches;
+            const bool upscale = in.w < out_w;
+            m = dm::pick(c.data(), upscale ? static_cast<int>(c.size()) : 0, out_w, in.w, in.h, false);
+            rg = m >= 0 ? c[static_cast<size_t>(m)].range : dm::Range{out_w, out_h, out_w, out_h};
+            dm::remember(unheld, !upscale || m >= 0, out_w, out_h, in.w, in.h, m, rg);
+        }
+        if (mode != -2 && m != mode) ++run.recreates;
         mode = m;
-        cur = m >= 0 ? c[static_cast<size_t>(m)].range : dm::Range{out_w, out_h, out_w, out_h};
+        cur = rg;
         have_out = true;
     }
-    return changes;
+    return run;
 }
+int recreates(const std::vector<Size>& inputs, uint32_t out_w, uint32_t out_h) { return play(inputs, out_w, out_h, candidates_2160p()).recreates; }
 
 }  // namespace
 
@@ -90,8 +108,22 @@ NXTEST(rung_changes_do_not_recreate) {
     }
     CHECK(recreates(seq, 3840, 2160) <= 1);
     // Starting on the 1120x632 rung picks a mode at once whose range holds 3828x2160, no DLAA first.
-    seq.insert(seq.begin(), Size{3828, 2160});
-    CHECK(recreates(seq, 3840, 2160) == 0);
+    std::vector<Size> from_632 = seq;
+    from_632.insert(from_632.begin(), Size{3828, 2160});
+    CHECK(recreates(from_632, 3840, 2160) == 0);
+    // Starting on the 960x540 rung: Performance holds every locked rung.
+    std::vector<Size> from_540 = seq;
+    from_540.insert(from_540.begin(), Size{1920, 1080});
+    CHECK(recreates(from_540, 3840, 2160) == 0);
+    // The two rungs the review named, alternating, from either start.
+    std::vector<Size> alt;
+    for (int i = 0; i < 50; ++i) {
+        alt.push_back({3828, 2160});
+        alt.push_back({1920, 1080});
+    }
+    CHECK(recreates(alt, 3840, 2160) <= 1);
+    alt.insert(alt.begin(), Size{1920, 1080});
+    CHECK(recreates(alt, 3840, 2160) <= 1);
     // Before the ladder fix 1120x632 was 3840x2167, outside every range: each change of rung was a re-create (issue 0031).
     std::vector<Size> old;
     for (int i = 0; i < 50; ++i) {
@@ -108,17 +140,60 @@ NXTEST(preset_l_m_not_used_where_the_range_reaches_native_input) {
     CHECK(!dm::lm_allowed(dm::Range{}, 3840));
 }
 
-NXTEST(widen_keeps_an_input_no_range_holds) {
-    const dm::Range dlaa{3840, 2160, 3840, 2160};
-    const dm::Range w = dm::widen(dlaa, 3828, 2160);   // DLAA's range does not hold 3828x2160
-    CHECK(dm::in_range(w, 3828, 2160));
-    CHECK(dm::in_range(w, 3840, 2160));
-    CHECK(!dm::in_range(w, 3000, 2160));
-    const dm::Range same = dm::widen(dm::Range{1920, 1080, 3840, 2160}, 2560, 1440);   // held: unchanged
-    CHECK(same.min_w == 1920 && same.max_w == 3840 && same.min_h == 1080 && same.max_h == 2160);
-    const dm::Range none = dm::widen(dm::Range{}, 3828, 2160);   // no range known
-    CHECK(dm::in_range(none, 3828, 2160));
-    // The search runs once: after widening, every frame of the same size is kept.
-    CHECK(dm::keep(true, w, 3828, 2160));
-    CHECK(dm::keep(true, w, 3840, 2160));
+// A nearest-scale pick whose range stops short of the input: the same size again keeps the mode without a search, another size searches.
+NXTEST(unheld_input_is_memoed_for_the_same_size_only) {
+    auto c = candidates_2160p();
+    for (auto& k : c) k.range = dm::Range{1920, 1080, 2560, 1440};   // no range reaches 3000x1700
+    const int n = static_cast<int>(c.size());
+    dm::Unheld u;
+    const int m = dm::pick(c.data(), n, 3840, 3000, 1700, false);
+    CHECK(m >= 0);
+    CHECK(!dm::in_range(c[static_cast<size_t>(m)].range, 3000, 1700));
+    CHECK(dm::remember(u, true, 3840, 2160, 3000, 1700, m, c[static_cast<size_t>(m)].range));    // new entry: logged once
+    CHECK(!dm::remember(u, true, 3840, 2160, 3000, 1700, m, c[static_cast<size_t>(m)].range));   // the same entry: not again
+    CHECK(u.hit(3840, 2160, 3000, 1700));
+    CHECK(u.range.max_w == 2560 && u.range.max_h == 1440);   // the real range, not stretched over the input
+    CHECK(!u.hit(3840, 2160, 3000, 1701));
+    CHECK(!u.hit(2560, 1440, 3000, 1700));   // another output
+    // A held input is never memoed.
+    dm::Unheld h;
+    CHECK(!dm::remember(h, true, 3840, 2160, 2000, 1100, m, c[static_cast<size_t>(m)].range));
+    CHECK(!h.set);
+
+    std::vector<Size> same(20, Size{3000, 1700});
+    CHECK_EQ(play(same, 3840, 2160, c).searches, 1);
+    std::vector<Size> other = same;
+    other.push_back({3000, 1702});
+    CHECK_EQ(play(other, 3840, 2160, c).searches, 2);
+    // Two unheld sizes alternating: one entry, so each change searches (as upstream); the mode does not change.
+    std::vector<Size> two;
+    for (int i = 0; i < 10; ++i) {
+        two.push_back({3000, 1700});
+        two.push_back({3000, 1702});
+    }
+    const Run r = play(two, 3840, 2160, c);
+    CHECK_EQ(r.searches, 20);
+    CHECK_EQ(r.recreates, 0);
+}
+
+// No candidate's optimal settings known (a transient slDLSSGetOptimalSettings failure): nothing is memoed, every frame searches again.
+NXTEST(unheld_input_not_memoed_when_no_range_is_known) {
+    auto c = candidates_2160p();
+    for (auto& k : c) k.ok = false;
+    dm::Unheld u;
+    CHECK(!dm::remember(u, false, 3840, 2160, 1920, 1080, -1, dm::Range{3840, 2160, 3840, 2160}));
+    CHECK(!u.set);
+    std::vector<Size> same(10, Size{1920, 1080});
+    CHECK_EQ(play(same, 3840, 2160, c).searches, 10);
+    // Once the settings are known again, the search finds a range that holds the input.
+    std::vector<Size> back(10, Size{1920, 1080});
+    CHECK_EQ(play(back, 3840, 2160, candidates_2160p()).searches, 1);
+}
+
+// DLAA's range is the output only and is always known: an input as wide as the output but taller (3840x2167) is memoed as DLAA.
+NXTEST(unheld_dlaa_input_is_memoed) {
+    std::vector<Size> same(10, Size{3840, 2167});
+    const Run r = play(same, 3840, 2160, candidates_2160p());
+    CHECK_EQ(r.searches, 1);
+    CHECK_EQ(r.recreates, 0);
 }
