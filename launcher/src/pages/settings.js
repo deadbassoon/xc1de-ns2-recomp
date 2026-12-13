@@ -60,7 +60,9 @@ const SECTIONS = [
   {
     title: 'settings.sec.frameRate', icon: 'gauge', file: 'game',
     fields: [
-      // [xc1de] fps: 0/30 keeps the 30 Hz cadence/cap; 60 is 60 is the game's native rate (recommended); 90/120 scale via dual-clock (experimental, cutscenes stay 60).
+      // [xc1de] fps: 0/30 paces the present at 30 Hz; 60 is the game's native rate (recommended). 90/120 raise the game's own
+      // limiter and its nominal rate (arm_frame_rate_ns2 in xc1de/src/features/framerate.cpp): XC1 DE steps by measured time, so gameplay and
+      // real-time cutscenes keep real speed at any rate. Experimental.
       { id: 'fps', type: 'select', label: 'settings.fps.label', sec: 'xc1de', key: 'fps', def: '60',
         options: [['0', 'settings.fps.native'], ['60', 'settings.fps.fps60'], ['90', 'settings.fps.fps90'], ['120', 'settings.fps.fps120']],
         normalize: (v) => {
@@ -70,6 +72,11 @@ const SECTIONS = [
           return '60';
         },
         hint: 'settings.fps.hint' },
+      // [xc1de] cutscene_fps: the rate while a pre-rendered film plays, only used above 60 fps. 0 keeps the target rate.
+      { id: 'cutscene_fps', type: 'select', label: 'settings.filmFps.label', sec: 'xc1de', key: 'cutscene_fps', def: '0',
+        options: [['0', 'settings.filmFps.same'], ['60', 'settings.filmFps.fps60']],
+        normalize: (v) => (String(v).trim() === '60' ? '60' : '0'),
+        hint: 'settings.filmFps.hint' },
       { id: 'vsync_cap', type: 'toggle', label: 'settings.vsyncCap.label', sec: 'latency', key: 'vsync_cap', def: '1',
         hint: 'settings.vsyncCap.hint' },
     ],
