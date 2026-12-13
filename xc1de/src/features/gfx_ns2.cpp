@@ -1018,6 +1018,23 @@ inline constexpr nxrt::play::GameOption kGfxOptions[] = {
      "Moving cloud shadows on the ground. Takes effect after a restart.", kOffValues, kOffZh, kOffEn, 2, false},
 };
 
+// Which kGfxOptions entries the F1 page lists (issue 0033): only options confirmed to work. The others stay readable as ini keys, so each
+// can be tested and set to true here once confirmed. Same order as kGfxOptions.
+inline constexpr bool kGfxVerified[] = {
+    true,    // shadow_scale
+    false,   // transparency_res
+    false,   // ambient_occlusion
+    false,   // ssr
+    false,   // bloom
+    false,   // god_rays
+    false,   // post_aa
+    false,   // draw_distance (issue 0032)
+    false,   // lod_distance
+    false,   // grass_distance
+    false,   // cloud_shadows
+};
+static_assert(sizeof kGfxVerified / sizeof kGfxVerified[0] == sizeof kGfxOptions / sizeof kGfxOptions[0], "one flag per option");
+
 inline void load_map_distances();   // section 3
 
 inline void option_saved(const nxrt::play::GameOption &o, const char *value) {
@@ -1043,10 +1060,19 @@ inline void option_saved(const nxrt::play::GameOption &o, const char *value) {
 const nxrt::play::GamePlay &game_play_table() {
     static const nxrt::play::GamePlay gp = [] {
         nxrt::play::GamePlay g;   // nothing else: no frame hook, display options or input hooks (play mode runs as without a table)
-        g.options_title_zh = "异度神剑 画面增强";
-        g.options_title_en = "Xenoblade: beyond the console";
-        g.graphics_options = kGfxOptions;
-        g.graphics_option_count = static_cast<int>(sizeof kGfxOptions / sizeof kGfxOptions[0]);
+        g.options_title_zh = "高级画面";
+        g.options_title_en = "Advanced graphics";
+        // F1 lists the verified options; the dev panel (debug mode) also gets the others, so they can be tried and A/B-compared
+        // there before they are marked verified.
+        static nxrt::play::GameOption shown[sizeof kGfxOptions / sizeof kGfxOptions[0]];
+        static nxrt::play::GameOption unverified[sizeof kGfxOptions / sizeof kGfxOptions[0]];
+        int n = 0, u = 0;
+        for (size_t i = 0; i < sizeof kGfxOptions / sizeof kGfxOptions[0]; ++i)
+            (kGfxVerified[i] ? shown[n++] : unverified[u++]) = kGfxOptions[i];
+        g.graphics_options = shown;
+        g.graphics_option_count = n;
+        g.dev_options = u ? unverified : nullptr;
+        g.dev_option_count = u;
         g.option_saved = &option_saved;
         return g;
     }();
