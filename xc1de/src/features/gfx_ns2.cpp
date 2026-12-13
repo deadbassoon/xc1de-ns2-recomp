@@ -1205,6 +1205,12 @@ inline bool grass_fine_cells(const FoliageChunk &c, uint64_t i, float r, int bia
     return lv >= 6 && r >= kGrassFineRadius;
 }
 
+// Swaps the 4 bytes at addr from e to n; true when they were e. A fault is the caller's __except (kept out of line: see foliage_write).
+__declspec(noinline) inline bool cas_f32(uint64_t addr, LONG e, LONG n, bool *faulted) {
+    *faulted = false;
+    return InterlockedCompareExchange(reinterpret_cast<volatile LONG *>(addr), n, e) == e;
+}
+
 // Writes factor f into the chunk. live: a group whose cell function would change stays on its side of the line (*held counts them),
 // and each value is written by compare-and-swap against the value this chunk is known to hold (false: the buffer is not ours any
 // more; the first mismatch stops the writing). An area unload on a loader thread can free the buffer and reuse it at any moment, and
@@ -1220,9 +1226,17 @@ inline bool foliage_write(FoliageChunk &c, float f, bool live, int *layers_chang
         static_assert(sizeof(float) == sizeof(LONG), "");
         LONG e, n;
         std::memcpy(&e, &expect, 4), std::memcpy(&n, &v, 4);
-        auto *p = reinterpret_cast<volatile LONG *>(c.dest + o);
-        // The area may be gone altogether (the pages unmapped: a plain write would fault, seen in the field_0032 run): check, then swap.
-        if (reinterpret_cast<uintptr_t>(p) % 4 || !nxrt::mem::is_mapped(c.dest + o, 4) || InterlockedCompareExchange(p, n, e) != e) ok = false;
+        // The area may be gone altogether (pages unmapped: seen in the field_0032 run). is_mapped is the cheap filter for the common
+        // case; SEH closes the gap after it. The swap sits in a noinline helper because clang-cl without /EHa only catches a fault
+        // at a call boundary (a plain access inside __try may be hoisted or merged). The crash reporter is an unhandled-exception
+        // filter plus a vectored handler that only reports stack overflows, so neither sees an AV the __except handles.
+        if (reinterpret_cast<uintptr_t>(c.dest + o) % 4 || !nxrt::mem::is_mapped(c.dest + o, 4)) ok = false;
+        else {
+            bool faulted = false, same = false;
+            __try { same = cas_f32(c.dest + o, e, n, &faulted); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { faulted = true; }
+            if (faulted || !same) ok = false;
+        }
         return ok;
     };
     const int bias = live ? grass_level_bias() : 0;
