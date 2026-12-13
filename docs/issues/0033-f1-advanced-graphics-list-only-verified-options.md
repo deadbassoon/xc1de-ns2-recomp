@@ -2,11 +2,11 @@
 id: 0033
 title: F1 Advanced graphics: list only verified options, rename the section
 type: chore
-status: triaged
+status: in-progress
 severity: S3
 area: ui
 found_in: next@bf09733
-branch:
+branch: feature/gfx-options-verified
 plan:
 reports: []
 soak:
@@ -57,3 +57,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-13 09:05: new
 - 2026-12-13 09:06: status new -> triaged
+- 2026-12-13 09:06: status triaged -> in-progress; branch  -> feature/gfx-options-verified
