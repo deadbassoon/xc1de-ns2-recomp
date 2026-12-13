@@ -504,4 +504,5 @@ static void arm_frame_rate_ns2(uint64_t main_base) {
 
 namespace xc1de_framerate {
 void install(uint64_t main_base) { arm_frame_rate_ns2(main_base); }
+bool wait_for_build(uint64_t main_base) { return ns2_wait_for_build(main_base); }
 }  // namespace xc1de_framerate

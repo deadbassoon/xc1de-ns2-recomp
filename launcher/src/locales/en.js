@@ -357,6 +357,8 @@ export const en = {
     'settings.filmFps.label': 'Pre-rendered films',
     'settings.filmFps.same': 'Same as target frame rate',
     'settings.filmFps.fps60': '60 fps',
+    'settings.uiLerp.label': 'Smooth menu animations',
+    'settings.uiLerp.hint': 'Above 60 fps: menu fades and slides, which the game animates at 30 fps, move at your frame rate. Adds up to 1/30 s of delay to those animations; some battle HUD parts still move at 30 fps. Applies at the next start.',
     'settings.filmFps.hint': 'Only used at 90 or 120 fps: the frame rate while a pre-rendered film plays. Gameplay and real-time cutscenes are not affected.',
     'settings.vsyncCap.label': 'Cap the frame rate to the display',
     'settings.vsyncCap.hint': 'Off lets the frame rate run free when vsync does not limit it.',

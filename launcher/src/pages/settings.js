@@ -77,6 +77,9 @@ const SECTIONS = [
         options: [['0', 'settings.filmFps.same'], ['60', 'settings.filmFps.fps60']],
         normalize: (v) => (String(v).trim() === '60' ? '60' : '0'),
         hint: 'settings.filmFps.hint' },
+      // [xc1de] ui_lerp (on by default): UI fades and slides interpolated between the game's 30 Hz steps; acts above 60 fps only.
+      { id: 'ui_lerp', type: 'toggle', label: 'settings.uiLerp.label', sec: 'xc1de', key: 'ui_lerp', def: '1',
+        hint: 'settings.uiLerp.hint' },
       { id: 'vsync_cap', type: 'toggle', label: 'settings.vsyncCap.label', sec: 'latency', key: 'vsync_cap', def: '1',
         hint: 'settings.vsyncCap.hint' },
     ],

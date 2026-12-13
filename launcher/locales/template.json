@@ -354,6 +354,8 @@
     "settings.filmFps.same": "",
     "settings.filmFps.fps60": "",
     "settings.filmFps.hint": "",
+    "settings.uiLerp.label": "",
+    "settings.uiLerp.hint": "",
     "settings.vsyncCap.label": "",
     "settings.vsyncCap.hint": "",
     "settings.audioDevice.label": "",
