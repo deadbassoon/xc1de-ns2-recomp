@@ -686,6 +686,8 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
             else                     xc1de::voice::toggle();
         }
         f5_was_down = f5;
+        // The F9 / Ctrl+F11 trace hotkey only in debug mode ([debug] enabled, the launcher's "Debug mode").
+        static const bool debug_mode = nxrt::config_debug_enabled();
         if (xc1de::voice::debug_enabled()) {
             static bool f6_was_down = false;
             const bool f6 = down(VK_F6) || tapped(VK_F6);
@@ -743,7 +745,7 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
             if (--f12_left == 0) NXLOG_I("input", "F12: %u screenshots written", shots);
         }
         // F9 or Ctrl+F11: trace the next presented frame (plain F11 is fullscreen toggle in play mode).
-        const bool trace_key = (down(VK_F9) || tapped(VK_F9)) || (down(VK_CONTROL) && (down(VK_F11) || tapped(VK_F11)));
+        const bool trace_key = debug_mode && ((down(VK_F9) || tapped(VK_F9)) || (down(VK_CONTROL) && (down(VK_F11) || tapped(VK_F11))));
         if (trace_key && !f11_was_down) {
             static const int trace_span = static_cast<int>(nxrt::config_get_int("nvn", "trace_span", 0));   // the key the runtime reads for the span's snapshot names
             if (trace_span > 0) {
@@ -755,7 +757,7 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
             }
         }
         f11_was_down = trace_key;
-    } else if (down(VK_F12) || down(VK_F9)) {
+    } else if (down(VK_F12) || (down(VK_F9) && nxrt::config_debug_enabled())) {
         // a hotkey is held but the window does not have the focus: say so once, so a session log can tell it apart from
         // "the hotkey is broken"
         static bool said = false;

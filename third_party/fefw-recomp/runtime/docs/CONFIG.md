@@ -420,6 +420,7 @@ Rules:
 | `hid` | `npad_hle` | `false` | `NXRT_HID_NPAD_HLE` | `src/services/hid.cpp` | `nn::hid::detail::GetNpadStates` (all five styles) is answered on the host from the input state instead of the SDK's own reader of the applet shared memory. Read once at start. Was `NXRT_HID_NPAD_HLE`. |
 | `gfx` | `overlay_font_bundled` | `false` | `NXRT_GFX_OVERLAY_FONT_BUNDLED` | `src/gfx/overlay.cpp` | The overlay always loads the bundled CJK face (`fonts/SourceHanSansSC-Regular.otf`), even when the system fonts cover Hangul, kana and ideographs: to test it on a machine that has every font. Was `NXRT_OVERLAY_FONT_BUNDLED`. |
 | `dlss` | `hot_file` | empty | `NXRT_DLSS_HOT_FILE` | `src/gfx/extras/temporal_ffx.cpp`, `src/gfx/nvn/api_dlss_replay.cpp` | Diagnostic: a file re-read during play for live upscaler tweaks (`api_dlss_replay.cpp`); `fsr_flags.txt` beside it holds the FSR context flags (`hdr`, `auto_exposure`, `non_linear`) read whenever an FSR context is made. |
+| `debug` | `enabled` | `false` | `NXRT_DEBUG_ENABLED` | `src/diag/config.cpp` | Debug mode (the launcher's "Debug mode" toggle). Off: the debugging keys listed under "Debug mode" below read as their defaults whatever the ini or the environment says (the config dump shows them as `debug off`), and the F9 / Ctrl+F11 frame-trace hotkey does nothing. On: they are read as usual. |
 
 ### Audio notes
 
@@ -536,6 +537,29 @@ On a picture narrower than 16:9 (16:10, 3:2, 4:3), the HUD and the menus keep th
 The frame rate counter (`[fps] corner`) defaults to `top_left`. The bottom corners overlap the menu prompts and the title screen's copyright line.
 
 New self-test steps (`NXRT_PLAY_SELFTEST`, see `play_selftest.h`). `gate:NAME` holds the script until the file `selftest_NAME` exists in the working folder. The file is then deleted and the script goes on. `report[:label]` logs the window mode, pixel size, focus and frame count.
+
+## Debug mode
+
+With `[debug] enabled` off (the default) these keys keep their defaults whatever the ini or the environment says, so a probe or trace left on after an investigation costs nothing in normal play. The list is `kDebugKeys` in `src/diag/config.cpp`. Settings that change what the player gets (frame rate, upscaler, workaround switches) are not on it, nor is `[nvn] dump_missing` (the launcher and Set up's shader prefill collect missing shaders with it). Scripts that use these keys set `NXRT_DEBUG_ENABLED=1`.
+
+- `[nvn]` `trace_tex_events`, `trace_frame`, `trace_after_fs`, `trace_min_sec`, `trace_sec`, `trace_dump_tex`, `trace_snap`, `trace_snap_fs`, `trace_snap_sampled`, `trace_snap_cs`, `draw_log_vs`, `draw_bt`, `frame_csv`, `shot_dir`, `shot_frames`, `log_first_calls`, `fb_debug`, `fb_debug_hash`, `debug_labels`, `tex_prep_log`, `tex_prep_verify`, `test_throw_every`, `gpuperf_ab`, `gpl_ab`, `gpl_ab_pause`, `mirror_sweep_diag`, `dump_xfb`, `dump_int_out`, `trace_span`, `test_mask0`, `test_logic_or`, `test_logic_set`, `test_logic_off`
+- `[prof]` `trace`, `trace_events`, `stall_ms`, `sample_hz`, `sample_out`, `sample_offsets`, `sample_window_s`, `gpu_passes`
+- `[kernel]` `wait_stats`, `thread_log`, `occupancy`
+- `[sched]` `place_log`
+- `[diag]` `soak_csv`, `soak_interval_s`
+- `[hle]` `trace`, `trace_limit`
+- `[dlss]` `dump_every`, `dump_max`, `verbose`, `frame_gen_dump_every`, `hot_file`, `scale`, `min_scale`
+- `[latency]` `log_timings`, `ab_toggle_s`
+- `[time]` `log_every`, `csv`
+- `[gfx]` `validation`, `screenshot`, `screenshot_frame`, `log_fps`
+- `[audio]` `wav_dump`, `stats_interval`
+- `[media]` `movie_log`, `film_trace`, `film_dump`
+- `[menu]` `debug_nav`
+- `[play]` `log_status`, `selftest`
+- `[fefw]` `tw_probe`, `clock_log`, `prompt_dump`
+- `[fiber]` `trace`
+- `[loader]` `log_imports`
+- `[input]` `debug`
 
 ## Environment variables read directly
 

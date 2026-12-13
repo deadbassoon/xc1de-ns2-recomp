@@ -82,6 +82,7 @@ NXTEST(soak_sampler_writes_json_lines) {
     GetTempPathA(sizeof tmp, tmp);
     const std::string path = std::string(tmp) + "nxrt_soak_test_" + std::to_string(GetCurrentProcessId()) + ".jsonl";
     std::remove(path.c_str());
+    nxrt::config_set("debug", "enabled", "1");   // [diag] soak_* are debugging keys: read only in debug mode
     nxrt::config_set("diag", "soak_csv", path.c_str());
     nxrt::config_set("diag", "soak_interval_s", "0.5");
     nxrt::GaugeCounter c("test.sampled");
@@ -94,6 +95,7 @@ NXTEST(soak_sampler_writes_json_lines) {
     std::this_thread::sleep_for(std::chrono::milliseconds(2600));
     nxrt::soak_stop();
     nxrt::config_set("diag", "soak_csv", "");
+    nxrt::config_set("debug", "enabled", "0");
     std::ifstream f(path);
     std::string line, last;
     int n = 0;
@@ -173,6 +175,7 @@ NXTEST(sampling_profiler_writes_folded_stacks) {
     GetTempPathA(sizeof tmp, tmp);
     const std::string path = std::string(tmp) + "nxrt_prof_test_" + std::to_string(GetCurrentProcessId()) + ".folded";
     std::remove(path.c_str());
+    nxrt::config_set("debug", "enabled", "1");   // [prof] sample_* are debugging keys: read only in debug mode
     nxrt::config_set("prof", "sample_hz", "200");
     nxrt::config_set("prof", "sample_out", path.c_str());
     nxrt::fn_register(0x7123471240ull, &sample_guest_spin);
@@ -195,6 +198,7 @@ NXTEST(sampling_profiler_writes_folded_stacks) {
     g_sample_stop = true;
     worker.join();
     nxrt::config_set("prof", "sample_hz", "0");
+    nxrt::config_set("debug", "enabled", "0");
     std::ifstream f(path);
     std::string line;
     int running = 0, all = 0, named = 0;

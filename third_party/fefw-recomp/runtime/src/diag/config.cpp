@@ -80,8 +80,49 @@ struct Found {
     const char* source;
 };
 
-// env > ini > nothing. Does not touch g_seen.
+// Debugging keys: probes, traces, profilers, dumps and A/B switches. They are read only in debug mode ([debug] enabled, the
+// launcher's "Debug mode"); otherwise they keep their defaults whatever the ini or the environment says, so a setting left on
+// after an investigation costs nothing in normal play. Settings that change what the player gets (frame rate, upscaler, the
+// [xc1de] ui_lerp interpolation, workaround switches) are not here, nor is [nvn] dump_missing: the launcher and Set up's
+// shader prefill use it to collect the shaders the cache still lacks. docs/CONFIG.md lists the same keys under "Debug mode".
+constexpr const char* kDebugKeys[][2] = {
+    {"nvn", "trace_tex_events"}, {"nvn", "trace_frame"}, {"nvn", "trace_after_fs"}, {"nvn", "trace_min_sec"}, {"nvn", "trace_sec"},
+    {"nvn", "trace_dump_tex"}, {"nvn", "trace_snap"}, {"nvn", "trace_snap_fs"}, {"nvn", "trace_snap_sampled"}, {"nvn", "trace_snap_cs"},
+    {"nvn", "draw_log_vs"}, {"nvn", "draw_bt"}, {"nvn", "frame_csv"}, {"nvn", "shot_dir"}, {"nvn", "shot_frames"},
+    {"nvn", "log_first_calls"}, {"nvn", "fb_debug"}, {"nvn", "fb_debug_hash"}, {"nvn", "debug_labels"}, {"nvn", "tex_prep_log"},
+    {"nvn", "tex_prep_verify"}, {"nvn", "test_throw_every"}, {"nvn", "gpuperf_ab"}, {"nvn", "gpl_ab"}, {"nvn", "gpl_ab_pause"},
+    {"prof", "trace"}, {"prof", "trace_events"}, {"prof", "stall_ms"}, {"prof", "sample_hz"}, {"prof", "sample_out"},
+    {"prof", "sample_offsets"}, {"prof", "sample_window_s"}, {"prof", "gpu_passes"}, {"kernel", "wait_stats"}, {"kernel", "thread_log"},
+    {"kernel", "occupancy"}, {"sched", "place_log"}, {"diag", "soak_csv"}, {"diag", "soak_interval_s"},
+    {"hle", "trace"}, {"hle", "trace_limit"}, {"dlss", "dump_every"}, {"dlss", "dump_max"}, {"dlss", "verbose"},
+    {"dlss", "frame_gen_dump_every"}, {"dlss", "hot_file"}, {"latency", "log_timings"}, {"latency", "ab_toggle_s"},
+    {"time", "log_every"}, {"time", "csv"}, {"gfx", "validation"}, {"gfx", "screenshot"}, {"gfx", "screenshot_frame"},
+    {"gfx", "log_fps"}, {"audio", "wav_dump"}, {"audio", "stats_interval"}, {"media", "movie_log"},
+    {"menu", "debug_nav"}, {"play", "log_status"}, {"play", "selftest"}, {"fefw", "tw_probe"}, {"fefw", "clock_log"},
+    {"fefw", "prompt_dump"}, {"fiber", "trace"}, {"loader", "log_imports"}, {"input", "debug"},
+    {"media", "film_trace"}, {"media", "film_dump"}, {"nvn", "mirror_sweep_diag"}, {"nvn", "dump_xfb"}, {"nvn", "dump_int_out"},
+    {"nvn", "trace_span"}, {"nvn", "test_mask0"}, {"nvn", "test_logic_or"}, {"nvn", "test_logic_set"}, {"nvn", "test_logic_off"},
+    {"dlss", "scale"}, {"dlss", "min_scale"},
+};
+
+bool is_debug_key(const std::string& id) {
+    static const std::unordered_set<std::string> ids = [] {
+        std::unordered_set<std::string> m;
+        for (const auto& k : kDebugKeys) m.insert(canon_id(k[0], k[1]));
+        return m;
+    }();
+    return ids.count(id) != 0;
+}
+
+Found lookup_raw(const std::string& section, const std::string& key);
+
+// env > ini > nothing; a debugging key outside debug mode is "debug off" (its default). Does not touch g_seen.
 Found lookup(const std::string& section, const std::string& key) {
+    if (is_debug_key(canon_id(section, key)) && !config_debug_enabled()) return {false, std::string(), "debug off"};
+    return lookup_raw(section, key);
+}
+
+Found lookup_raw(const std::string& section, const std::string& key) {
     std::string env = config_env_name(section.c_str(), key.c_str());
     if (const char* e = std::getenv(env.c_str())) return {true, e, "env"};
     std::lock_guard<std::mutex> g(g_mu);
@@ -373,6 +414,10 @@ bool config_get_bool(const char* section, const char* key, bool def) {
     record(sec, k, v ? "true" : "false", f.source);
     return v;
 }
+
+bool config_debug_enabled() { return config_get_bool("debug", "enabled", false); }
+
+bool config_is_debug_key(const char* section, const char* key) { return is_debug_key(canon_id(S(section), S(key))); }
 
 bool config_has(const char* section, const char* key) {
     std::string sec = S(section), k = S(key);

@@ -28,6 +28,12 @@ double config_get_double(const char* section, const char* key, double def = 0.0)
 bool config_get_bool(const char* section, const char* key, bool def = false);       // 1/0 true/false yes/no on/off, case-insensitive
 bool config_has(const char* section, const char* key);                              // set by env or ini
 
+// Debug mode: [debug] enabled (NXRT_DEBUG_ENABLED), the launcher's "Debug mode", off by default. Outside it the debugging keys
+// (probes, traces, profilers, dumps, A/B switches; the list is in config.cpp and docs/CONFIG.md) read as their defaults whatever
+// the ini or the environment says (source "debug off"), and debugging hotkeys should do nothing.
+bool config_debug_enabled();
+bool config_is_debug_key(const char* section, const char* key);
+
 // ---- live values (a key changed with config_set while the program runs; nxrt/config_value.h) ----
 // Moves after every change of the in-memory config (config_set, config_write, config_load_*, config_clear). Environment variables
 // changed at run time do not move it. A reader that caches a value reads it again when the generation has moved.

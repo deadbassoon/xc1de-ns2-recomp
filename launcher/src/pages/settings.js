@@ -95,6 +95,10 @@ const SECTIONS = [
         placeholder: 'settings.controls.placeholder', hint: 'settings.controls.hint' },
       { id: 'log_path', type: 'path', label: 'settings.logPath.label', sec: 'log', key: 'path', def: 'nxrt.log',
         placeholder: 'settings.logPath.placeholder', hint: 'settings.logPath.hint' },
+      // [debug] enabled: off makes the runtime ignore every probe / trace / profiler key in nxrt.ini and the debugging hotkeys
+      // (kDebugKeys in runtime/src/diag/config.cpp, "Debug mode" in runtime/docs/CONFIG.md).
+      { id: 'debug_mode', type: 'toggle', label: 'settings.debugMode.label', sec: 'debug', key: 'enabled', def: '0',
+        hint: 'settings.debugMode.hint' },
       // The game's own language: it follows the console's, so the value is a Switch code.
       // The game's own text language (AmericanEnglish runs as BritishEnglish). Voice is Japanese and English whatever is chosen.
       { id: 'game_lang', type: 'select', label: 'settings.gameLang.label', sec: 'system', key: 'language', def: 'auto',

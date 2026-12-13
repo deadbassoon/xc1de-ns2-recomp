@@ -117,6 +117,8 @@ if ($Dump) { New-Item -ItemType Directory -Force -Path $missing | Out-Null; $env
 $hot = Join-Path $repo 'work\\dlss_hot.txt'
 Set-Content -LiteralPath $hot -Value '' -NoNewline -Encoding ascii
 $env:NXRT_DLSS_HOT_FILE = $hot
+# A development run: the debugging keys (the hot file above, shots below, the profile's probes) are read only in debug mode.
+$env:NXRT_DEBUG_ENABLED = '1'
 
 # The preload pack is read before the loose .spv files, so a pack older than a replaced shader hides it.
 $pack = Join-Path (Split-Path $cache -Parent) 'spirv.preload.pack'

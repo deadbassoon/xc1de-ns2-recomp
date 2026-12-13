@@ -73,7 +73,8 @@ def main():
         os.remove(os.path.join(run, 'pipeline_cache.bin'))
     env = dict(os.environ)
     env.update(NXRT_FS_ROMFS=os.path.join(ROOT, 'game', 'romfs'), NXRT_FS_SAVE_DIR=os.path.join(run, 'save'), NXRT_BOOT_GFX='window',
-               NXRT_NVN_BC7_CACHE=os.path.join(ROOT, 'work', 'run', 'bc7_cache'), NXRT_PROF_TRACE=trace, NXRT_LOG_LEVEL='info')
+               NXRT_NVN_BC7_CACHE=os.path.join(ROOT, 'work', 'run', 'bc7_cache'), NXRT_PROF_TRACE=trace, NXRT_LOG_LEVEL='info',
+               NXRT_DEBUG_ENABLED='1')   # [prof] trace is read only in debug mode
     if a.press: env['NXRT_BOOT_PRESS'] = a.press
     if a.shots: env['NXRT_BOOT_SCREENSHOT_AT'] = a.shots
     if a.shots_every: env['NXRT_BOOT_SCREENSHOT_EVERY'] = a.shots_every

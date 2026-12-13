@@ -358,22 +358,25 @@ NXTEST(log_path_keys_through_config) {
 
 // ---------------------------------------------------------------- config
 
-// The runtime's former raw environment switches are config keys now: their NXRT_<SECTION>_<KEY> variable still works, and so does the ini.
-NXTEST(config_converted_switches_follow_their_keys) {
+// The runtime's former raw environment switches are debug keys now: their NXRT_<SECTION>_<KEY> variable works, in debug mode only.
+NXTEST(config_converted_switches_are_debug_keys) {
+    static const char* const keys[][2] = {
+        {"fiber", "trace"}, {"loader", "log_imports"}, {"input", "debug"}, {"media", "film_trace"}, {"media", "film_dump"},
+        {"nvn", "mirror_sweep_diag"}, {"nvn", "dump_xfb"}, {"nvn", "dump_int_out"}, {"nvn", "trace_span"}, {"nvn", "test_mask0"},
+        {"nvn", "test_logic_or"}, {"nvn", "test_logic_set"}, {"nvn", "test_logic_off"}, {"dlss", "scale"}, {"dlss", "min_scale"},
+        {"dlss", "hot_file"},
+    };
+    for (const auto& k : keys) CHECK(config_is_debug_key(k[0], k[1]));
+    CHECK(!config_is_debug_key("hid", "npad_hle"));
+    CHECK(!config_is_debug_key("gfx", "overlay_font_bundled"));
     clear_env();
     config_clear();
     _putenv_s("NXRT_MEDIA_FILM_TRACE", "1");
+    CHECK(!config_get_bool("media", "film_trace", false));   // debug mode off: the variable is ignored
+    config_set("debug", "enabled", "1");
     CHECK(config_get_bool("media", "film_trace", false));
     CHECK(std::string(config_source("media", "film_trace")) == "env");
-    _putenv_s("NXRT_NVN_DUMP_XFB", "some/dir");
-    CHECK(config_get_str("nvn", "dump_xfb", "") == "some/dir");
     _putenv_s("NXRT_MEDIA_FILM_TRACE", "");
-    _putenv_s("NXRT_NVN_DUMP_XFB", "");
-    config_load_string("[fiber]\ntrace = 1\n[hid]\nnpad_hle = 0\n");
-    CHECK(config_get_bool("fiber", "trace", false));
-    CHECK(std::string(config_source("fiber", "trace")) == "ini");
-    CHECK(!config_get_bool("hid", "npad_hle", true));
-    CHECK(!config_get_bool("media", "film_trace", false));   // unset: the default
     config_clear();
 }
 
@@ -475,6 +478,30 @@ NXTEST(config_env_beats_ini_beats_default) {
     CHECK(config_get_int("diag", "missing", 99) == 99);
     CHECK(std::string(config_source("diag", "missing")) == "default");
     CHECK(!config_has("diag", "missing"));
+    config_clear();
+}
+
+NXTEST(config_debug_keys_need_debug_mode) {
+    clear_env();
+    config_load_string("[prof]\nsample_hz = 500\n[diag]\nwatchdog_seconds = 10\n");
+    CHECK(!config_debug_enabled());
+    CHECK(config_is_debug_key("PROF", "Sample_Hz"));
+    CHECK(!config_is_debug_key("diag", "watchdog_seconds"));
+    CHECK(config_get_int("prof", "sample_hz", 0) == 0);                  // set in the ini, but debug mode is off
+    CHECK(std::string(config_source("prof", "sample_hz")) == "debug off");
+    CHECK(!config_has("prof", "sample_hz"));
+    CHECK(config_get_int("diag", "watchdog_seconds", 99) == 10);         // not a debugging key: read as always
+    _putenv_s("NXRT_PROF_SAMPLE_HZ", "250");
+    CHECK(config_get_int("prof", "sample_hz", 0) == 0);                  // the environment does not get past it either
+    config_set("debug", "enabled", "1");
+    CHECK(config_debug_enabled());
+    CHECK(config_get_int("prof", "sample_hz", 0) == 250);                // debug mode: env > ini > default again
+    _putenv_s("NXRT_PROF_SAMPLE_HZ", "");
+    CHECK(config_get_int("prof", "sample_hz", 0) == 500);
+    CHECK(std::string(config_source("prof", "sample_hz")) == "ini");
+    _putenv_s("NXRT_DEBUG_ENABLED", "0");                                  // and the environment can turn debug mode off
+    CHECK(config_get_int("prof", "sample_hz", 0) == 0);
+    _putenv_s("NXRT_DEBUG_ENABLED", "");
     config_clear();
 }
 
