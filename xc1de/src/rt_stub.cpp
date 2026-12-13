@@ -36,7 +36,7 @@ void stx_diag(Ctx *c, uint64_t a, uint64_t expected, uint64_t seen, uint64_t v, 
     (void)c; (void)a; (void)expected; (void)seen; (void)v; (void)bits;
 }
 void nx_catch_call(Ctx *c, void (*body)(Ctx *, uint64_t)) { unimplemented("nx_catch_call", (uint64_t)(uintptr_t)body, c ? c->fn : 0); }
-// The frame-counter census and the converted counters (xc1de_boot.cpp in the real runtime): a lifted main may reference
+// The frame-counter census and the converted counters (boot.cpp in the real runtime): a lifted main may reference
 // them, so the scaffold returns the game's own value and records nothing.
 void fps_census(uint64_t site, uint64_t field, uint64_t v, int code) { (void)site; (void)field; (void)v; (void)code; }
 uint64_t fps_ci(uint64_t site, uint64_t field, uint64_t v, int k, int sign, int size) {

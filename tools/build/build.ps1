@@ -118,7 +118,7 @@ if (-not $SkipLift) {
             $stampFile = Join-Path $out '.base'
             # Site list (entry/mid hooks compiled into the lifted code). build\sites-<module>.txt wins if it exists, so a
             # local experiment can add hooks without touching the repository; otherwise the shipped xc1de\sites\ copy is
-            # used. Without --sites the lifter emits no nx_hook_entry, and every hook_add_entry in xc1de_boot.cpp silently
+            # used. Without --sites the lifter emits no nx_hook_entry, and every hook_add_entry in xc1de/src silently
             # does nothing.
             #
             # An override OLDER than the shipped file is a leftover, not an experiment. It used to win anyway, so the
@@ -149,7 +149,7 @@ if (-not $SkipLift) {
             # 46 were dropped, the list having been scanned from the 4-module dev dump) the game ran at the right
             # speed on screen. The scaling this build used to apply had nothing to correct, and it was the only way
             # the game could die inside fps_fs (0xC0000005 reading address 0x3, eight seconds in), so the path is
-            # gone rather than repaired. xc1de_boot.cpp no longer carries the helpers or the census either.
+            # gone rather than repaired. The boot code no longer carries the helpers or the census either.
             & $py -m nxrecomp lift $src $out --game $Game --name $m --base $base --jobs $Jobs @sitesArg 2>&1 |
                 ForEach-Object { Write-Host "  $_" }
             if ($LASTEXITCODE -ne 0) { throw "lift failed for $m" }

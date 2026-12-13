@@ -8,4 +8,4 @@ entryhook 7700001470
 #  - Every line is an address the lifter turns into a hook; no game bytes are here.
 #  - ASCII only: the lifter reads this file with the locale encoding, and a non-ASCII byte breaks the lift.
 #  - Add your own with "entryhook <address>" (called on entry) or "midhook <address>" (called mid-function).
-#    Use tools\analysis\symat.py to name an address, and xc1de_boot.cpp's hook_add_entry to act on it.
+#    Use tools\analysis\symat.py to name an address, and boot.cpp's hook_add_entry to act on it.

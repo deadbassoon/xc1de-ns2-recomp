@@ -110,7 +110,7 @@ pub fn apply(dir: &Path, edits: &[Edit]) -> Result<(), String> {
             ini.set(&e.section, &e.key, &e.value);
             // "Resolution" also has to size the window. [am] resolution is only what the console reports to the game
             // (am.cpp), while the window is created before any settings file is read, from [gfx] window_width/height
-            // (xc1de_boot.cpp). Measured 2026-11-18: with [am] alone the window stayed 1280x720.
+            // (xc1de/src/boot.cpp). Measured 2026-11-18: with [am] alone the window stayed 1280x720.
             if which == "game" && e.section == "am" && e.key == "resolution" {
                 let v = e.value.trim();
                 let (w, h) = match v.split_once(['x', 'X']) {
@@ -123,7 +123,7 @@ pub fn apply(dir: &Path, edits: &[Edit]) -> Result<(), String> {
                         ini.set("gfx", "window_height", &h.to_string());
                     }
                     _ => {
-                        // Empty (auto) or unparsable: 0 means "the display's own size" to the runtime (xc1de_boot.cpp),
+                        // Empty (auto) or unparsable: 0 means "the display's own size" to the runtime (xc1de/src/boot.cpp),
                         // which is what the picture wants: the game composes at 2160p docked whatever the window is, so a
                         // fixed 1280x720 window here presented that composite at 720p (HANDOVER 220).
                         ini.set("gfx", "window_width", "0");

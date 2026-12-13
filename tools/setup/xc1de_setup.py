@@ -2122,7 +2122,7 @@ def step_ingest(r, repo, install, nup, dump, exefs_in, romfs_in):
     return r.end_step("ingest", started, True)
 
 
-# The switches the game needs before it runs at all. xc1de/src/xc1de_boot.cpp reads the first two - they arm hooks at
+# The switches the game needs before it runs at all. xc1de/src/boot.cpp reads the first two - they arm hooks at
 # fixed sdk offsets, which is why they stay opt-in rather than default-on - and the sdk reads the rest. tools/run/play.ps1
 # takes the same list (--emit-env) for a checkout, and a package writes it to launch.env. A headless run without them
 # dies in under a second and names no shader block.
@@ -2146,7 +2146,7 @@ GAME_ENV = {
     # test inside the rebuild.
     "NXRT_NVN_EARLYZ_FS": "auto",
     # NXRT_NVN_PRESENT_AHEAD is deliberately not here: an env value wins over everything, and whether the guest may run a
-    # frame ahead depends on the GPU ([nvn] present_ahead = auto, xc1de_boot.cpp: only while [nvn] mirror_capture is on).
+    # frame ahead depends on the GPU ([nvn] present_ahead = auto, xc1de/src/boot.cpp: only while [nvn] mirror_capture is on).
     "NXRT_NVN_EARLYZ_MASK": "1",
     # The deferred lighting pass is one full-screen triangle with cull BACK; with the wrong front face it is culled and
     # the whole frame stays at the G-buffer's albedo (flat, untextured, black-looking). the working value is 2;

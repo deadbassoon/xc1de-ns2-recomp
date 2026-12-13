@@ -18,7 +18,7 @@ param(
     [string]$MainLib = '',      # the main.lib to link; default build\lib\main.lib
     [string]$OutDir = '',       # where xc1de_boot.exe and its object go; default build\boot
     [string]$LibDir = '',       # directory holding the per-module libs build.ps1 writes; default build\lib
-    [string]$Defines = ''       # extra /D defines for xc1de_boot.cpp, space separated (HANDOVER 89: XC1DE_MODULES_7)
+    [string]$Defines = ''       # extra /D defines for the boot code, space separated (HANDOVER 89: XC1DE_MODULES_7)
 )
 $ErrorActionPreference = 'Stop'
 $root = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'xc1de'   # tools\build -> the checkout's xc1de
@@ -89,10 +89,10 @@ $need = @(
 )
 foreach ($f in $need) { if (-not (Test-Path $f)) { throw "missing $f (build it first: docs\BUILD.md, then tools\build\build.ps1)" } }
 
-$obj = Join-Path $bd 'xc1de_boot.obj'
+# The boot code: boot.cpp and the feature modules, one object each.
+$bootSrc = @('boot.cpp', 'features\debug_keys.cpp', 'features\input.cpp', 'features\shader_prepare.cpp')
 $objOpus = Join-Path $bd 'opus301.obj'
 $objAudio = Join-Path $bd 'audio301.obj'
-$objNoop = Join-Path $bd 'xc1de_noop_features.obj'
 # The headers of the pinned third-party libraries. CMake's FetchContent extracts them into the build directory
 # (build\runtime-gfx\_deps\<name>-src); an older layout kept them under third_party\deps\src. Look in both, and say
 # what was expected when neither is there: a clean clone that skipped the runtime configure used to fail here with a
@@ -116,7 +116,7 @@ $vma = Find-Dep 'VulkanMemoryAllocator' @(
 $sdlinc = Find-Dep 'SDL3' @(
     (Join-Path $depsDir 'sdl3-src\include'),
     (Join-Path $repo 'third_party\deps\src\sdl3\SDL3-3.4.18\include'))
-# The build stamp the runtime logs (xc1de\src\xc1de_boot.cpp): the nearest tag and the commit, so a log says which build
+# The build stamp the runtime logs (xc1de\src\boot.cpp): the nearest tag and the commit, so a log says which build
 # ran without a literal anyone has to remember to bump. -Defines may override it.
 if ($Defines -notmatch 'XC1DE_BUILD_STAMP') {
     $stamp = ''
@@ -126,18 +126,20 @@ if ($Defines -notmatch 'XC1DE_BUILD_STAMP') {
 }
 $defArgs = @()
 if ($Defines) { foreach ($d in $Defines.Split(' ')) { if ($d) { $defArgs += "/D$d" } } }
-& clang-cl.exe /nologo /std:c++20 /O2 /MT /c (Join-Path $root 'src\xc1de_boot.cpp') "/Fo$obj" @defArgs `
-    "/I$nxinc" "/I$rt\runtime\include" "/I$rt\runtime\games" "/I$rt\runtime\src\gfx\play" "/I$volk" "/I$vkinc" "/I$vma" "/I$sdlinc"
-if ($LASTEXITCODE -ne 0) { throw 'compile failed: xc1de_boot.cpp' }
+$bootObjs = @()
+foreach ($bs in $bootSrc) {
+    $o = Join-Path $bd ([IO.Path]::GetFileNameWithoutExtension($bs) + '.obj')
+    & clang-cl.exe /nologo /std:c++20 /O2 /MT /c (Join-Path $root "src\$bs") "/Fo$o" @defArgs `
+        "/I$root\src" "/I$nxinc" "/I$rt\runtime\include" "/I$rt\runtime\games" "/I$rt\runtime\src\gfx\play" "/I$volk" "/I$vkinc" "/I$vma" "/I$sdlinc"
+    if ($LASTEXITCODE -ne 0) { throw "compile failed: $bs" }
+    $bootObjs += $o
+}
 & clang-cl.exe /nologo /std:c++20 /O2 /MT /c (Join-Path $root 'src\opus301.cpp') "/Fo$objOpus" @defArgs `
     "/I$nxinc" "/I$rt\runtime\include" "/I$rt\runtime\games" "/I$volk" "/I$vkinc" "/I$vma" "/I$sdlinc"
 if ($LASTEXITCODE -ne 0) { throw 'compile failed: opus301.cpp' }
 & clang-cl.exe /nologo /std:c++20 /O2 /MT /c (Join-Path $root 'src\audio301.cpp') "/Fo$objAudio" @defArgs `
     "/I$nxinc" "/I$rt\runtime\include" "/I$rt\runtime\games" "/I$volk" "/I$vkinc" "/I$vma" "/I$sdlinc"
 if ($LASTEXITCODE -ne 0) { throw 'compile failed: audio301.cpp' }
-& clang-cl.exe /nologo /std:c++20 /O2 /MT /c (Join-Path $root 'src\xc1de_noop_features.cpp') "/Fo$objNoop" @defArgs `
-    "/I$nxinc" "/I$rt\runtime\include" "/I$rt\runtime\games" "/I$volk" "/I$vkinc" "/I$vma" "/I$sdlinc"
-if ($LASTEXITCODE -ne 0) { throw 'compile failed: xc1de_noop_features.cpp' }
 
 # FFmpeg's hardware movie decoder (runtime/src/media/video_ffmpeg.cpp): nxrt.lib references avcodec/avutil when the
 # runtime was configured with NXRT_FFMPEG_DIR, so the link needs the same two import libraries.
@@ -190,7 +192,7 @@ $exe = Join-Path $bd 'xc1de_boot.exe'
 # backtrace instead of printing bare offsets. Without it a dump says "xc1de_boot+0x8383d" and nothing else - and the PDB of this
 # exe is 492 MB and only exists for the MSVC release build, never for this one (2026-11-22).
 $mapFile = Join-Path $bd 'xc1de_boot.map'
-& clang-cl.exe /nologo /MT "/Fe:$exe" $obj $objOpus $objAudio $objNoop @iconRes `
+& clang-cl.exe /nologo /MT "/Fe:$exe" @bootObjs $objOpus $objAudio @iconRes `
     "$gfxDir\nxrt_gfx.lib" "$gfxDir\nxrt.lib" "$game\nxrt_game_xc1dens2_core.lib" "$game\nxrt_game_xc1dens2_data.lib" `
     $mainlib (Join-Path $libdir 'sdk.lib') `
     (Join-Path $libdir 'subsdk0.lib') (Join-Path $libdir 'rtld.lib') @extraLibs @vpxLibs @vorbisLibs @ffLibs `
