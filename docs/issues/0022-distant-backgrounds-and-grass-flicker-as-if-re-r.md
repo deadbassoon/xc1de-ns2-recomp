@@ -2,7 +2,7 @@
 id: 0022
 title: Distant backgrounds and grass flicker as if re-rendered constantly
 type: bug
-status: fix-ready
+status: resolved
 severity: S2
 area: gfx
 found_in: dev @ 9fbcffa
@@ -68,3 +68,5 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-11 15:41: new
 - 2026-12-13: the user, on next @ bf09733: still present; must be understood before the upstream PRs are offered.
 - 2026-12-13 10:44: status triaged -> fix-ready; branch  -> feature/next-perf
+- 2026-12-13: user verified on the installed build next @ 70be97c (INSTALLED.txt): "Looks good" (120 fps steady, no grass/background pulse, F1 Advanced graphics). Resolved by the user.
+- 2026-12-13 12:42: status fix-ready -> resolved

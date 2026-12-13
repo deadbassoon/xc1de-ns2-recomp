@@ -2,7 +2,7 @@
 id: 0031
 title: next runs less steady than dev at 120 fps (116 -> 110)
 type: bug
-status: fix-ready
+status: resolved
 severity: S2
 area: fps
 found_in: next@bf09733
@@ -201,3 +201,5 @@ None in the game. Tooling: agent-run links Streamline into the sandbox (kept: pr
   Coordinator's repeat perf_rotate with the e6afe4a build: `F:\Games\XB\work\sandbox\n31-fixed\runs\20261213-110819`: PASS, 2 mode lines,
   0 x 3840x2167, measured windows 115.9 / 115.5 fps, 1% low 96.6 / 92.6, worst 12.3 / 13.3 ms, guestSvc 0.3-0.4 ms. The 72.5 1% low of
   20261213-110414 was CPU contention (guestSvc 1.2 ms there), not the code.
+- 2026-12-13: user verified on the installed build next @ 70be97c (INSTALLED.txt): "Looks good" (120 fps steady, no grass/background pulse, F1 Advanced graphics). Resolved by the user.
+- 2026-12-13 12:42: status fix-ready -> resolved
