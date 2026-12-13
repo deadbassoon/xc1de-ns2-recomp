@@ -46,6 +46,7 @@
 
 #include "features/debug_keys.h"
 #include "features/film_slot.h"
+#include "features/dynres.h"
 #include "features/framerate.h"
 #include "features/fx_arena.h"
 #include "features/gfx_ns2.h"
@@ -495,6 +496,7 @@ int main(int argc, char **argv) {
     xc1de_fx_arena::install(main_base);   // the effect renderer's render-list arena, enlarged (grass distance overflows the game's); first: the grass setting asks it
     xc1de_gfx::install(main_base);
     xc1de_framerate::install(main_base);   // XC1 DE NS2's own addresses, checked against the binary before anything is armed
+    xc1de_dynres::install(main_base);      // the game's dynamic-resolution controller held at its top rung (issue 0035)
     xc1de_ui_lerp::install(main_base);     // UI fades and slides drawn interpolated between the 30 Hz ticks, above 60 fps
     xc1de_film_slot::install(main_base);   // the film draws the newest complete picture of its slot ring
 
