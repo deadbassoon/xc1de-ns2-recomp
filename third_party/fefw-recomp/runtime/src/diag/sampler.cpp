@@ -88,9 +88,25 @@ void loop() {
     auto next = std::chrono::steady_clock::now() + period;
     auto last_flush = std::chrono::steady_clock::now();
     std::vector<Sample> batch;
+    // [prof] sample_window_s: each sample is labelled with the start of its time window ("t1110": seconds since the sampler started,
+    // within a second of the log's clock), so one stretch of a session (a cutscene with low frame rates) can be profiled on its own.
+    // A label a script sets takes over until the next window starts.
+    static const double window_s = config_get_double("prof", "sample_window_s", 0.0);
+    const auto t_start = std::chrono::steady_clock::now();
+    int64_t last_window = -1;
     while (!s.stop.load()) {
         std::this_thread::sleep_until(next);
         next += period;
+        if (window_s > 0) {
+            const double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
+            const int64_t w = static_cast<int64_t>(el / window_s);
+            if (w != last_window) {
+                last_window = w;
+                char lb[32];
+                std::snprintf(lb, sizeof lb, "t%lld", static_cast<long long>(static_cast<double>(w) * window_s));
+                prof_sampler_label(lb);
+            }
+        }
         if (next < std::chrono::steady_clock::now()) next = std::chrono::steady_clock::now() + period;   // do not catch up after a stall
         std::vector<ThreadRecord> recs = diag_threads_dup();   // private handles: a thread unregistering mid-sample cannot close ours
         batch.assign(recs.size(), Sample{});
