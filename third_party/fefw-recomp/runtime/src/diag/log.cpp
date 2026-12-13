@@ -47,7 +47,9 @@ struct Resolved {
     bool keep_previous;
 };
 
-// Final settings: env > [log] config keys > options. Reads config, so it must be called without g_mu held.
+// Final settings: config keys > options. Reads config, so it must be called without g_mu held.
+// Path: NXRT_LOG > [log] path (NXRT_LOG_PATH, then the ini) > opt.path. NXRT_LOG is the older name, still set by the launcher and
+// agent-run for the per-session log; it is read as the sectionless key `log` (config.h: env name NXRT_LOG), so it shows in the dump.
 Resolved resolve(const LogOptions& opt) {
     Resolved r{};
     r.path = opt.path ? opt.path : "nxrt.log";
@@ -55,14 +57,12 @@ Resolved resolve(const LogOptions& opt) {
     r.to_stderr = opt.to_stderr;
     r.stderr_all = opt.stderr_all;
     r.keep_previous = opt.keep_previous;
-    if (const char* e = std::getenv("NXRT_LOG")) {
-        r.path = e;
+    if (config_has("", "log")) {
+        r.path = config_get_str("", "log");
     } else if (config_has("log", "path")) {
         r.path = config_get_str("log", "path");
     }
-    if (const char* e = std::getenv("NXRT_LOG_LEVEL")) {
-        r.level = log_parse_level(e, r.level);
-    } else if (config_has("log", "level")) {
+    if (config_has("log", "level")) {
         std::string lv = config_get_str("log", "level");
         r.level = log_parse_level(lv.c_str(), r.level);
     }

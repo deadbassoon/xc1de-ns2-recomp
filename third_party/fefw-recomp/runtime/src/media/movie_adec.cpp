@@ -16,6 +16,7 @@
 
 #include <windows.h>
 
+#include "film_debug.h"
 #include "nxrt/abi.h"
 #include "nxrt/config.h"
 #include "nxrt/dispatch.h"
@@ -276,15 +277,11 @@ void adec_register_frames(::Ctx* c) {
     RET(0);
 }
 
-// NXRT_FILM_TRACE=1: the first 120 movie::AudioDecoder calls in order, the same trace the video side has. The film's audio
+// [media] film_trace (diagnostic key, film_debug.h): the first 120 movie::AudioDecoder calls in order, the same trace the video side has. The film's audio
 // track is a one-byte-a-packet placeholder and its sound comes from the game's own stream, but the player still paces itself on
 // this decoder's frames, so where its handshake stops is worth seeing (2026-11-21).
-static bool atrace_on() {
-    static const bool on = std::getenv("NXRT_FILM_TRACE") != nullptr;
-    return on;
-}
 static void atrace(const char* what, unsigned long long a = 0, unsigned long long b = 0) {
-    if (!atrace_on()) return;
+    if (!film_trace_on()) return;
     static std::atomic<uint32_t> n{0};
     const uint32_t k = n.fetch_add(1, std::memory_order_relaxed);
     if (k < 120) NXLOG_I("movie", "acall %u: %s(%llu, %llu)", k, what, a, b);

@@ -15,6 +15,7 @@
 
 #include "nvn_cmd.h"
 #include "nvn_impl.h"
+#include "nxrt/config.h"
 #include "nxrt/log.h"
 
 struct NVNdlssNetworkBuilder;
@@ -323,24 +324,26 @@ DlssOptimal dlss_optimal(int out_w, int out_h, int method) {
     std::memcpy(&scale, method == 1 ? "\xab\xaa\xaa\x3e" : method == 2 ? "\x00\x00\x80\x3f" : "\xe1\x7a\x14\x3f", 4);   // 1/3, 1, 0.58
     const float w = static_cast<float>(static_cast<uint32_t>(std::max(out_w, 0))), h = static_cast<float>(static_cast<uint32_t>(std::max(out_h, 0)));
     const bool out_of_range = scale < 0.5f || scale > 1.0f;
+    // [dlss] min_scale and scale: experiments (diagnostic keys), read once; 0 = off.
+    static const float min_scale = static_cast<float>(nxrt::config_get_double("dlss", "min_scale", 0.0));
+    static const float scale_override = static_cast<float>(nxrt::config_get_double("dlss", "scale", 0.0));
     float lo = out_of_range ? scale : 0.5f, hi = out_of_range ? scale : 1.0f;
     if (scale == 1.0f) {
         hi = 1.0f;
         lo = 0.99f;
-    } else if (const char* mn = std::getenv("XC1DE_DLSS_MIN_SCALE")) {
+    } else if (min_scale > 0.0f) {
         // Experiment: the game keeps its 3D scene inside the range this call reports, and it picks the range's floor
         // today (1280x720 = 0.5 of the 2560x1440 output). Raising the floor makes the game render the scene higher
         // through its own dynamic resolution instead of us faking the record (HANDOVER 217).
-        const float v = static_cast<float>(std::atof(mn));
-        if (v > 0.0f && v <= hi) lo = v;
+        if (min_scale <= hi) lo = min_scale;
     }
-    if (const char* sc = std::getenv("XC1DE_DLSS_SCALE")) {
+    if (scale_override > 0.0f) {
         // Experiment (HANDOVER 219): the game chooses which network to build by matching its scene size to the
         // *optimal* render size this call reports (opt = scale x output; 0.58 for method 0). Lowering the scale makes a
         // larger output look "optimal" for the same 720p scene, so the game can pick a bigger DLSS output and NDSR has
         // less left to do. The range widens with it, or the scene would fall outside it.
-        const float v = static_cast<float>(std::atof(sc));
-        if (v > 0.0f && v < 1.0f) {
+        const float v = scale_override;
+        if (v < 1.0f) {
             scale = v;
             lo = v * 0.9f;
             hi = 1.0f;

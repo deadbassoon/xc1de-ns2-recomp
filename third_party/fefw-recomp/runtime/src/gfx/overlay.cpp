@@ -824,9 +824,9 @@ std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error)
             // Only pay for the bundled face when the system chain cannot draw what the game ships: probe one glyph per
             // script (Hangul syllable, kana, a common ideograph). A normal Chinese or Korean Windows covers all three,
             // so the 16 MB font is not read at all there.
-            // NXRT_OVERLAY_FONT_BUNDLED=1 forces the bundled face on: that is how to prove it renders on a machine
+            // [gfx] overlay_font_bundled = 1 forces the bundled face on: that is how to prove it renders on a machine
             // that happens to have every system font, and the switch to ask for when a player reports broken text.
-            const bool force_bundled = std::getenv("NXRT_OVERLAY_FONT_BUNDLED") != nullptr;
+            const bool force_bundled = config_get_bool("gfx", "overlay_font_bundled", false);
             ImFont* primary = io.Fonts->Fonts.empty() ? nullptr : io.Fonts->Fonts[0];
             const bool has_hangul = primary && primary->IsGlyphInFont(0xAC00);
             const bool has_kana = primary && primary->IsGlyphInFont(0x3042);
@@ -834,7 +834,7 @@ std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error)
             const bool need_bundled = force_bundled || !has_hangul || !has_kana || !has_cjk;
             NXLOG_I(kTag, "overlay font: system chain hangul=%d kana=%d cjk=%d -> bundled %s%s", has_hangul ? 1 : 0,
                     has_kana ? 1 : 0, has_cjk ? 1 : 0, need_bundled ? "yes" : "no",
-                    force_bundled ? " (forced by NXRT_OVERLAY_FONT_BUNDLED)" : "");
+                    force_bundled ? " (forced by [gfx] overlay_font_bundled)" : "");
             if (need_bundled) {
                 for (const auto& p : bundled) {
                     if (!std::filesystem::exists(p, ec) || ec) continue;

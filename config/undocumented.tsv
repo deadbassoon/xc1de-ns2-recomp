@@ -58,7 +58,6 @@ nvn	gfx_ssbo_readonly
 nvn	gob_switch1	
 nvn	gpl_async	
 nvn	gpu_untile	
-nvn	hid_dbg	
 nvn	hot_state_file	
 nvn	init_outputs	
 nvn	lean_draws	
@@ -66,7 +65,6 @@ nvn	log_textures
 nvn	mirror_arm_ms	
 nvn	mirror_hot_used	
 nvn	out_memo	
-nvn	pad_dbg	
 nvn	pool_cache	
 nvn	pool_import_granule_mb	
 nvn	present_ahead	

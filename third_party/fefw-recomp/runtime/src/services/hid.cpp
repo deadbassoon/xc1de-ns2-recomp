@@ -378,7 +378,7 @@ void sample_npad(HidState& s, uint8_t* host, uint32_t idx, const InputSnapshot& 
         // The console's analog sticks are ±32767 and XC1DE relies on it: ml::DevPadNx::Impl::updateTpad scales each of the four values and
         // asserts `mi<=ma` (mm_math.h:819) as soon as one leaves [-1, 1], which is a guest trap. A value of 32768 (= -(-32768), the SDL
         // axis minimum) did reach the state, so the state boundary enforces the range itself rather than trusting every source.
-        static const bool hid_dbg = nxrt::config_get_bool("nvn", "hid_dbg", true);
+        static const bool hid_dbg = nxrt::config_get_bool("input", "debug", false);   // diagnostic key (also play.cpp's producer-side check)
         const bool bad = std::abs(in.left.x) > 32767 || std::abs(in.left.y) > 32767 || std::abs(in.right.x) > 32767 || std::abs(in.right.y) > 32767;
         if (hid_dbg) {
             // The out-of-range case is a saturating one: the clamp below is what keeps it out of the guest, so the warning is about the
@@ -1233,7 +1233,7 @@ void register_hid() {
     add("hid", [] { return make_iface("nn::hid::IHidServer", setup_hid); });
 }
 
-// ---- nn::hid::detail::GetNpadStates answered on the host (NXRT_HID_NPAD_HLE=1) ---------------------------------------------
+// ---- nn::hid::detail::GetNpadStates answered on the host ([hid] npad_hle) -------------------------------------------------
 // The SDK's own reader copies the state out of the applet shared memory through a per-style pointer table. Hookshot (the NS2
 // Ocarina of Time recomp, host/nn_hid.c) instead overrides these entry points and writes the state straight into the caller's
 // buffer for every style. Doing the same here makes the guest's input independent of that table (HANDOVER 86.18).
@@ -1266,7 +1266,7 @@ static void npad_hle_states(Ctx* c) {
 }
 
 void install_npad_hle() {
-    if (!std::getenv("NXRT_HID_NPAD_HLE")) return;
+    if (!nxrt::config_get_bool("hid", "npad_hle", false)) return;
     static const char* names[] = {
         "_ZN2nn3hid6detail13GetNpadStatesEPiPNS0_16NpadFullKeyStateEiRKj",
         "_ZN2nn3hid6detail13GetNpadStatesEPiPNS0_17NpadHandheldStateEiRKj",
@@ -1278,7 +1278,7 @@ void install_npad_hle() {
         nxrt::hle_register(n, npad_hle_states);
         nxrt::module_override_symbol(n);
     }
-    NXLOG_I("hid", "nn::hid::detail::GetNpadStates answered on the host (%zu styles, NXRT_HID_NPAD_HLE)",
+    NXLOG_I("hid", "nn::hid::detail::GetNpadStates answered on the host (%zu styles, [hid] npad_hle)",
             sizeof names / sizeof names[0]);
 }
 

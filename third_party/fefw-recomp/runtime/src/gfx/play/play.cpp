@@ -136,9 +136,9 @@ public:
         n.buttons = pf.buttons | kb.buttons;
         n.left = combine(pf.left, kb.lx, kb.ly);
         n.right = combine(pf.right, kb.rx, kb.ry);
-        {   // [nvn] pad_dbg: the hid analog range is ±32767; anything past it makes XC1DE's ml::DevPadNx::Impl::updateTpad assert
+        {   // [input] debug (diagnostic key): the hid analog range is ±32767; anything past it makes XC1DE's ml::DevPadNx::Impl::updateTpad assert
             // (`mi<=ma` on the scaled value), so show which input produced it: the pad frame, the keyboard's unit contribution, the result.
-            static const bool dbg = nxrt::config_get_bool("nvn", "pad_dbg", true);
+            static const bool dbg = nxrt::config_get_bool("input", "debug", false);
             if (dbg && (std::abs(n.left.x) > 32767 || std::abs(n.left.y) > 32767 || std::abs(n.right.x) > 32767 || std::abs(n.right.y) > 32767))
                 NXLOG_W("hid", "play input over range: pad l %d %d r %d %d | kb l %g %g r %g %g | out l %d %d r %d %d", pf.left.x, pf.left.y, pf.right.x,
                         pf.right.y, static_cast<double>(kb.lx), static_cast<double>(kb.ly), static_cast<double>(kb.rx), static_cast<double>(kb.ry), n.left.x,
@@ -1446,10 +1446,6 @@ SelfTestHost* selftest_host() {
 extras::Settings merge_env(const extras::Settings& from_file) {
     const extras::Settings env = extras::settings_from_config();
     extras::Settings r = from_file;
-    auto set = [](const char* name) {
-        const char* v = std::getenv(name);
-        return v != nullptr && v[0] != '\0';
-    };
     if (config_has("hdr", "mode")) r.hdr.mode = env.hdr.mode;
     if (config_has("hdr", "format")) r.hdr.format = env.hdr.format;
     if (config_has("hdr", "peak_nits")) r.hdr.peak_nits = env.hdr.peak_nits;

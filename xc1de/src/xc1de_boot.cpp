@@ -745,10 +745,7 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
         // F9 or Ctrl+F11: trace the next presented frame (plain F11 is fullscreen toggle in play mode).
         const bool trace_key = (down(VK_F9) || tapped(VK_F9)) || (down(VK_CONTROL) && (down(VK_F11) || tapped(VK_F11)));
         if (trace_key && !f11_was_down) {
-            static const int trace_span = [] {
-                const char* s = std::getenv("NXRT_TRACE_SPAN");
-                return s ? std::atoi(s) : 0;
-            }();
+            static const int trace_span = static_cast<int>(nxrt::config_get_int("nvn", "trace_span", 0));   // the key the runtime reads for the span's snapshot names
             if (trace_span > 0) {
                 nxrt::nvn::backend_trace_frames(trace_span);
                 NXLOG_I("input", "F9/Ctrl+F11: tracing the next %d frames", trace_span);

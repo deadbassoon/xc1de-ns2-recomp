@@ -75,6 +75,7 @@ extern "C" {
 #include "nxrt/config.h"
 #include "nxrt/gfx_tuning.h"
 #include "nxrt/log.h"
+#include "film_debug.h"
 
 namespace nxrt::media {
 namespace {
@@ -355,18 +356,13 @@ bool ffdec_decode(FfDec* d, const uint8_t* data, size_t size, int64_t pts, std::
                     f->linesize[0], f->linesize[1], f->linesize[2], static_cast<int>(f->color_range),
                     static_cast<int>(f->color_primaries), static_cast<int>(f->colorspace));
         }
-        // NXRT_FILM_DUMP=<path>: the first decoded picture as the player will write it (header w,h then the planes). Lets
-        // the pixels be checked without guessing which stage turned them green.
-        static const std::string dump_path = [] {
-            const char* s = std::getenv("NXRT_FILM_DUMP");
-            return s ? std::string(s) : std::string();
-        }();
+        // [media] film_dump = <path> (diagnostic key, film_debug.h): the first decoded picture as the player will write it (header
+        // w,h then the planes). Lets the pixels be checked without guessing which stage turned them green.
+        const std::string& dump_path = film_dump_path();
         static bool dumped_first = false;
         if (!dump_path.empty() && !dumped_first && (f->format == AV_PIX_FMT_YUV420P || f->format == AV_PIX_FMT_NV12) && f->data[0]) {
             dumped_first = true;
-            if (FILE* fo = std::fopen(dump_path.c_str(), "wb")) {
-                const uint32_t head[2] = {static_cast<uint32_t>(f->width), static_cast<uint32_t>(f->height)};
-                std::fwrite(head, sizeof head, 1, fo);
+            if (film_dump_write(dump_path, static_cast<uint32_t>(f->width), static_cast<uint32_t>(f->height), [&](FILE* fo) {
                 for (int y = 0; y < f->height; ++y) std::fwrite(f->data[0] + static_cast<size_t>(y) * f->linesize[0], 1, f->width, fo);
                 if (f->format == AV_PIX_FMT_NV12) {
                     for (int y = 0; y < (f->height + 1) / 2; ++y)
@@ -381,9 +377,8 @@ bool ffdec_decode(FfDec* d, const uint8_t* data, size_t size, int64_t pts, std::
                     std::fwrite(u.data(), 1, pl, fo);
                     std::fwrite(v.data(), 1, pl, fo);
                 }
-                std::fclose(fo);
+            }))
                 NXLOG_I(kTag, "first picture dumped to %s (%dx%d, format %d)", dump_path.c_str(), f->width, f->height, static_cast<int>(f->format));
-            }
         }
         if (f->format == AV_PIX_FMT_YUV420P && f->data[0] && f->data[1] && f->data[2]) {
             FfDecPicture p;

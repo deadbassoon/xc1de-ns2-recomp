@@ -4074,14 +4074,14 @@ bool build_key(GraphicsKey& key, VkPrimitiveTopology topo) {
     key.alpha_to_coverage = S.ms.alpha_to_coverage && S.ms.enable ? 1 : 0;
     key.depth_neg_one = S.depth_mode == NVN_DEPTH_MODE_NEAR_IS_MINUS_W ? 1 : 0;
     // Diagnostic (HANDOVER 33): the global-probe draw writes the list AND the stencil; mask its colour writes to tell which one
-    // makes the black region. Only with NXRT_NVN_TEST_MASK0 set.
-    static const bool test_mask0 = std::getenv("NXRT_NVN_TEST_MASK0") != nullptr;   // read once: build_key runs for ~1,100 keys a frame (HANDOVER 52.1 #1)
+    // makes the black region. Only with [nvn] test_mask0 (diagnostic key).
+    static const bool test_mask0 = nxrt::config_get_bool("nvn", "test_mask0", false);   // read once: build_key runs for ~1,100 keys a frame (HANDOVER 52.1 #1)
     if (test_mask0 && S.stage[kFragment] && S.stage[kFragment]->hash == "eb74f4cbf5c86ea9")
         for (uint32_t i = 0; i < 8; ++i) key.write_mask[i] = 0;
     // Diagnostic (HANDOVER 35): the probe-list builders write 0 for "this probe does not register this pixel", which is only
-    // harmless with an OR. With NXRT_NVN_TEST_LOGIC_OR an integer target is always written with OR, whatever the colour state
+    // harmless with an OR. With [nvn] test_logic_or (diagnostic key) an integer target is always written with OR, whatever the colour state
     // says: that tells "the game wanted OR" from "the game wanted a plain overwrite".
-    static const bool test_logic_or = std::getenv("NXRT_NVN_TEST_LOGIC_OR") != nullptr;
+    static const bool test_logic_or = nxrt::config_get_bool("nvn", "test_logic_or", false);
     if (test_logic_or && device().features().logic_op && S.ncolor && S.color_tex[0] && S.color_tex[0]->fmt) {
         const std::string fn = S.color_tex[0]->fmt->name ? S.color_tex[0]->fmt->name : "";
         if (fn.find("UI") != std::string::npos) {
@@ -4093,8 +4093,8 @@ bool build_key(GraphicsKey& key, VkPrimitiveTopology topo) {
     if (S.color.logic_op != 0 && S.color.logic_op != NVN_LOGIC_OP_COPY && device().features().logic_op) {
         key.logic_op_enable = 1;
         key.logic_op = static_cast<uint8_t>(vk_logic_op(S.color.logic_op));
-        static const bool test_logic_set = std::getenv("NXRT_NVN_TEST_LOGIC_SET") != nullptr;
-        static const bool test_logic_off = std::getenv("NXRT_NVN_TEST_LOGIC_OFF") != nullptr;
+        static const bool test_logic_set = nxrt::config_get_bool("nvn", "test_logic_set", false);   // diagnostic keys
+        static const bool test_logic_off = nxrt::config_get_bool("nvn", "test_logic_off", false);
         if (test_logic_set) key.logic_op = VK_LOGIC_OP_SET;   // diagnostic (HANDOVER 33): does the driver apply logic ops on R32G32_UINT?
         if (test_logic_off) { key.logic_op_enable = 0; key.logic_op = 0; }   // diagnostic (HANDOVER 35): is the OR applied at all?
         for (uint32_t i = 0; i < 8; ++i) key.blend_enable[i] = 0;
@@ -5679,7 +5679,7 @@ void trace_snap_after_draw() {
         const int idx = snapshot_record(t, *F);
         if (idx < 0) return;
         char buf[96];
-        static const bool span_env = std::getenv("NXRT_TRACE_SPAN") && std::atoi(std::getenv("NXRT_TRACE_SPAN")) > 1;
+        static const bool span_env = nxrt::config_get_int("nvn", "trace_span", 0) > 1;   // diagnostic key: frames of an F9 span
         const std::string fpre = (span_env || g_trace_span.load(std::memory_order_relaxed) > 0)
                                      ? ("f" + std::to_string(counters().presents.load()) + "_")
                                      : std::string();

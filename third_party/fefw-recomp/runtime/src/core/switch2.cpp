@@ -191,7 +191,7 @@ void vi_query_hdr_status_sdr(::Ctx* c) {
 
 void install_fiber_hle();   // fiber_hle.cpp: nn::os fibers on the host (Monolith job system)
 namespace services {
-void install_npad_hle();   // hid.cpp: nn::hid::detail::GetNpadStates on the host (NXRT_HID_NPAD_HLE=1)
+void install_npad_hle();   // hid.cpp: nn::hid::detail::GetNpadStates on the host ([hid] npad_hle = 1)
 }
 
 void install_switch2_hle() {
@@ -248,7 +248,7 @@ void install_switch2_hle() {
         if (skip_movies) NXLOG_I("switch2", "[media] movies = skip: every movie fails to open (the player moves on as after a skip)");
     }
     install_fiber_hle();
-    services::install_npad_hle();   // hid.cpp: nn::hid::detail::GetNpadStates on the host (NXRT_HID_NPAD_HLE=1, HANDOVER 86.18)
+    services::install_npad_hle();   // hid.cpp: nn::hid::detail::GetNpadStates on the host ([hid] npad_hle = 1, HANDOVER 86.18)
     NXLOG_I("switch2", "Switch 2 platform: graphics system boot answered on the host");
 }
 

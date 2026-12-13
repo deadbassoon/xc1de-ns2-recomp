@@ -1055,7 +1055,8 @@ void sweep_stale_pages(uint32_t now) {
             bit_put(mp->used, p, false);
         }
     }
-    if (released || std::getenv("NXRT_MIRROR_SWEEP_DIAG")) {
+    static const bool sweep_diag = config_get_bool("nvn", "mirror_sweep_diag", false);   // diagnostic key: a line for every sweep
+    if (released || sweep_diag) {
         NXLOG_I(kTag, "pool sweep: mirrors %zu, scanned %llu, older %llu, valid %llu, used %llu, released %llu (age %u presents)",
                 g_mirrors.size(), static_cast<unsigned long long>(scanned), static_cast<unsigned long long>(old),
                 static_cast<unsigned long long>(valid), static_cast<unsigned long long>(used),
