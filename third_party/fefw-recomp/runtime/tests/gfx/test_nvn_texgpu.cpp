@@ -1575,6 +1575,94 @@ NXTEST(attachment_scale_ladder_lock) {
     CHECK(near_f(gpu::compute_attachment_scale(1216, 684, T2D, 0, true, 4, 4, 1.5f, 1.0f, 1920, 0, true, 1080, true), 1.0f));
 }
 
+// [gfx] shadow_scale: square power-of-two depth targets only, by a whole factor, capped per side.
+NXTEST(shadow_scale_targets) {
+    constexpr int T2D = NVN_TEXTURE_TARGET_2D;
+    CHECK_EQ(gpu::compute_shadow_scale(2048, 2048, T2D, 0, true, 2, 256, 8192), 2.0f);     // XC1 DE NS2's cascades
+    CHECK_EQ(gpu::compute_shadow_scale(1024, 1024, T2D, 0, true, 4, 256, 8192), 4.0f);
+    CHECK_EQ(gpu::compute_shadow_scale(256, 256, T2D, 0, true, 4, 256, 8192), 4.0f);
+    CHECK_EQ(gpu::compute_shadow_scale(2048, 2048, NVN_TEXTURE_TARGET_2D_ARRAY, 0, true, 4, 256, 8192), 4.0f);
+    CHECK_EQ(gpu::compute_shadow_scale(4096, 4096, T2D, 0, true, 4, 256, 8192), 2.0f);     // capped at 8192
+    CHECK_EQ(gpu::compute_shadow_scale(8192, 8192, T2D, 0, true, 4, 256, 8192), 1.0f);
+    CHECK_EQ(gpu::compute_shadow_scale(2048, 2048, T2D, 0, true, 1, 256, 8192), 1.0f);     // off
+    CHECK_EQ(gpu::compute_shadow_scale(256, 256, T2D, 0, false, 2, 256, 8192), 1.0f);      // colour LUT
+    CHECK_EQ(gpu::compute_shadow_scale(512, 256, T2D, 0, false, 2, 256, 8192), 1.0f);      // toon ramp (#115)
+    CHECK_EQ(gpu::compute_shadow_scale(1280, 720, T2D, 0, true, 2, 256, 8192), 1.0f);      // scene depth
+    CHECK_EQ(gpu::compute_shadow_scale(1024, 512, T2D, 0, true, 2, 256, 8192), 1.0f);      // not square
+    CHECK_EQ(gpu::compute_shadow_scale(128, 128, T2D, 0, true, 2, 256, 8192), 1.0f);       // below the minimum
+    CHECK_EQ(gpu::compute_shadow_scale(1024, 1024, NVN_TEXTURE_TARGET_CUBEMAP, 0, true, 2, 256, 8192), 1.0f);
+    CHECK_EQ(gpu::compute_shadow_scale(1024, 1024, T2D, NVN_TEXTURE_FLAGS_LINEAR, true, 2, 256, 8192), 1.0f);
+    // The ladder's rungs are never square: the two rules do not meet.
+    CHECK_EQ(gpu::compute_shadow_scale(1216, 684, T2D, 0, true, 4, 256, 8192), 1.0f);
+    CHECK_EQ(gpu::compute_shadow_scale(608, 342, T2D, 0, true, 4, 256, 8192), 1.0f);
+}
+
+// [gfx] shadow_scale: a shadow map's scale state (shadow_map_wanted's rules), one map through a session. Epoch e = the setting's count of changes.
+NXTEST(shadow_map_state_rules) {
+    using gpu::ShadowMapState;
+    {   // 1. raised and lowered by the setting; a lowering the setting asks for is not for good
+        ShadowMapState s;
+        CHECK_EQ(gpu::shadow_map_wanted(s, 1.0f, 2.0f, 2), 2.0f);
+        gpu::shadow_map_remade(s, 2.0f, false, true, 2);
+        CHECK_EQ(gpu::shadow_map_wanted(s, 2.0f, 1.0f, 3), 1.0f);
+        gpu::shadow_map_remade(s, 1.0f, false, true, 3);
+        CHECK_EQ(gpu::shadow_map_wanted(s, 1.0f, 4.0f, 4), 4.0f);
+    }
+    {   // 2. lowered by its pass (an unscaled colour target, a storage write): stays down, at every later pass and setting
+        ShadowMapState s;
+        gpu::shadow_map_remade(s, 2.0f, false, true, 2);
+        gpu::shadow_map_remade(s, 1.0f, true, true, 2);
+        CHECK_EQ(gpu::shadow_map_wanted(s, 1.0f, 2.0f, 2), 1.0f);   // the next pass: no raise, so no remake back and forth
+        CHECK_EQ(gpu::shadow_map_wanted(s, 1.0f, 4.0f, 3), 1.0f);   // a higher setting does not lift it either
+        ShadowMapState u;                                           // why every pass-forced call site (the storage-image one included)
+        gpu::shadow_map_remade(u, 2.0f, false, true, 2);            // passes forced: unforced, the next pass raises it again
+        gpu::shadow_map_remade(u, 1.0f, false, true, 2);
+        CHECK_EQ(gpu::shadow_map_wanted(u, 1.0f, 2.0f, 2), 2.0f);
+        ShadowMapState t;                                           // a pass at 2x caps a 4x map at 2x; a lower setting still applies
+        gpu::shadow_map_remade(t, 2.0f, true, true, 2);
+        CHECK_EQ(gpu::shadow_map_wanted(t, 2.0f, 4.0f, 2), 2.0f);
+        CHECK_EQ(gpu::shadow_map_wanted(t, 2.0f, 1.0f, 3), 1.0f);
+    }
+    {   // 3a. a failed upscale: frozen at its scale until the setting changes, then a lower setting applies (1x to free VRAM)
+        ShadowMapState s;
+        gpu::shadow_map_remade(s, 4.0f, false, false, 2);
+        CHECK(gpu::shadow_map_frozen(s, 2));
+        CHECK_EQ(gpu::shadow_map_wanted(s, 1.0f, 4.0f, 2), 1.0f);   // no new try at the next pass
+        CHECK(!gpu::shadow_map_frozen(s, 3));
+        CHECK_EQ(gpu::shadow_map_wanted(s, 1.0f, 2.0f, 3), 2.0f);   // the setting changed: one new try
+    }
+    {   // 3b. a failed lowering forced by the pass: no try per pass (tex_rescale asks shadow_map_frozen first), one per setting change
+        ShadowMapState s;
+        gpu::shadow_map_remade(s, 2.0f, false, true, 2);
+        gpu::shadow_map_remade(s, 1.0f, true, false, 2);
+        CHECK(gpu::shadow_map_frozen(s, 2));
+        CHECK_EQ(gpu::shadow_map_wanted(s, 2.0f, 2.0f, 2), 2.0f);
+        CHECK(!gpu::shadow_map_frozen(s, 3));
+        CHECK_EQ(gpu::shadow_map_wanted(s, 2.0f, 4.0f, 3), 1.0f);   // then the try goes to the pass's scale
+        gpu::shadow_map_remade(s, 1.0f, false, true, 3);
+        CHECK(!gpu::shadow_map_frozen(s, 3));
+        CHECK_EQ(gpu::shadow_map_wanted(s, 1.0f, 4.0f, 3), 1.0f);
+    }
+    {   // 3c. a failed lowering the setting asked for: also once per setting change
+        ShadowMapState s;
+        gpu::shadow_map_remade(s, 1.0f, false, false, 5);
+        CHECK_EQ(gpu::shadow_map_wanted(s, 4.0f, 1.0f, 5), 4.0f);
+        CHECK_EQ(gpu::shadow_map_wanted(s, 4.0f, 1.0f, 6), 1.0f);
+    }
+}
+
+// "Is scaling on" (render_scale()): the scene scale, else the output scale, else the shadow factor, else just off 1 for the ladder lock
+// or once shadow maps were scaled (after a live 2 -> 1, maps not yet redrawn are still 2x and their readers need the scale).
+NXTEST(render_scale_with_shadow_scale_and_ladder_lock) {
+    CHECK_EQ(gpu::compute_render_scale(1.0f, 1.0f, 1, false, false), 1.0f);                  // nothing scales
+    CHECK_EQ(gpu::compute_render_scale(1.0f, 1.0f, 1, false, true), 1.0001f);                // only the rungs
+    CHECK_EQ(gpu::compute_render_scale(1.0f, 1.0f, 2, true, false), 2.0f);                   // only the shadow maps
+    CHECK_EQ(gpu::compute_render_scale(1.0f, 1.0f, 1, true, false), 1.0001f);                // shadow_scale back to 1: still on
+    CHECK_EQ(gpu::compute_render_scale(1.0f, 1.0f, 4, true, true), 4.0f);                    // both: on either way
+    CHECK_EQ(gpu::compute_render_scale(1.5f, 1.0f, 4, true, true), 1.5f);                    // the scene scale first
+    CHECK_EQ(gpu::compute_render_scale(1.0f, 2.0f, 2, true, true), 2.0f);                    // then the output scale
+}
+
 NXTEST(locked_scene_alignment_keeps_half_sizes_exact) {
     constexpr int target = NVN_TEXTURE_TARGET_2D;
     auto sc = [&](int w, int h, bool align, bool lock = true, int min_w = 0) {
