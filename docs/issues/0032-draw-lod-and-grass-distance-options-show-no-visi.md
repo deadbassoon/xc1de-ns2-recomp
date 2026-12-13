@@ -2,11 +2,11 @@
 id: 0032
 title: Draw, LOD and grass distance options show no visible change
 type: bug
-status: triaged
+status: in-progress
 severity: S2
 area: gfx
 found_in: next@bf09733
-branch:
+branch: feature/map-distances-visible
 plan:
 reports: []
 soak:
@@ -59,3 +59,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-13 09:05: new
 - 2026-12-13 09:06: status new -> triaged
+- 2026-12-13 09:07: status triaged -> in-progress; branch  -> feature/map-distances-visible
