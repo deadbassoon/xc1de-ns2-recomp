@@ -47,6 +47,12 @@ dot-source whatever `XC1DE_ENV` points at). The script has fixed install locatio
 
 Details and the shader steps are in [BUILD.md](BUILD.md).
 
+The player's Set up (`tools/setup/xc1de_setup.py`) compiles the lifted game code for the processor it runs on
+(zig's native name, e.g. `-mcpu=znver4`); a processor without FMA3 gets the portable compat set. It is part of the
+link hash, so changing it rebuilds `xc1de_boot.exe` once, and an install copied to another PC is rebuilt there.
+`XC1DE_ZIG_CPU` = `native` | `variant` (the two portable sets, the old
+behaviour) | a zig CPU name overrides it.
+
 ## 4. Data layout (read-only, never committed)
 
 | path | what |
