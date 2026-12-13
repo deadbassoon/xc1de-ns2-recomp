@@ -104,7 +104,7 @@ ui_probe, fx_arena_probe and fps_load_trace are not carried yet (issue 0029).
 2. F1: the Graphics tab lists the game's options (draw / LOD / grass distance, AO, SSR, bloom ...); change one, Apply & Save,
    restart: it is kept. A value set in nxrt.ini that no row offers (e.g. `draw_distance = 2.5`) survives saving another option.
 3. F1 with Debug mode on: F3 shows the dev panel strip at the right edge; F6 flips its pinned row; F10 at 120 fps turns the menu
-   interpolation off and on (log `ui lerp: F10 -> OFF/ON`). Debug mode off: F3 / F9 / F10 do nothing.
+   interpolation off and on (log `ui lerp: F10 -> OFF/ON`). Debug mode off: F3 / F9 / F10 do nothing. (Known: F10 also toggles the FPS counter, and clicks/typing in the strip reach the game: issue 0030, not a 0028 regression.)
 4. 120 fps with the display at 120 Hz: Colony 9 runs at ~116 fps, menus slide smoothly, a film plays without flicker, a save loads
    and an area change does not crash.
 5. A mod with its own `romfs/monolib/shader/lib_nx.ini`: with a graphics option set (e.g. bloom off) the log says the overrides are
