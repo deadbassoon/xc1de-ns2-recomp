@@ -24,6 +24,14 @@ inline const RenderQualityMode* render_quality_mode(const char* key) {
     return nullptr;
 }
 
+// Whether the dynamic-resolution ladder is held at its top rung: false when the game module sizes the 3D pass itself; else a known
+// mode locks unless it is `console` (names match exactly, case-sensitively); an unset or unknown value follows lock_render_size.
+inline bool render_quality_locks_ladder(const char* key, bool lock_render_size, bool game_handles) {
+    if (game_handles) return false;
+    const RenderQualityMode* m = render_quality_mode(key);
+    return m ? m->share > 0.0 : lock_render_size;
+}
+
 // The scales a mode implies at output height out_h. False for the console mode (no scaling, no lock).
 inline bool render_quality_scales(const RenderQualityMode& m, int out_h, double* scene, double* out) {
     if (m.share <= 0.0 || out_h <= 0) return false;

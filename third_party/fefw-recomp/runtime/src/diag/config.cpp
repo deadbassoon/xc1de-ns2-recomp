@@ -110,7 +110,7 @@ constexpr const char* kDebugKeys[][2] = {
     {"prof", "sample_offsets"}, {"prof", "sample_window_s"}, {"prof", "gpu_passes"},
     {"kernel", "wait_stats"}, {"kernel", "thread_log"}, {"kernel", "occupancy"}, {"sched", "place_log"},
     {"diag", "soak_csv"}, {"diag", "soak_interval_s"}, {"hle", "trace"}, {"hle", "trace_limit"},
-    {"dlss", "dump_every"}, {"dlss", "dump_max"}, {"dlss", "verbose"}, {"dlss", "frame_gen_dump_every"}, {"dlss", "hot_file"},
+    {"xc1de", "trace_dynres"}, {"dlss", "dump_every"}, {"dlss", "dump_max"}, {"dlss", "verbose"}, {"dlss", "frame_gen_dump_every"}, {"dlss", "hot_file"},
     {"latency", "log_timings"}, {"latency", "ab_toggle_s"}, {"time", "log_every"}, {"time", "csv"},
     {"gfx", "validation"}, {"gfx", "screenshot"}, {"gfx", "screenshot_frame"}, {"gfx", "log_fps"},
     {"audio", "wav_dump"}, {"audio", "stats_interval"}, {"media", "movie_log"}, {"menu", "debug_nav"},
