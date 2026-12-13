@@ -2,11 +2,11 @@
 id: 0035
 title: Game leaves its top resolution step on PC; dynamic_res=off settles at 87.5%
 type: bug
-status: triaged
+status: in-progress
 severity: S2
 area: graphics
 found_in: next@bf09733
-branch:
+branch: feature/render-hold
 plan:
 reports: []
 soak:
@@ -75,3 +75,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-13 10:57: new
 - 2026-12-13 10:58: status new -> triaged
+- 2026-12-13 10:58: status triaged -> in-progress; branch  -> feature/render-hold
