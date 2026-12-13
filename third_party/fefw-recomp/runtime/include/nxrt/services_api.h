@@ -20,6 +20,11 @@ uint32_t account_save_size(uint64_t uid_hi, uint64_t uid_lo, int64_t* size, int6
 // `path` is the path inside the save ("/bf2savefile.sav"). One hook at a time; nullptr removes it.
 using SaveIoHook = void (*)(const char* path, int64_t offset, uint8_t* data, uint64_t size, bool write);
 void set_save_io_hook(SaveIoHook hook);
+// A host folder laid over the game's RomFS (fs_romfs.cpp) by the same rule as a mod in [fs] mods: a file there replaces the game's file of
+// the same path. Generated layers go on top of every mod, in the order they were added, and apply whether or not [fs] mods exists. For
+// files a game module writes at start from the player's own copy (no game bytes in the repository). The RomFS image is built when the guest
+// first mounts it, so call this before the guest runs; a later call is logged and ignored. `name` is the layer's name in the log.
+void add_romfs_overlay(const std::string& host_dir, const std::string& name);
 }  // namespace fsapi
 
 // ---- fs (fs.cpp): the last file the calling thread read, so a texture can be named after its resource (debug, HANDOVER 87) -------

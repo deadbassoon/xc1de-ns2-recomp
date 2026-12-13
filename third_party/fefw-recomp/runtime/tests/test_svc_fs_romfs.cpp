@@ -24,6 +24,7 @@
 
 #include "../src/services/fs_romfs.h"
 #include "nxrt/config.h"
+#include "nxrt/services_api.h"
 #include "test_framework.h"
 
 NXTEST_GROUP(svc_fs_romfs)
@@ -493,6 +494,52 @@ NXTEST(romfs_builds_from_long_unprefixed_game_and_mod_paths) {
     RomfsImage img;
     REQUIRE(build_from(u8path(romfs_path), img));
     check_tree(img, {{"/base.bin", false, base}, {"/overlay.bin", false, overlay}});
+}
+
+// fsapi::add_romfs_overlay: a generated layer goes over the game's RomFS above every mod, also without a mods folder, and never over
+// another image (an add-on pack). A layer registered after the game's image was built is ignored.
+NXTEST(romfs_generated_layer_over_game_and_mods) {
+    TempTree t;
+    const std::vector<uint8_t> base_a = pattern(16, 31), base_b = pattern(24, 32), mod_a = pattern(40, 33), mod_m = pattern(8, 34),
+                               gen_a = pattern(48, 35), gen_c = pattern(12, 36), late = pattern(4, 37), pack = pattern(20, 38);
+    write_host(t.root, {{"/game/romfs/a.bin", false, base_a},
+                        {"/game/romfs/sub/b.bin", false, base_b},
+                        {"/mods/Patch/romfs/a.bin", false, mod_a},
+                        {"/mods/Patch/romfs/m.bin", false, mod_m},
+                        {"/gen/a.bin", false, gen_a},
+                        {"/gen/sub/c.bin", false, gen_c},
+                        {"/late/z.bin", false, late},
+                        {"/pack/p.bin", false, pack}});
+    struct Guard {
+        ~Guard() {
+            nxrt::config_clear();
+            nxrt::services::fs::clear_generated_layers();
+        }
+    } g;
+    nxrt::services::fs::clear_generated_layers();
+    const std::string rom = utf8(join(t.root, "/game/romfs")), mods = utf8(join(t.root, "/mods"));
+    nxrt::config_set("fs", "romfs", rom.c_str());
+    nxrt::config_set("fs", "mods", mods.c_str());
+    nxrt::services::fsapi::add_romfs_overlay(utf8(join(t.root, "/gen")), "test");
+    nxrt::services::fsapi::add_romfs_overlay(utf8(join(t.root, "/missing")), "missing");   // logged and skipped
+
+    {
+        RomfsImage img;   // an add-on pack: neither mods nor generated layers
+        REQUIRE(build_from(join(t.root, "/pack"), img));
+        check_tree(img, {{"/p.bin", false, pack}});
+    }
+    {
+        RomfsImage img;   // the game: the mod replaces a.bin and adds m.bin, the layer replaces a.bin again and adds sub/c.bin
+        REQUIRE(build_from(u8path(rom), img));
+        check_tree(img, {{"/a.bin", false, gen_a}, {"/sub/b.bin", false, base_b}, {"/m.bin", false, mod_m}, {"/sub/c.bin", false, gen_c}});
+    }
+    nxrt::services::fsapi::add_romfs_overlay(utf8(join(t.root, "/late")), "late");   // after the game's image: ignored
+    nxrt::config_set("fs", "mods", utf8(join(t.root, "/no-mods")).c_str());          // no mods folder: the layer still applies
+    {
+        RomfsImage img;
+        REQUIRE(build_from(u8path(rom), img));
+        check_tree(img, {{"/a.bin", false, gen_a}, {"/sub/b.bin", false, base_b}, {"/sub/c.bin", false, gen_c}});
+    }
 }
 
 NXTEST(romfs_nested_tree_every_file_found) {

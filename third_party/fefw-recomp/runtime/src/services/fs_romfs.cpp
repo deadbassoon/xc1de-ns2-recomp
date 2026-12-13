@@ -27,9 +27,28 @@
 #include "nxrt/diag.h"
 #include "nxrt/log.h"
 #include "nxrt/nup.h"
+#include "nxrt/services_api.h"
 #include "nxrt/write_watch.h"
 
 namespace nxrt::services::fs {
+namespace {
+
+// Generated RomFS layers (fsapi::add_romfs_overlay): folders a game module writes at start, laid over the game's RomFS above every mod.
+struct GeneratedLayer {
+    std::string dir, name;
+};
+std::mutex g_generated_mu;
+std::vector<GeneratedLayer> g_generated_layers;
+bool g_game_romfs_built = false;   // under g_generated_mu: the game's image has been laid out, later layers cannot apply
+
+}  // namespace
+
+void clear_generated_layers() {
+    std::lock_guard<std::mutex> lk(g_generated_mu);
+    g_generated_layers.clear();
+    g_game_romfs_built = false;
+}
+
 namespace {
 
 constexpr uint32_t kNone = 0xFFFFFFFFu;     // "no entry" in every link field
@@ -588,18 +607,53 @@ bool compose_arh_layers(const std::wstring& vanilla_arh, uint64_t ard_real_size,
     return true;
 }
 
-ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs) {
-    ModsResult out;
-    // Every RomFS image is built here, the add-on packs included. A mod lays files over the *game's* romfs; overlaying
-    // a pack's image as well would put the same file in seven storages and report it as 'added' six times.
+// Every RomFS image is built through make_layout, the add-on packs included. A mod lays files over the *game's* romfs;
+// overlaying a pack's image as well would put the same file in seven storages and report it as 'added' six times.
+bool is_game_romfs(const std::filesystem::path& host_abs) {
+    std::wstring path;
+    if (!to_wide(config_get_str("fs", "romfs", "game/romfs"), path)) return false;
+    std::error_code e;
+    const auto want = absolute_host_path(path, e);
+    if (e) return false;
+    return std::filesystem::equivalent(want, host_abs, e) && !e;
+}
+
+// The layers fsapi::add_romfs_overlay registered, on top of the mods (the last writer wins).
+void apply_generated_layers(Node& root, ModsResult& out) {
+    std::vector<GeneratedLayer> layers;
     {
-        std::wstring path;
-        if (!to_wide(config_get_str("fs", "romfs", "game/romfs"), path)) return {};
-        std::error_code e;
-        const auto want = absolute_host_path(path, e);
-        if (e) return {};
-        if (!std::filesystem::equivalent(want, host_abs, e) || e) return {};
+        std::lock_guard<std::mutex> lk(g_generated_mu);
+        g_game_romfs_built = true;
+        layers = g_generated_layers;
     }
+    for (const GeneratedLayer& g : layers) {
+        std::wstring wdir;
+        std::error_code ec;
+        std::filesystem::path dir;
+        if (to_wide(g.dir, wdir)) dir = absolute_host_path(wdir, ec);
+        if (dir.empty() || ec || !std::filesystem::is_directory(dir, ec)) {
+            NXLOG_W("mods", "generated layer %s: no folder at %s: skipped", g.name.c_str(), g.dir.c_str());
+            continue;
+        }
+        ModStats st;
+        st.name = g.name;
+        overlay_dir(root, dir, st, &out.loose);
+        NXLOG_I("mods", "generated layer %s: %u file(s), %u replaced, %u added", g.name.c_str(), st.files, st.replaced, st.added);
+    }
+}
+
+ModsResult apply_user_mods(Node& root);
+
+ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs) {
+    if (!is_game_romfs(host_abs)) return {};
+    ModsResult out = apply_user_mods(root);
+    apply_generated_layers(root, out);
+    return out;
+}
+
+// The mods of [fs] mods, if the folder exists.
+ModsResult apply_user_mods(Node& root) {
+    ModsResult out;
     const std::string dir_s = config_get_str("fs", "mods", "mods");
     if (dir_s.empty()) return {};
     std::wstring mods_path;
@@ -1568,3 +1622,17 @@ bool RomfsImage::file_extent(const std::string& path, uint64_t* offset, uint64_t
 }
 
 }  // namespace nxrt::services::fs
+
+namespace nxrt::services::fsapi {
+
+void add_romfs_overlay(const std::string& host_dir, const std::string& name) {
+    std::lock_guard<std::mutex> lk(fs::g_generated_mu);
+    if (fs::g_game_romfs_built) {
+        NXLOG_W("mods", "generated layer %s (%s) came after the RomFS was built: ignored", name.c_str(), host_dir.c_str());
+        return;
+    }
+    fs::g_generated_layers.push_back({host_dir, name});
+    NXLOG_I("mods", "generated layer %s registered: %s", name.c_str(), host_dir.c_str());
+}
+
+}  // namespace nxrt::services::fsapi
