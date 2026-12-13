@@ -332,7 +332,7 @@ void force(const char* name, nxrt::HleFn fn) {
 }
 }  // namespace
 
-// Called from xc1de_boot.cpp after the modules are registered (XC1DE_301_OPUS=1).
+// Called from boot.cpp after the modules are registered (XC1DE_301_OPUS=1).
 extern "C" void xc1de_opus301_install() {
     force("_ZN2nn5codec43GetHardwareOpusDecoderManagerWorkBufferSizeEiiNS_8TimeSpanEii", hle_mgr_work_size);
     force("_ZN2nn5codec36InitializeHardwareOpusDecoderManagerEPNS0_30HardwareOpusDecoderManagerTypeEPNS_2os15SystemEventTypeEiiNS_8TimeSpanEiiPvm", hle_mgr_init);

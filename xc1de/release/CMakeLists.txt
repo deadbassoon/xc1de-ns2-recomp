@@ -17,7 +17,7 @@ if(NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
 endif()
 
 get_filename_component(XC1DE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
-# The build stamp the runtime logs (xc1de/src/xc1de_boot.cpp): the nearest tag plus the commit, so a player's log says
+# The build stamp the runtime logs (xc1de/src/boot.cpp): the nearest tag plus the commit, so a player's log says
 # which build ran. Outside a git checkout (a source tarball) it says "unknown" rather than a stale literal.
 if(NOT DEFINED XC1DE_BUILD_STAMP)
     execute_process(COMMAND git -C "${XC1DE_ROOT}" describe --tags --always --dirty
@@ -60,16 +60,20 @@ endif()
 message(STATUS "nxrt: libvorbis ${NXRT_VORBIS_LIB} (movie audio)")
 
 add_library(xc1de_rt SHARED
-    "${XC1DE_ROOT}/xc1de/src/xc1de_boot.cpp"
+    "${XC1DE_ROOT}/xc1de/src/boot.cpp"
+    "${XC1DE_ROOT}/xc1de/src/features/debug_keys.cpp"
+    "${XC1DE_ROOT}/xc1de/src/features/input.cpp"
+    "${XC1DE_ROOT}/xc1de/src/features/shader_prepare.cpp"
     "${XC1DE_ROOT}/xc1de/src/opus301.cpp"
     "${XC1DE_ROOT}/xc1de/src/audio301.cpp"
     src/xc1de_rt.def)
 target_include_directories(xc1de_rt PRIVATE
+    "${XC1DE_ROOT}/xc1de/src"   # common.h, features/*.h
     "${NXRT_RECOMP_INCLUDE}"
     "${FEFW}/runtime/include"
     "${FEFW}/runtime/games"
-    # play_types.h (the binding engine's vocabulary) lives beside the play sources, not in include/: xc1de_boot.cpp
-    # registers the game's factory bindings, so it needs this one directory.
+    # play_types.h (the binding engine's vocabulary) lives beside the play sources, not in include/: boot.cpp and
+    # features/input.cpp register the game's factory bindings, so it needs this one directory.
     "${FEFW}/runtime/src/gfx/play"
     "${GFX}/_deps/volk-src"
     "${GFX}/_deps/vulkan_headers-src/include"

@@ -19,7 +19,7 @@ this project applies to the lifter (Switch 2 instruction families, the game prof
 Hook sites are listed in `xc1de/sites/`.
 
 The lifted C++ is compiled and linked with the bundled Zig into `xc1de_boot.exe`, a small stub that imports
-`xc1de_rt.dll`. Game-specific boot glue is `xc1de/src/xc1de_boot.cpp`; the Opus and audio hooks are
+`xc1de_rt.dll`. Game-specific boot glue is `xc1de/src/boot.cpp`, with one module per feature in `xc1de/src/features/`; the Opus and audio hooks are
 `opus301.cpp` and `audio301.cpp` (the `301` in these names is a historical suffix).
 
 ## The runtime

@@ -1,6 +1,6 @@
 # Hook sites
 
-The addresses the lifter turns into hooks, so that the `hook_add_entry` calls in `xc1de/src/xc1de_boot.cpp` have
+The addresses the lifter turns into hooks, so that the `hook_add_entry` calls in `xc1de/src` (`boot.cpp`, `features/`) have
 somewhere to fire. One file per module.
 
 | file | what it carries |
@@ -16,7 +16,7 @@ somewhere to fire. One file per module.
 1. `xc1de/build/sites-<module>.txt`: yours, if you made one; it wins, so local experiments never touch this folder;
 2. `xc1de/sites/sites-<module>.txt`: this folder.
 
-Without `--sites` the lifter emits no `nx_hook_entry` at all, and every hook in `xc1de_boot.cpp` silently does
+Without `--sites` the lifter emits no `nx_hook_entry` at all, and every hook in `xc1de/src` silently does
 nothing, which is why these files ship with the repository instead of living in the git-ignored build tree. After
 editing one, delete `<lift>\<module>\.base` or the lift is not redone.
 

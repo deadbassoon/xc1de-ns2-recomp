@@ -7,7 +7,7 @@
 entryhook 7500170030   # nn::os::detail::ThreadManagerImplByHorizon ctor: reads the boot parameter block's thread handle
 entryhook 750016dcc0   # nn::os::detail::VammManager::AllocateAddressRegion: initialize the manager before the first use
 
-# XC1 DE bring-up: nn::fs path and mount functions, traced by xc1de_boot.cpp (XC1DE_FS_TRACE=1).
+# XC1 DE bring-up: nn::fs path and mount functions, traced by xc1de/src/boot.cpp (XC1DE_FS_TRACE=1).
 entryhook 75000ca1c0   # nn::fs::GetEntryType
 entryhook 75000ca680   # nn::fs::OpenFile
 entryhook 75000ca8c0   # nn::fs::OpenFile
@@ -35,4 +35,4 @@ entryhook 7500100280   # nn::fs::MountHost
 #  - Every line is an address the lifter turns into a hook; no game bytes are here.
 #  - ASCII only: the lifter reads this file with the locale encoding, and a non-ASCII byte breaks the lift.
 #  - Add your own with "entryhook <address>" (called on entry) or "midhook <address>" (called mid-function).
-#    Use tools\analysis\symat.py to name an address, and xc1de_boot.cpp's hook_add_entry to act on it.
+#    Use tools\analysis\symat.py to name an address, and boot.cpp's hook_add_entry to act on it.
