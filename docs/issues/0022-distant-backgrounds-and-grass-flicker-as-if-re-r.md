@@ -60,3 +60,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-11 15:41: new
+- 2026-12-13: the user, on next @ bf09733: still present; must be understood before the upstream PRs are offered.
