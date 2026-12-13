@@ -60,9 +60,11 @@ Not a broken hook: the data path works, the options promise more than they can s
 - draw_distance / lod_distance: scale only the per-prop LOD tables of `/seamwork/inst/out/*.te` (gfx_ns2.cpp:1127 `scale_prop_lods`). In Colony 9 those props either already reach 2000-90000 units or are small clutter, and the far scenery is terrain / map models the hook does not touch [measured, findings 2-3]. So on most maps the option has no visible effect.
 
 ## Fix
-Proposal for xc1de-feature (the user decides 2 vs drop):
+Proposal for xc1de-feature. DECISION (the user, 2026-12-13): options that do not visibly apply are dropped, per this
+investigation: draw_distance and lod_distance are removed (code, keys, F1, launcher); grass_distance stays, applies live, and is
+listed in F1 Advanced graphics only after the user has seen it work (kGfxVerified stays false until then).
 1. Make grass_distance apply live: keep the foliage chunk's buffer address and grid record offsets from `chunk_hook` (gfx_ns2.cpp:1212) per loaded map, and on an F1 / config change rewrite the radii (and layer distances) from the saved console values times the new factor (same cap as `scale_foliage`). Finding 4 says the per-frame code reads them from that buffer. Check first (debug run) that a live change rebuilds the cells (the group may need its last cell reset to -10000, as 0x6a3b10 does, to rebuild at once) and that the fx_arena gate (gfx_ns2.cpp:1218) still holds.
-2. draw_distance / lod_distance: either drop them from F1 and the launcher (keep the keys, default 1) or rename/describe them as "small object distance" with an honest description. Extending them to terrain / MapLowModel / MapChildModel cull_distance is new reverse engineering (its own issue).
+2. draw_distance / lod_distance: DROPPED (the user's decision): remove their hooks, config keys (keys.tsv, key-docs), F1 entries and launcher fields. Extending them to terrain / MapLowModel / MapChildModel cull_distance is new reverse engineering (its own issue).
 3. Probe for finding 5 (and 0022), debug key `[xc1de] grass_probe` (kDebugKeys): an entry hook on fn 0x6a2fc0 / 0x6a3ba0 / 0x6a46e0 (sites-main.txt, re-lift) that counts calls returning 0 with `[grp+0x80]` and the group's last cell = -10000 (pool exhausted), and logs once a second: per group radius, cell, returns 0 count. If x4 shows nonzero counts, size the pool or cap the radius below exhaustion.
 4. Text: the F1 description should say the value applies at the next area load (or live, after 1) and what it covers.
 
@@ -84,3 +86,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-13 09:06: status new -> triaged
 - 2026-12-13 09:07: status triaged -> in-progress; branch  -> feature/map-distances-visible
 - 2026-12-13 10:45: investigated (xc1de-investigator): grass works but the visible change is small; draw/LOD has no visible effect in Colony 9 (data); proposal: live grass apply, drop or redescribe draw/LOD, grass pool probe (possible link to 0022)
+- 2026-12-13 13:09: status in-progress -> in-progress; branch feature/map-distances-visible -> feature/map-distances-visible
