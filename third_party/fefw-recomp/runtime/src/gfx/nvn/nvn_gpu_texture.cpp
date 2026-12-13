@@ -1699,10 +1699,10 @@ TexGpu* tex_gpu_scaled(Texture* t, float scale) { return tex_or_null(t, scale); 
 // Not 1 while any target scales (the scene set or, with [gfx] output_scale, only the output side): the callers ask "is scaling on".
 bool ladder_lock_active() {
     static const bool on = [] {
-        if (nxrt::gfx::tuning().game_handles_render_quality.load(std::memory_order_relaxed)) return false;   // native_res: the game module sizes the 3D pass
-        const nxrt::RenderQualityMode* m = nxrt::render_quality_mode(nxrt::config_get_str("upscale", "render_quality", "").c_str());
-        const bool lock = m ? m->share > 0.0 : nxrt::config_get_bool("upscale", "lock_render_size", true);   // "console" is the dynamic resolution on purpose
-        NXLOG_I(kTag, "dynamic-resolution lock %s (%s)", lock ? "on" : "off", m ? "[upscale] render_quality" : "[upscale] lock_render_size");
+        const std::string rq = nxrt::config_get_str("upscale", "render_quality", "");
+        const bool game = nxrt::gfx::tuning().game_handles_render_quality.load(std::memory_order_relaxed);   // native_res: the game module sizes the 3D pass
+        const bool lock = nxrt::render_quality_locks_ladder(rq.c_str(), nxrt::config_get_bool("upscale", "lock_render_size", true), game);
+        NXLOG_I(kTag, "dynamic-resolution lock %s (%s)", lock ? "on" : "off", nxrt::render_quality_mode(rq.c_str()) ? "[upscale] render_quality" : "[upscale] lock_render_size");
         return lock;
     }();
     return on;
