@@ -1129,10 +1129,6 @@ inline bool guest_read(uint64_t a, void *out, size_t n) {
     SIZE_T got = 0;
     return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<LPCVOID>(a), out, n, &got) && got == n;
 }
-inline bool guest_write(uint64_t a, const void *in, size_t n) {
-    SIZE_T put = 0;
-    return WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<LPVOID>(a), in, n, &put) && put == n;
-}
 
 inline uint32_t chunk_u32(const uint8_t *d, uint64_t o) { uint32_t v; std::memcpy(&v, d + o, 4); return v; }
 inline float chunk_f32(const uint8_t *d, uint64_t o) { float v; std::memcpy(&v, d + o, 4); return v; }
@@ -1191,7 +1187,7 @@ struct FoliageChunk {
     float factor = 1.f;
     std::string name;
 };
-inline std::mutex g_fol_mu;                   // g_fol; held across a foliage chunk's decompression
+inline std::mutex g_fol_mu;                   // g_fol (never held across a chunk's decompression)
 inline std::vector<FoliageChunk> g_fol;       // the latest few (a map has one)
 inline std::atomic<int> g_fol_count{0};
 
@@ -1210,18 +1206,29 @@ inline bool grass_fine_cells(const FoliageChunk &c, uint64_t i, float r, int bia
 }
 
 // Writes factor f into the chunk. live: a group whose cell function would change stays on its side of the line (*held counts them),
-// and the buffer is written through guest_write (false: it went away meanwhile).
+// and each value is written by compare-and-swap against the value this chunk is known to hold (false: the buffer is not ours any
+// more; the first mismatch stops the writing). An area unload on a loader thread can free the buffer and reuse it at any moment, and
+// no snapshot check can close that window; the CAS does: the write only lands where the 4 bytes still are exactly the float we
+// wrote (or the console's). A reused buffer holding the same float bits at the same offset is the only miss, and the swap then
+// writes a grass distance over an equal float. The pages themselves can be unmapped by then, so each swap is preceded by a mapped check (the gap left is a few instructions).
 inline bool foliage_write(FoliageChunk &c, float f, bool live, int *layers_changed, int *groups_changed, int *held) {
     auto *d = reinterpret_cast<uint8_t *>(c.dest);
     bool ok = true;
-    const auto put = [&](uint64_t o, float v) {
-        if (live) ok = guest_write(c.dest + o, &v, 4) && ok;
-        else chunk_put(d, o, v);
+    const auto put = [&](uint64_t o, float expect, float v) {
+        if (!ok) return false;
+        if (!live) return chunk_put(d, o, v), true;
+        static_assert(sizeof(float) == sizeof(LONG), "");
+        LONG e, n;
+        std::memcpy(&e, &expect, 4), std::memcpy(&n, &v, 4);
+        auto *p = reinterpret_cast<volatile LONG *>(c.dest + o);
+        // The area may be gone altogether (the pages unmapped: a plain write would fault, seen in the field_0032 run): check, then swap.
+        if (reinterpret_cast<uintptr_t>(p) % 4 || !nxrt::mem::is_mapped(c.dest + o, 4) || InterlockedCompareExchange(p, n, e) != e) ok = false;
+        return ok;
     };
     const int bias = live ? grass_level_bias() : 0;
     for (uint64_t i = 0; i < c.lay.layers; ++i) {
         const float v = grass_layer(c.layer0[i], f);
-        if (v != c.layer_now[i]) put(c.lay.t + 0x20 + 0x18 * i + 0xc, v), c.layer_now[i] = v, ++*layers_changed;
+        if (v != c.layer_now[i] && put(c.lay.t + 0x20 + 0x18 * i + 0xc, c.layer_now[i], v)) c.layer_now[i] = v, ++*layers_changed;
     }
     for (uint64_t i = 0; i < c.lay.groups; ++i) {
         float r = grass_radius(c.radius0[i], f);
@@ -1230,24 +1237,10 @@ inline bool foliage_write(FoliageChunk &c, float f, bool live, int *layers_chang
             r = cur >= kGrassFineRadius ? kGrassFineRadius : std::nextafter(kGrassFineRadius, 0.f);
             ++*held;
         }
-        if (r != cur) put(c.lay.recs + 12 * i + 8, r), c.radius_now[i] = r, ++*groups_changed;
+        if (r != cur && put(c.lay.recs + 12 * i + 8, cur, r)) c.radius_now[i] = r, ++*groups_changed;
     }
-    c.factor = f;
+    if (ok) c.factor = f;
     return ok;
-}
-
-// Still the buffer of that chunk, as written last (not unloaded, nothing else decompressed or written into it)?
-inline bool foliage_intact(const FoliageChunk &c) {
-    std::vector<uint8_t> copy(static_cast<size_t>(c.size));
-    if (!guest_read(c.dest, copy.data(), copy.size())) return false;
-    const uint8_t *d = copy.data();
-    FoliageLayout l;
-    if (!foliage_layout(d, c.size, &l) || !(l == c.lay)) return false;
-    for (uint64_t i = 0; i < c.lay.layers; ++i)
-        if (chunk_f32(d, c.lay.t + 0x20 + 0x18 * i + 0xc) != c.layer_now[i]) return false;
-    for (uint64_t i = 0; i < c.lay.groups; ++i)
-        if (chunk_f32(d, c.lay.recs + 12 * i + 8) != c.radius_now[i]) return false;
-    return true;
 }
 
 // Drops the chunks overlapping [a, a + n) (another chunk is about to be decompressed there). g_fol_mu held.
@@ -1279,28 +1272,23 @@ inline void foliage_record(uint64_t dest, uint64_t size, const FoliageLayout &la
 
 // Rewrites every loaded foliage chunk to the setting (any thread; the watcher and the F1 page).
 inline void grass_apply_live() {
-    bool held_arena = false;
     const float want = grass_setting();
-    const float f = grass_allowed(want, &held_arena);
+    const bool enlarged = xc1de_fx_arena::enlarged();
     static float told_arena = 1.f;
     std::lock_guard<std::mutex> lk(g_fol_mu);
-    if (held_arena && told_arena != want && !g_fol.empty()) {
-        told_arena = want;
-        NXLOG_W("xc1de", "graphics: grass: x%.2g waits for the enlarged effect arena (issue 0026): the console's until it is in place",
-                static_cast<double>(want));
-    }
     for (auto it = g_fol.begin(); it != g_fol.end();) {
-        if (it->factor == f) { ++it; continue; }
-        if (!foliage_intact(*it)) {
-            NXLOG_I("xc1de", "graphics: grass: %s at 0x%llx is no longer loaded: left alone", it->name.c_str(),
-                    static_cast<unsigned long long>(it->dest));
-            it = g_fol.erase(it);
-            continue;
+        // fx_arena.cpp rule 5: grass once raised stays raised. Without the enlarged arena a chunk keeps what it has; only a raise waits.
+        const float f = (want > it->factor && !enlarged) ? it->factor : want;
+        if (want > it->factor && !enlarged && told_arena != want) {
+            told_arena = want;
+            NXLOG_W("xc1de", "graphics: grass: x%.2g waits for the enlarged effect arena (issue 0026): the console's until it is in place",
+                    static_cast<double>(want));
         }
+        if (it->factor == f) { ++it; continue; }
         const float from = it->factor;
         int lc = 0, gc = 0, held = 0;
         if (!foliage_write(*it, f, true, &lc, &gc, &held)) {
-            NXLOG_W("xc1de", "graphics: grass: %s at 0x%llx went away while it was written: dropped", it->name.c_str(),
+            NXLOG_I("xc1de", "graphics: grass: %s at 0x%llx is no longer loaded (its values changed): left alone", it->name.c_str(),
                     static_cast<unsigned long long>(it->dest));
             it = g_fol.erase(it);
             continue;
@@ -1345,16 +1333,23 @@ inline int chunk_hook(::Ctx *c, uint64_t, void *) {
         if (told.fetch_add(1) < 5)
             NXLOG_W("xc1de", "graphics: grass: %s keeps the console's grass until the enlarged effect arena is in place (issue 0026)", name);
     }
-    std::lock_guard<std::mutex> lk(g_fol_mu);
-    foliage_forget(dest, size);
+    {
+        std::lock_guard<std::mutex> lk(g_fol_mu);
+        foliage_forget(dest, size);
+    }
     t_in_chunk = true;
-    fn(c);   // the whole function: the registers are left as its return leaves them
+    fn(c);   // the whole function: the registers are left as its return leaves them (not under g_fol_mu: it decompresses)
     t_in_chunk = false;
     if (static_cast<uint32_t>(c->x[0]) != 0) return 1;   // it failed: nothing to scale
+    // Fast path: the console's setting and no way to raise it later (the enlarged arena is not armed): nothing to record.
+    if (f == 1.f && grass_setting() == 1.f && !xc1de_fx_arena::armed()) return 1;
     FoliageLayout lay;
     if (!foliage_layout(reinterpret_cast<const uint8_t *>(dest), size, &lay))
         NXLOG_W("xc1de", "graphics: grass: %s is not laid out as expected: left alone", name);
-    else foliage_record(dest, size, lay, name, f);
+    else {
+        std::lock_guard<std::mutex> lk(g_fol_mu);
+        foliage_record(dest, size, lay, name, f);
+    }
     return 1;   // done: the lifted function returns at once
 }
 
