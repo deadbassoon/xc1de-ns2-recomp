@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <string>
 
+#include "extras/dlss_mode.h"
 #include "extras/framegen.h"
 #include "extras/temporal.h"
 #include "nxrt/config.h"
@@ -176,25 +177,20 @@ public:
             preset_epoch_ = epoch;
             sl::DLSSMode m = sl::DLSSMode::eDLAA;
             Range rg{f.out.width, f.out.height, f.out.width, f.out.height};
-            const double r = static_cast<double>(f.out.width) / static_cast<double>(f.render.width);
-            if (!dlaa_ && r >= 1.01) {
-                static constexpr struct { sl::DLSSMode m; double scale; } kModes[] = {
-                    {sl::DLSSMode::eUltraQuality, 1.3}, {sl::DLSSMode::eMaxQuality, 1.5}, {sl::DLSSMode::eBalanced, 1.0 / 0.58},
-                    {sl::DLSSMode::eMaxPerformance, 2.0}, {sl::DLSSMode::eUltraPerformance, 3.0}};
-                double best = 1e9;
-                bool best_holds = false;
-                for (const auto& k : kModes) {
-                    Range kr;
-                    if (!range_for(s, k.m, f.out, &kr)) continue;
-                    const bool holds = in_range(kr, f.render);
-                    const double d = std::fabs(std::log(r / k.scale));
-                    if ((holds && !best_holds) || (holds == best_holds && d < best)) {
-                        best = d;
-                        best_holds = holds;
-                        m = k.m;
-                        rg = kr;
-                    }
-                }
+            static constexpr struct { sl::DLSSMode m; double scale; } kModes[] = {
+                {sl::DLSSMode::eUltraQuality, 1.3}, {sl::DLSSMode::eMaxQuality, 1.5}, {sl::DLSSMode::eBalanced, 1.0 / 0.58},
+                {sl::DLSSMode::eMaxPerformance, 2.0}, {sl::DLSSMode::eUltraPerformance, 3.0}};
+            constexpr int kN = static_cast<int>(sizeof kModes / sizeof kModes[0]);
+            dlss_mode::Candidate cand[kN];
+            const bool upscale = !dlaa_ && static_cast<double>(f.out.width) / static_cast<double>(f.render.width) >= 1.01;
+            for (int i = 0; upscale && i < kN; ++i) {
+                cand[i].scale = kModes[i].scale;
+                cand[i].ok = range_for(s, kModes[i].m, f.out, &cand[i].range);
+            }
+            const int pick = dlss_mode::pick(cand, kN, f.out.width, f.render.width, f.render.height, dlaa_);
+            if (pick >= 0) {
+                m = kModes[pick].m;
+                rg = cand[pick].range;
             }
             if ((m != last_mode_ || !same_out) && s.set_options(vp, options(m, f.out)) != sl::Result::eOk) return fail("slDLSSSetOptions");
             if (m != last_mode_ || !same_out)
@@ -244,12 +240,8 @@ public:
     }
 
 private:
-    struct Range {
-        uint32_t min_w = 0, min_h = 0, max_w = 0, max_h = 0;
-    };
-    static bool in_range(const Range& r, VkExtent2D e) {
-        return e.width >= r.min_w && e.height >= r.min_h && e.width <= r.max_w && e.height <= r.max_h && r.max_w;
-    }
+    using Range = dlss_mode::Range;
+    static bool in_range(const Range& r, VkExtent2D e) { return dlss_mode::in_range(r, e.width, e.height); }
     static sl::DLSSOptions options(sl::DLSSMode m, VkExtent2D out) {
         sl::DLSSOptions o;
         o.mode = m;
