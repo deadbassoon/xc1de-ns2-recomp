@@ -144,6 +144,19 @@ $py = Get-Command py -ErrorAction SilentlyContinue
 if ($py) { & $py.Source -3 $ct --check } else { & python $ct --check }
 if ($LASTEXITCODE -ne 0) { $fails.Add('config_table.py --check: the key registry and the code disagree (see its lines above; a new key: describe it in config/key-docs.tsv, then run py -3 tools/ci/config_table.py)') }
 
+# ---- 6. verified graphics options (issue 0033): the F1 page (kGfxVerified) and the launcher (UNVERIFIED) list the same options ----
+$gfxSrc = [System.IO.File]::ReadAllText((Join-Path $root 'xc1de\src\features\gfx_ns2.cpp'))
+$gfxBlock = [regex]::Match($gfxSrc, '(?s)kGfxVerified\[\] = \{(.*?)\};').Groups[1].Value
+$cppVerified = @([regex]::Matches($gfxBlock, '(?m)^\s*true,\s*//\s*(\w+)') | ForEach-Object { $_.Groups[1].Value })
+$cppAll = @([regex]::Matches($gfxBlock, '(?m)^\s*(?:true|false),\s*//\s*(\w+)') | ForEach-Object { $_.Groups[1].Value })
+$jsSrc = [System.IO.File]::ReadAllText((Join-Path $root 'launcher\src\pages\settings.js'))
+$jsUnver = @([regex]::Matches([regex]::Match($jsSrc, '(?s)const UNVERIFIED = \[(.*?)\]').Groups[1].Value, "'(\w+)'") | ForEach-Object { $_.Groups[1].Value })
+$jsVerified = @($cppAll | Where-Object { $jsUnver -notcontains $_ })
+if ($cppAll.Count -eq 0) { $fails.Add('gfx options: kGfxVerified not found in gfx_ns2.cpp') }
+elseif ((($cppVerified | Sort-Object) -join ',') -ne (($jsVerified | Sort-Object) -join ',')) {
+    $fails.Add("gfx options: F1 page lists [$($cppVerified -join ', ')] but the launcher lists [$($jsVerified -join ', ')]: keep kGfxVerified and UNVERIFIED in step")
+}
+
 foreach ($n in $notes) { Write-Host "note: $n" }
 if ($UpdateAllowlists) { Write-Host 'check: allowlists rewritten'; exit 0 }
 if ($fails.Count) {
