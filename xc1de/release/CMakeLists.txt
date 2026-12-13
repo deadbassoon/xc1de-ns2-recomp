@@ -64,6 +64,8 @@ add_library(xc1de_rt SHARED
     "${XC1DE_ROOT}/xc1de/src/features/debug_keys.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/film_slot.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/framerate.cpp"
+    "${XC1DE_ROOT}/xc1de/src/features/fx_arena.cpp"
+    "${XC1DE_ROOT}/xc1de/src/features/gfx_ns2.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/input.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/shader_prepare.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/ui_lerp.cpp"
@@ -108,3 +110,10 @@ option(NXRT_DLL_SYMBOLS "Link xc1de_rt.dll with a PDB for the crash dump's offse
 if(NXRT_DLL_SYMBOLS)
     target_link_options(xc1de_rt PRIVATE /DEBUG "/PDB:${CMAKE_CURRENT_BINARY_DIR}/xc1de_rt.pdb")
 endif()
+
+# No-game test of the effect arena's block pool rules (features/fx_arena_rules.h, header-only; no runtime, no game):
+#   cmake --build <build> --target xc1de_fx_arena_rules_test && ctest --test-dir <build> -R xc1de_fx_arena_rules
+add_executable(xc1de_fx_arena_rules_test EXCLUDE_FROM_ALL "${XC1DE_ROOT}/xc1de/tests/fx_arena_rules_test.cpp")
+target_include_directories(xc1de_fx_arena_rules_test PRIVATE "${XC1DE_ROOT}/xc1de/src")
+enable_testing()
+add_test(NAME xc1de_fx_arena_rules COMMAND xc1de_fx_arena_rules_test)

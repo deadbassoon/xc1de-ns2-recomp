@@ -13,7 +13,9 @@
 //   xc1de_boot --exefs DIR [--link host|rtld] [--max-seconds N] [--log FILE]
 //
 // The features live in features/, one module each with an install() this file calls: input (controls, live input,
-// XC1DE_PRESS / XC1DE_ROUTE), debug_keys (F-keys), framerate (fps above 60 and its load guard), ui_lerp (UI interpolation), shader_prepare, film_slot (film picture slot). Code shared between them goes into common.h.
+// XC1DE_PRESS / XC1DE_ROUTE), debug_keys (F-keys), gfx_ns2 (graphics options), shader_prepare, fx_arena (effect arena),
+// framerate (fps above 60 and its load guard), ui_lerp (UI interpolation), film_slot (film picture slot). Code shared
+// between them goes into common.h.
 #include <windows.h>
 
 #include <algorithm>
@@ -45,6 +47,8 @@
 #include "features/debug_keys.h"
 #include "features/film_slot.h"
 #include "features/framerate.h"
+#include "features/fx_arena.h"
+#include "features/gfx_ns2.h"
 #include "features/input.h"
 #include "features/shader_prepare.h"
 #include "features/ui_lerp.h"
@@ -57,6 +61,7 @@ static const nxrt::game::Info& xc1de_game_info() {
     static const nxrt::game::Info info = [] {
         nxrt::game::Info g = nxrt::games::xc1dens2::core_info();
         g.play_defaults = &xc1de_input::play_defaults();
+        g.play = &xc1de_gfx::game_play_table();   // the F1 Graphics tab's game options only (features/gfx_ns2.cpp section 2)
         return g;
     }();
     return info;
@@ -485,6 +490,10 @@ int main(int argc, char **argv) {
     g_sdk_base = module_base("sdk");
     g_rtld_base = module_base("rtld");
 
+    // Graphics options (features/gfx_ns2.cpp): lib_nx.ini overrides (before the guest first mounts the RomFS), map distances and the
+    // F1 options applied live (they check the build of main before they hook or write anything).
+    xc1de_fx_arena::install(main_base);   // the effect renderer's render-list arena, enlarged (grass distance overflows the game's); first: the grass setting asks it
+    xc1de_gfx::install(main_base);
     xc1de_framerate::install(main_base);   // XC1 DE NS2's own addresses, checked against the binary before anything is armed
     xc1de_ui_lerp::install(main_base);     // UI fades and slides drawn interpolated between the 30 Hz ticks, above 60 fps
     xc1de_film_slot::install(main_base);   // the film draws the newest complete picture of its slot ring

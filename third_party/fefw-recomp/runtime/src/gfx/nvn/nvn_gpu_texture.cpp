@@ -74,6 +74,7 @@ struct TexGpu {
     bool gpu_written = false;                           // rendered by the GPU since the CPU last wrote the storage
     float scale = 1.0f;                                 // resolution scale: base is the NVN size times this ([gfx] render_scale, render targets only)
     bool scale_blocked = false;                         // was scaled, brought back to 1 (bound as a storage image, or paired with an unscaled target)
+    gpu::ShadowMapState shadow;                         // [gfx] shadow_scale: a shadow map's state instead of scale_blocked (shadow_map_wanted)
     std::map<std::array<uint32_t, 12>, VkImageView> views;
     std::map<VkFormat, bool> sampled_formats;
     VkFormat last_sampled_fmt = VK_FORMAT_MAX_ENUM;     // sampled_formats' last answer (render thread, [nvn] lean_draws)
@@ -895,11 +896,89 @@ float compute_attachment_scale(int w, int h, int target, int flags, bool compres
     return sc;
 }
 
+static std::atomic<uint32_t> g_shadow_epoch{1};    // + 1 per change of the live [gfx] shadow_scale
+static std::atomic<bool> g_shadow_seen{false};      // the factor was above 1 at some point: a shadow map may still be scaled
+
+// [gfx] shadow_scale: shadow maps, which compute_attachment_scale leaves alone, at a whole multiple of their size. Only square
+// power-of-two depth targets qualify (XC1 DE NS2's shadow cascades are 2048, 1024 and 256 D16); colour LUTs such as the toon ramps
+// of issue #115 are never depth, and a whole factor leaves no unwritten edge column. Every pass into the map gets its viewport and
+// scissor scaled and every shader that reads it the support-buffer scale, as for scene targets, so the game still sees its own size.
+float compute_shadow_scale(int w, int h, int target, int flags, bool depth, int factor, int min_side, int max_side) {
+    if (factor <= 1 || !depth || w != h || w < min_side || (w & (w - 1)) != 0) return 1.0f;
+    if (target != NVN_TEXTURE_TARGET_2D && target != NVN_TEXTURE_TARGET_2D_ARRAY) return 1.0f;
+    if (flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_VIDEO_DECODE)) return 1.0f;
+    while (factor > 1 && static_cast<int64_t>(w) * factor > max_side) factor /= 2;
+    return static_cast<float>(factor);
+}
+
+// The key is read once into gfx::tuning().shadow_scale; a settings page may change that value later (live: attach_targets remakes each
+// shadow map at the new size the next time it is a render target).
+int shadow_scale_factor() {
+    auto& t = nxrt::gfx::tuning().shadow_scale;
+    int s = t.load(std::memory_order_relaxed);
+    if (s == 0) {
+        const int64_t v = nxrt::config_get_int("gfx", "shadow_scale", 1);
+        const int r = v >= 4 ? 4 : v >= 2 ? 2 : 1;
+        if (v != 1 && v != r) NXLOG_W(kTag, "[gfx] shadow_scale = %lld is not 1, 2 or 4: using %d", static_cast<long long>(v), r);
+        int expect = 0;
+        t.compare_exchange_strong(expect, r, std::memory_order_relaxed);   // a settings page that got there first wins
+        s = t.load(std::memory_order_relaxed);
+    }
+    s = s >= 4 ? 4 : s >= 2 ? 2 : 1;
+    if (s > 1) g_shadow_seen.store(true, std::memory_order_relaxed);
+    static std::atomic<int> last{1};   // the console's size is not news; every change after it is
+    if (last.exchange(s, std::memory_order_relaxed) != s) {
+        g_shadow_epoch.fetch_add(1, std::memory_order_relaxed);
+        NXLOG_I(kTag, "shadow maps at %dx their size ([gfx] shadow_scale)", s);
+    }
+    return s;
+}
+
+uint32_t shadow_scale_epoch() { return g_shadow_epoch.load(std::memory_order_relaxed); }
+
+// The scale state of a shadow map (tex_is_shadow_map) as a whole; other textures keep the rule of tex_rescale (going to 1 is for good).
+// Inputs: `setting`, the map's scale by the live [gfx] shadow_scale (compute_shadow_scale); the epoch (+ 1 per setting change); the map's
+// scale; its ShadowMapState {cap, frozen}. Shadow maps are powers of two, so no other rule ever scales them.
+//  1. Wanted = the setting's scale, at most `cap`. A setting change moves the map up or down the next time it is a render target
+//     (attach_targets, not forced): a lowering the setting asks for is not for good.
+//  2. Forced lower (a render target of the same pass is lower, or the draw writes an unscaled storage image): the map goes down and
+//     `cap` = that scale, for good (the lowest of them). The pass does not change, so no later pass or setting raises the map again:
+//     no remake back and forth per pass.
+//  3. A failed remake (create_image; up or down, forced or not) keeps the map's scale and sets `frozen` = the epoch: wanted is the current
+//     scale and no remake is tried, not even a forced one, until the setting changes; then the map gets one new try. So one warning per
+//     map per setting change, never one per pass, and a failed upscale does not stop a later lower setting (1x to free VRAM). A failed
+//     forced lowering records `cap` as well, so that try goes to the pass's scale; until it succeeds that pass draws mixed scales, as
+//     with any texture whose remake fails.
+//  4. render_scale() stays off 1 once a factor above 1 was seen (g_shadow_seen): after a live 2 -> 1, the maps not yet redrawn are still
+//     2x, and the shaders sampling them still need that scale in the support buffer.
+float shadow_map_wanted(const ShadowMapState& s, float scale, float setting, uint32_t epoch) {
+    if (shadow_map_frozen(s, epoch)) return scale;
+    return s.cap > 0.0f ? std::min(setting, s.cap) : setting;
+}
+
+bool shadow_map_frozen(const ShadowMapState& s, uint32_t epoch) { return s.frozen != 0 && s.frozen == epoch; }
+
+void shadow_map_remade(ShadowMapState& s, float to, bool forced, bool ok, uint32_t epoch) {
+    if (forced) s.cap = s.cap > 0.0f ? std::min(s.cap, to) : to;
+    s.frozen = ok ? 0 : epoch;
+}
+
+bool tex_is_shadow_map(Texture* t) {
+    if (!t) return false;
+    const bool depth = t->fmt && t->fmt->aspect != kAspectColor;
+    return compute_shadow_scale(t->b.width, t->b.height, t->b.target, t->b.flags, depth, 4, 256, 8192) != 1.0f;
+}
+
 namespace {
 
 float attachment_scale(const Texture& t) {
     static const bool readable_rt = nxrt::config_get_bool("nvn", "cpu_readable_rt", true);
     if (readable_rt && texture_is_cpu_readable_rt(t)) return 1.0f;   // the game reads its texels: they stay the NVN size
+    if (const int f = shadow_scale_factor(); f != 1) {
+        const bool depth = t.fmt && t.fmt->aspect != kAspectColor;
+        const float sh = compute_shadow_scale(t.b.width, t.b.height, t.b.target, t.b.flags, depth, f, 256, 8192);
+        if (sh != 1.0f) return sh;
+    }
     const float scene = render_scale_now(), out = output_scale_now();
     static const int out_min = static_cast<int>(nxrt::config_get_int("gfx", "output_min_width", 1920));
     static const int min_w = static_cast<int>(nxrt::config_get_int("gfx", "render_scale_min_width", 0));
@@ -1632,13 +1711,21 @@ bool scene_alignment_active() {
 }
 
 // Not 1 while any target scales. The ladder lock scales the lower rungs even when the scene and output scales are 1, and the callers
-// only ask "is scaling on", so that case answers with a value just off 1.
+// only ask "is scaling on", so that case answers with a value just off 1. [gfx] shadow_scale scales only the shadow maps: its factor.
+float compute_render_scale(float scene, float out, int shadow_factor, bool shadow_seen, bool ladder_lock) {
+    if (scene != 1.0f) return scene;
+    if (out != 1.0f) return out;
+    if (shadow_factor > 1) return static_cast<float>(shadow_factor);
+    return ladder_lock || shadow_seen ? 1.0001f : 1.0f;
+}
+
 float render_scale() {
     const float s = render_scale_now();
     if (s != 1.0f) return s;
     const float o = output_scale_now();
     if (o != 1.0f) return o;
-    return ladder_lock_active() ? 1.0001f : 1.0f;
+    const int f = shadow_scale_factor();   // first: it sets g_shadow_seen
+    return compute_render_scale(s, o, f, g_shadow_seen.load(std::memory_order_relaxed), ladder_lock_active());
 }
 
 float render_scale_live() { return render_scale_now(); }
@@ -1661,6 +1748,10 @@ VkExtent3D tex_image_extent(Texture* t, uint32_t level) {
 
 float tex_scale_wanted(Texture* t) {
     TexGpu* g = tex_or_null(t);
+    if (g && tex_is_shadow_map(t)) {
+        const float setting = attachment_scale(*t);   // first: it notes a setting change (the epoch)
+        return shadow_map_wanted(g->shadow, g->scale, setting, shadow_scale_epoch());
+    }
     if (!g || g->scale_blocked || g->transcoded || is_block_format(g->format)) return g ? g->scale : 1.0f;
     return attachment_scale(*t);
 }
@@ -1713,11 +1804,15 @@ static void swap_image(Texture* t, TexGpu* g, Frame& f, const Shape& s, const gf
 
 // Remakes the image at another scale (Ryujinx scales a texture when it becomes a render target and blacklists one that cannot be
 // scaled). The content is blitted over when the format allows it (otherwise it starts undefined). Going to 1 is for good. The old image
-// and its views are destroyed after the frames that use them.
-bool tex_rescale(Texture* t, Frame& f, float to, const char* why) {
+// and its views are destroyed after the frames that use them. A shadow map follows the rules at shadow_map_wanted instead (`forced`: a
+// pass or a storage write needs it lower).
+bool tex_rescale(Texture* t, Frame& f, float to, const char* why, bool forced) {
     TexGpu* g = tex_or_null(t);
     if (!g || g->scale == to) return false;
-    if (to != 1.0f && (g->scale_blocked || g->transcoded || is_block_format(g->format))) return false;
+    const bool shadow = tex_is_shadow_map(t);
+    const uint32_t epoch = shadow ? shadow_scale_epoch() : 0;
+    if (shadow && shadow_map_frozen(g->shadow, epoch)) return false;   // a remake failed: no new try before the setting changes
+    if (to != 1.0f && ((!shadow && g->scale_blocked) || g->transcoded || is_block_format(g->format))) return false;
     Shape s = shape_of(*t);
     if (to != 1.0f) {
         s.base.width = static_cast<uint32_t>(std::lround(s.base.width * to));
@@ -1727,7 +1822,8 @@ bool tex_rescale(Texture* t, Frame& f, float to, const char* why) {
     std::string err;
     if (device().create_image(make_desc(s, g->format, g->usage, base_flags(s, g->format)), &ni, &err) != VK_SUCCESS) {
         NXLOG_W(kTag, "texture %u: cannot remake it at %ux%u (%s): it keeps scale %.3f", t->id, s.base.width, s.base.height, err.c_str(), g->scale);
-        if (to == 1.0f) g->scale_blocked = true;
+        if (shadow) shadow_map_remade(g->shadow, to, forced, false, epoch);
+        else if (to == 1.0f) g->scale_blocked = true;
         return false;
     }
     static int logged = 0;
@@ -1735,7 +1831,8 @@ bool tex_rescale(Texture* t, Frame& f, float to, const char* why) {
         NXLOG_I(kTag, "texture %u: %s %dx%d now rendered at %ux%u (%s)", t->id, g->fmt ? g->fmt->name : "?", t->b.width, t->b.height, s.base.width, s.base.height, why);
     swap_image(t, g, f, s, ni, g->format);
     g->scale = to;
-    if (to == 1.0f) g->scale_blocked = true;
+    if (shadow) shadow_map_remade(g->shadow, to, forced, true, epoch);
+    else if (to == 1.0f) g->scale_blocked = true;
     return true;
 }
 

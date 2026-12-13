@@ -32,6 +32,9 @@ struct Tuning {
     std::atomic<int> ufs_block{-1};        // the uniform block (NVN index, the N of fp_cN)
     std::atomic<uint32_t> ufs_mask{0};     // bit i: the float at byte offset 4 * i of the block
     std::atomic<float> ufs_scale{1.0f};
+    // [gfx] shadow_scale, live: 0 = not read yet (the NVN back end reads the key the first time it needs it); 1, 2 or 4 after that. A game's
+    // settings page may store 1, 2 or 4 at any time: shadow maps are remade at the new size the next time they are drawn into.
+    std::atomic<int> shadow_scale{0};
 };
 
 Tuning& tuning();                          // process-wide

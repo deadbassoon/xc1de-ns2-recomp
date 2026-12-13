@@ -7,6 +7,7 @@
 #include "play_ui.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cfloat>
 #include <cmath>
 #include <cstddef>
@@ -233,9 +234,37 @@ struct Page {
     std::vector<std::string> audio_devices;
     bool audio_loaded = false;
     int active_tab = 0;   // 0 Display, 1 Graphics, 2 Audio, 3 Controls, 4 Gameplay, 5 Overlay
+    std::vector<int> game_opt, game_opt_saved;   // the game's Graphics options (GamePlay::graphics_options): shown and saved choice
+    std::vector<bool> game_opt_touched;          // ... and whether the player picked, or Defaults reset, the row since it was saved
 };
 
 void mark(Page& p) { p.dirty = true; }
+
+// ---- The game's own Graphics options (GamePlay::graphics_options), stored in nxrt.ini --------------------------------------------------
+const GamePlay* game_options() {
+    const GamePlay* gp = game_play();
+    return gp && gp->graphics_options && gp->graphics_option_count > 0 ? gp : nullptr;
+}
+
+void load_game_options(Page& p) {
+    p.game_opt.clear();
+    if (const GamePlay* gp = game_options())
+        for (int i = 0; i < gp->graphics_option_count; ++i) p.game_opt.push_back(game_option_index(gp->graphics_options[i]));
+    // the saved choice of a value no row offers is -1, never equal to a shown one: Defaults or picking the first row writes it, an
+    // untouched row never does (save_game_options)
+    p.game_opt_saved.clear();
+    if (const GamePlay* gp = game_options())
+        for (int i = 0; i < gp->graphics_option_count; ++i) p.game_opt_saved.push_back(game_option_saved_index(gp->graphics_options[i]));
+    p.game_opt_touched.assign(p.game_opt.size(), false);
+}
+
+// "Apply & Save": every changed option goes to nxrt.ini, then to the game (which applies the live ones). False when one could not be written.
+bool save_page_game_options(Page& p, std::string* err) {
+    const GamePlay* gp = game_options();
+    if (!gp || p.game_opt.size() != static_cast<size_t>(gp->graphics_option_count)) return true;
+    return save_game_options(*gp, p.game_opt, p.game_opt_saved, p.game_opt_touched, err);
+}
+
 const char* cstr(const char* s) { return s ? s : ""; }
 const char* act_label(Act a) {
     if (a == Act::None) return tr("无 (禁用)", "none");
@@ -318,12 +347,17 @@ void apply_now(UiHost& host, Page& p) {
     p.edit.fps = host.settings().fps;
     sanitize(p.edit);
     host.apply(p.edit);
+    std::string err;
+    const bool game_ok = save_page_game_options(p, &err);
     p.dirty = false;
-    set_notice(p, tr("设置已应用并保存", "Settings applied and saved"), false);
+    if (game_ok) set_notice(p, tr("设置已应用并保存", "Settings applied and saved"), false);
+    else set_notice(p, std::string(tr("部分画面选项未能写入 nxrt.ini：", "Some graphics options could not be written to nxrt.ini: ")) + err, true);
 }
 
 void revert_to_saved(UiHost& host, Page& p) {
     stop_rebind(host, p);
+    for (size_t i = 0; i < p.game_opt.size() && i < p.game_opt_saved.size(); ++i) p.game_opt[i] = std::max(0, p.game_opt_saved[i]);
+    p.game_opt_touched.assign(p.game_opt.size(), false);   // back to the saved state: an unoffered stored value stays as it is
     p.edit = host.settings();
     p.edit.fps = host.settings().fps;
     extras::set_picture_live(p.edit.extras.picture);
@@ -336,6 +370,8 @@ void load_factory(UiHost& host, Page& p) {
     stop_rebind(host, p);
     p.edit = host.factory();
     p.edit.fps = host.settings().fps;
+    std::fill(p.game_opt.begin(), p.game_opt.end(), 0);   // the game's own state
+    p.game_opt_touched.assign(p.game_opt.size(), true);
     extras::set_picture_live(p.edit.extras.picture);
     refresh_out_text(p);
     mark(p);
@@ -1393,6 +1429,18 @@ void tab_graphics(const LiveStatus& live, Page& p, float bottom_h) {
         }
     }
 
+    // The game's own options (GamePlay::graphics_options): saved to nxrt.ini by "Apply & Save"; live ones apply then, the rest at the next start.
+    if (const GamePlay* gp = game_options(); gp && p.game_opt.size() == static_cast<size_t>(gp->graphics_option_count)) {
+        card_group(gp->options_title_zh ? gp->options_title_zh : "游戏画面选项", gp->options_title_en ? gp->options_title_en : "Game graphics");
+        for (int i = 0; i < gp->graphics_option_count; ++i) {
+            const GameOption& o = gp->graphics_options[i];
+            if (card_choice(o.id, o.label_zh, o.label_en, o.hint_zh, o.hint_en, &p.game_opt[i], o.names_zh, o.names_en, o.count, !o.live, o.live)) {
+                if (static_cast<size_t>(i) < p.game_opt_touched.size()) p.game_opt_touched[i] = true;
+                mark(p);
+            }
+        }
+    }
+
     pane_end(live);
 }
 
@@ -1921,6 +1969,7 @@ void draw_settings_page(UiHost& host) {
         p.edit.fps = host.settings().fps;
         g_zh = (p.edit.fps.menu_lang != "en");
         refresh_out_text(p);
+        load_game_options(p);
         p.loaded = true;
     }
     poll_capture(host, p);
@@ -2105,6 +2154,52 @@ void draw_settings_menu(UiHost& host, gfx::Overlay& ov) {
         draw_settings_page(host);
     }
     ImGui::End();
+}
+
+// ---- The game's own Graphics options (play_game.h) ---------------------------------------------------------------------------------------
+namespace {
+// on/off spelled as the ini reader accepts them (config_get_bool) count as the same choice
+std::string option_canon(std::string v) {
+    for (char& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.pop_back();
+    while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.erase(v.begin());
+    if (v == "1" || v == "true" || v == "yes") return "on";
+    if (v == "0" || v == "false" || v == "no") return "off";
+    return v;
+}
+}  // namespace
+
+int game_option_saved_index(const GameOption& o) {
+    const std::string v = option_canon(config_get_str(o.section, o.key, o.values[0]));
+    for (int i = 0; i < o.count; ++i)
+        if (v == option_canon(o.values[i])) return i;
+    return -1;
+}
+
+int game_option_index(const GameOption& o) {
+    return std::max(0, game_option_saved_index(o));   // a value the row does not offer shows as the game's own
+}
+
+bool save_game_options(const GamePlay& gp, const std::vector<int>& shown, std::vector<int>& saved, std::vector<bool>& touched,
+                       std::string* err) {
+    const size_t n = static_cast<size_t>(gp.graphics_option_count > 0 ? gp.graphics_option_count : 0);
+    if (!gp.graphics_options || shown.size() != n || saved.size() != n || touched.size() != n) return true;
+    bool ok = true;
+    for (size_t i = 0; i < n; ++i) {
+        if (!touched[i] || shown[i] == saved[i]) continue;
+        const GameOption& o = gp.graphics_options[i];
+        const char* value = o.values[std::clamp(shown[i], 0, o.count - 1)];
+        std::string e;
+        if (!config_write(o.section, o.key, value, &e)) {
+            ok = false;
+            if (err && err->empty()) *err = e;
+            continue;
+        }
+        saved[i] = shown[i];
+        touched[i] = false;
+        if (gp.option_saved) gp.option_saved(o, value);
+    }
+    return ok;
 }
 
 }  // namespace nxrt::play
