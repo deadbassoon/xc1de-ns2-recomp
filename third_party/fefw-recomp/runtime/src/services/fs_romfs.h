@@ -42,4 +42,7 @@ private:
     std::unique_ptr<Impl> p_;
 };
 
+// Tests only: forgets the layers fsapi::add_romfs_overlay registered and that the game's image was built, so the next call registers again.
+void clear_generated_layers();
+
 }  // namespace nxrt::services::fs
