@@ -910,3 +910,87 @@ Game (agent-run -Build, muted, the install's exe):
   after both X changes); no hold, overflow or full lines.
 Not covered: the pool-exhausted fallback (early reuse, kernel block, game's arena) cannot be forced in a run: unit test only. Worktrees
 e5, e8, e9 removed after clean status; temp branch tmp-e8 deleted.
+
+2026-12-13, phase 2 leg 6 (integration branch `next`; xc1de-feature, Opus). Worktree `.claude/worktrees/next` (ASTC sources copied in),
+branch `next` from origin/main f814202. **Head: the last commit of `next` is the bookkeeping copy of this entry; code head a663b28** (all checks below ran on the a663b28 tree: the DLL stamp says 927207d-dirty, built with a663b28's one-line `<map>` fix uncommitted).
+Hashes confirmed against this Status before merging (latest entries win): A1 8cce557, A2 3d6bdb4, A3 1eb2e44, A4 0e2989d, A5 b55b53a,
+A7 1da11f3, B2 be2f1be, C3 148f8fb (brings C1 1054cb4, C2 b96ba46), D2 0d432ca, D3 1fa0751, D1 bcadde3 (on 049d3c2), E1 `pr/film-slot-fix`
+1421a6a, E4 fdec7b8 (brings E2 88bf2eb), E9 0a6bb99 (brings E8 5900381 on d09633d = C3 + E5 f78e15f + E6 4a7a263 + E7 56d3a86). Not merged:
+`pr/setup-o2-native` (B1 dropped), `pr/film-slot-mono` (offer-only variant of E1).
+
+**Merges** (`--no-ff`, in that order: 14 merge commits 705875b..1d26897). Conflicts and how they were resolved:
+- `MODIFICATIONS.md` on A2, A3, A4, A5, A7, D2, D3, D1, E1, E9: both rows kept, the later PR's row on top (no duplicate rows).
+- D2 and D1 vs C3: both edit `xc1de_boot.cpp`, which C3 deleted. D2's hunk (`[nvn] trace_span` through `config_get_int` instead of
+  `getenv("NXRT_TRACE_SPAN")`) and D1's (F9 / Ctrl+F11 only in debug mode, the unfocused-window note for F9 likewise) applied to
+  `features/debug_keys.cpp` by hand (+ `#include "nxrt/config.h"`); `xc1de_boot.cpp` stays deleted.
+- E4 vs E1 and E9 vs E1+E2+E4: `boot.cpp` (header comment lists all modules; includes; install order fx_arena, gfx, framerate, ui_lerp,
+  film_slot = E9's "fx_arena first" + dev's order for the rest), `xc1de/release/CMakeLists.txt` (all module sources), `keys.tsv` /
+  `CONFIG.md` (rows sorted by key; E2's rewritten `fps` row wins over the original that E1 / E8 carried).
+**Carry** (8981421 + a663b28; our code, not offered; from dev's final files, adapted onto the PR code, never dev's pre-review hunks):
+- D4: `tools/ci/config_table.py`, `config/key-docs.tsv` (descriptions of the 32 keys a PR or 0.0.3 changed taken from next's
+  upstream-format rows; 6 upstream 0.0.3 keys added: `watchdog_boot_seconds`, `starvation_lean`, `starvation_idle_poll_ms`,
+  `vma_adaptive_blocks`, `pool_prefer_cached`, `align_scene`), `config/keys.tsv` regenerated (541 keys, `--check` ok), CONFIG.md and
+  SETTINGS.md as on dev, `config/undocumented.tsv` removed.
+- F1 dev panel: runtime overlay strip (`overlay.{h,cpp}`), `dev_panel.{h,cpp}`, `play_rows.{h,cpp}` (without its own
+  `game_option_index`: E7's in play_game.h is used, so the reviewed touched/saved rules hold), `play.cpp` (apply_unsaved, for_save, A/B
+  key, pointer), `play.h`, `play_ui.h`, `play_game.h` (`dev_options`), `config.{h,cpp}` (`config_debug_keys`, `config_key_type`,
+  `config_peek`, typed `config_note_live`), `config_value.h`, `framegen_ffx.cpp` (dump_every read once), `gfx.cmake` (build commit for the
+  panel), tests `test_play_rows.cpp`, `test_config_live.cpp`, `input.cpp` (mouse capture yields to the strip). **The F1 page keeps E7's
+  hand-written cards** (dev's move of the page onto play_rows is not carried: it would have replaced the reviewed E7 page code).
+- E3: `game::Info::frame_gen_unsupported` (game.h, xc1dens2_data.cpp, framegen.cpp), launcher frame-gen field removed, COMPATIBILITY.md.
+- Probes: `[nvn] film_slot_trace` (nvn_film_probe.h, api_cmd_state.cpp, nvn_replay.cpp, video_codec.cpp, film_slot.cpp `g_trace`),
+  `[nvn] trace_tex_size` / `trace_tex_heal` (nvn_core.h, nvn_texture_registry.cpp, nvn_gpu_texture.cpp, nvn_replay.cpp),
+  `XC1DE_GFX_POKE_FILE` / `XC1DE_GFX_FADE_PROBE` (gfx_ns2.cpp sections D1 / D2, debug mode only), F10 UI interpolation A/B (new
+  `xc1de_ui_lerp::toggle_lerp`, debug mode; launcher hint).
+- `tools/build/build-boot.ps1` compiles every feature module (the PR branches list only C3's four: noted in the PR texts).
+- Profiles / scripts as dev: `config/profiles/xc1de.ini` and `tools/run/prefill.ps1` without `NXRT_NVN_DS_DEBUG`, nxrt.ini.in comment.
+- **Not carried** (issue 0029): `ui_probe`, `fx_arena_probe`, `fps_load_trace` (their host code was redesigned by the reviews); their
+  keys left kDebugKeys and key-docs.tsv.
+- MODIFICATIONS.md: four "(carried, not offered)" rows on top (E3, film_slot_trace, trace_tex_size, dev panel).
+**Local** (927207d): **copied, not merged**, from feature/upstream-realign: that branch starts from dev, so merging it would pull dev's
+whole history and its pre-review code into next (every reviewed file would conflict again). Copied: `.claude/**`, CLAUDE.md, `.gitignore`
+(worktrees, settings.local.json), `docs/{issues,plans,testing}/**`, `docs/{ISSUES,INVARIANTS,DIAGNOSTICS,TESTING}.md`, `tools/dev/**`,
+`tests/tt/*.tt`, `tools/ci/check.ps1` + `allow-*.txt` (allowlists shrunk with `-UpdateAllowlists`), `tools/README.md` dev-scripts part,
+TODO-XC1DE.md notes (C2's text about the deleted XC2 hooks kept). The final bookkeeping of this leg (this entry, issue 0028 / 0029, the PR texts) is copied again as the last commit of `next`.
+
+**Parity** (`git diff dev next --stat`: 136 files). Every difference, by group:
+
+| group | files | why |
+|---|---|---|
+| upstream 0.0.3 content dev lacks | 51: `.github/**`, CONTRIBUTING.md, README.md, docs/BUILD.md, RELEASE-NOTES.md, launcher version (package*.json, Cargo.*, tauri.conf.json), RT 0.0.3 changes dev never had (xc1dens2_core, diag.h, gen_extras/taau shaders + .inc, hdr_nvn, hdr_tonemap_scene, taau.h, temporal.h, temporal_dlss, nvn_gpl, nvn_pipeline.h, nvn_pool_policy.h, nvn_prewarm, nvn_shaders, nvn_spirv_patch, vk_device, vk_gauges.h, starvation_guard, svc_memory, time.cpp; tests gfx_device, nvn_pool_import, vk_guard, kernel_starvation, prewarm_detach, svc_fs, svc_fs_romfs, svc_time, watchdog), tools/ci/{check_no_game_data.py, ctest_known_failures.txt, game_data_allow.txt}, tools/mods/exefs_patch.py, tools/shader/cache/extract_xc1de.py, tools/tests/test_exefs_patch_caves.py | upstream 0.0.3 (dev is on bb00ae8) |
+| both changed (0.0.3 + ours), next has upstream's code + the PR | 21 "DU": dispatch.{h,cpp}, sampler.cpp, watchdog.cpp, framegen*.cpp, temporal_ffx.cpp, nvn_gpu*.cpp/.h, nvn_pipeline.cpp, nvn_replay.cpp, fs_romfs.cpp, test_nvn_texgpu.cpp, test_soak.cpp, build-release.ps1, xc1de_setup.py, release/CMakeLists.txt, keys.tsv, CONFIG.md, MODIFICATIONS.md | conflict resolutions made in the PRs (A1, A4, A5, B2, D2, D3, E5, E6) on upstream's newer code; dev's side is its older base |
+| review fixes (dev still has the bug) | crash.cpp + test_crash (A2 overflow worker), nvn_gpu_texture.cpp / nvn_replay.cpp / test_nvn_texgpu (E5 shadow scale state, forced storage lowering), fx_arena.{cpp,h} + fx_arena_rules.h + xc1de/tests (E9 fixed pool), ui_lerp.{cpp,h} + ui_lerp_state.h + tools/tests ui_lerp (E4 same-frame input, restore_unchanged), framerate.cpp (E2 epoch bump after the unmap), play_ui.cpp / play_game.h / test_play_game_options (E7 touched flag), gfx_ns2.cpp (E6/E8 lib_nx from mods, UTF-8 paths), fs_romfs.{h,cpp}, boot.cpp (C1 launch-default order), test_gfx_scene.cpp (D1 screenshot test) | legs 1-5 review findings |
+| new PR files dev never had | film_slot_pick.h + tools/tests film_slot_pick (E1), test_helper_headers.py / neon_helpers_check.cpp / test_setup_helper_headers.py (B2), test_play_game_options.cpp (E7), fx_arena_rules.h + fx_arena_rules_test.cpp (E9), ui_lerp_state.h + its test (E4) | tests added for the PRs |
+| B1 absent | xc1de_setup.py (`-O1` + upstream's `cpu_variant`, no -O2 / native), docs/ENVIRONMENT.md B1 paragraph | B1 dropped. **The installed `xc1de_boot.exe` was linked by dev's setup with `-O2 -mcpu=znver4`: the user's next Set up run from next relinks it with upstream's flags (measured equal, leg M follow-up).** |
+| deliberate drops / not carried | ui_lerp.cpp ui_probe, fx_arena.cpp probe, framerate.cpp load trace (issue 0029); dev's F1-page-on-play_rows move (play_ui.cpp -170 dev lines); E4 arms only above 60 fps; E2 has no fps_load_trace | review decisions / issue 0029 |
+| wording only | "diagnostic key" (D1/D2 PR wording) vs dev's "debug key" in ~12 comments (api_*, fiber_hle, module.cpp, movie_*, video_*, hid.cpp, vk_renderer); "issue NNNN" references dropped from PR code comments; switch2.cpp comment | PR style |
+| local layer differences | docs/issues/0028 + README, docs/plans/upstream-realign.md, tools/dev/agent-run.ps1 (-Unset/-Exe/mute), TODO-XC1DE.md | the realign branch is newer than dev |
+
+**Checks on next** [measured, this PC: Ryzen 9 7900X3D, RTX 4090, driver 610.88; display presents at most 60/s tonight, so "120 fps" runs
+are judged by the game step: `vsync_period(main+0x98ba00) ... returns 8.333 ms` (limiter and load meter) and `frame rate: ... target 120 fps`]:
+- `tools\dev\build-dll.ps1` (next worktree): first build failed in the carried poke-file code (`std::map` without `<map>`), fixed in a663b28;
+  then **ok**, no warnings in the carried / merged files beyond the pre-existing ones.
+- `tools\ci\check.ps1`: **ok** (config_table ok, 541 keys); allowlists shrunk with `-UpdateAllowlists` (XC1DE_LOAD_TRACE gone).
+- Runtime ctest (`runtime\scripts\build.ps1 -Jobs 16 -CMakeArgs ' -DNXRT_ASTC2BC7=OFF'`, `-E` known failures, -j 8): **129/129 pass** (A1 in:
+  the gfx groups run; + play_rows, config_live, play_game_options). Known-failure list (report-only): 16/30 pass = exactly the 16 groups the
+  A1 leg listed; the 14 others (svc_misc, gfx_overlay, gfx_nvn_scene_clear/state, tex_edit, texdata, texgpu (ASTC off), play_config/engine/
+  pad/pad_live/ui, launcher_bindings_edit, launcher_tweaks) are upstream's known failures.
+- xc1de: `xc1de_fx_arena_rules` **passes** (built in build\rt). `py -3 -m unittest discover -s tools/tests`: **OK** (11 tests, 1 skip: pinned
+  headers absent). origin/main's game-data guard: **clean** (1804 files). Launcher (`RUSTUP_TOOLCHAIN=1.100.1`, npm ci, tauri build
+  --no-bundle): **builds** (2 min 9 s); `node --check` of settings.js / en.js ok.
+- agent-run (-Build next\build\rt, muted, the install's exe; sandbox `F:\Games\XB\work\sandbox\next\runs\`):
+  - smoke 60 s, fps 60: **PASS** `20261213-040816` (2230 frames, 0 errors, 259 warnings; 60.0 fps, 1% low 57.8).
+  - smoke 60 s, fps 120: **PASS** `20261213-040918` (2253 frames, 0 errors, 259 warnings); log: frame rate recognised, target 120, game step
+    8.333 ms, load guard wrapped, ui lerp on, fx arena 4 of 4 blocks, film slot armed, launch switches + present_ahead (C1), DirectInput off.
+  - 0026 (`event_theater_0026.tt`, 420 s, draw/lod/grass 4, shadow_scale 4), fps 120: **PASS** `20261213-041043` (21507 frames, 0 errors, 262
+    warnings; X replaced at 64 s and 69 s, each on a pool block; grass x4 on ma0000 and ma1401). fps 60: **PASS** `20261213-041716` (21509
+    frames, 0 errors, 262 warnings; the same events).
+  - 0027 (`-Save film-0027 film_0027.tt`, 450 s, DebugMode, `nvn.film_slot_trace=1`) + `film_slots.py`: fps 120 **PASS** `20261213-042348`
+    (20295 frames, 0 errors; 1765 presents, 0 steps back, 0 unmatched inside a film, films end on #730 / #882 with 0 steps back, as the 0027
+    reference: the game never copies its last pictures); fps 60 **PASS** `20261213-043001` (20288 frames, 0 errors; 1765 presents, 0 steps
+    back, ends #730 / #882; 1 "GPU != CPU at replay", as in the E1 leg's 60 fps run).
+- Not run: the dev panel interactively (no scripted F3 / F6 check; the strip builds and debug mode logs its keys), a mod with its own
+  lib_nx.ini on next (E6/E8 legs ran it), a 120 Hz display.
+**PR texts**: `docs/plans/upstream-pr-texts.md` (this branch). **New issue 0029**: the three probes not carried.
+**Next**: the user installs from `next` and verifies (issue 0028 Verify steps); then `dev` -> tag `dev-pre-0028`, `next` becomes `dev`
+(main session). The PR branches are unchanged; nothing pushed.
