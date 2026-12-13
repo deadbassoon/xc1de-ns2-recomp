@@ -18,4 +18,8 @@ bool armed();
 // features/gfx_ns2.cpp raises the grass of a map area only while it holds (an area keeps the grass it was loaded with).
 bool enlarged();
 
+// The render object X of the latest frame begin (0 before the first). It also holds the grass grid's cell pool ([X+0x120]):
+// features/gfx_ns2.cpp's grass probe reads it. Any thread; X may be deleted soon after, so read it only through checked loads.
+uint64_t last_x();
+
 }  // namespace xc1de_fx_arena

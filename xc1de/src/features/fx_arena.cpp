@@ -118,6 +118,7 @@ using rules::kKept;
 nxrt::GuestFn g_orig = nullptr;
 bool g_armed = false;   // the draw thunk is wrapped
 std::atomic<bool> g_enlarged{false};   // enlarged(), rule 5
+std::atomic<uint64_t> g_last_x{0};     // last_x()
 uint64_t g_size = 0;    // [xc1de] fx_arena_kb in bytes (page multiple); 0 = the game's own arena
 
 std::mutex g_mu;                     // guards everything below (the renderer's frame begin; uncontended)
@@ -310,7 +311,10 @@ void wrap_draw(::Ctx *c) {
     const uint64_t r = rd<uint64_t>(c->x[0] + kRendererOff);
     const uint64_t ctx = rd<uint64_t>(r + kCtxOff);
     const uint64_t x = rd<uint64_t>(ctx + kXOff);
-    if (x) frame_begin(ctx, x);
+    if (x) {
+        g_last_x.store(x, std::memory_order_relaxed);
+        frame_begin(ctx, x);
+    }
     g_orig(c);
 }
 
@@ -319,6 +323,8 @@ void wrap_draw(::Ctx *c) {
 bool armed() { return g_armed; }
 
 bool enlarged() { return g_enlarged.load(std::memory_order_acquire); }
+
+uint64_t last_x() { return g_last_x.load(std::memory_order_relaxed); }
 
 void install(uint64_t main_base) {
     const int64_t kb = nxrt::config_get_int("xc1de", "fx_arena_kb", 2048);
