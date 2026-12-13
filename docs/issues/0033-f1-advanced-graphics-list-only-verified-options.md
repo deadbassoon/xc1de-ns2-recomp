@@ -66,3 +66,4 @@ None.
 - 2026-12-13: build + check.ps1 pass; the 60 s agent-run smoke is pending: the user's game was running (agent-run refused for ~10 min). Run it, then set fix-ready.
 - 2026-12-13 11:15: status in-progress -> fix-ready
 - 2026-12-13: smoke PASS at 136c7bc (F:\Games\XB\work\sandbox\gfx-options-verified\runs\20261213-111412: 116.0 fps, 0 errors); fix-ready.
+- 2026-12-13: the user verified bloom and ambient occlusion in game: both are listed in F1 Advanced graphics and the launcher (kGfxVerified, UNVERIFIED).

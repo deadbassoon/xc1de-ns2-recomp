@@ -1023,9 +1023,9 @@ inline constexpr nxrt::play::GameOption kGfxOptions[] = {
 inline constexpr bool kGfxVerified[] = {
     true,    // shadow_scale
     false,   // transparency_res
-    false,   // ambient_occlusion
+    true,    // ambient_occlusion (user verified 2026-12-13)
     false,   // ssr
-    false,   // bloom
+    true,    // bloom (user verified 2026-12-13)
     false,   // god_rays
     false,   // post_aa
     false,   // draw_distance (issue 0032)
