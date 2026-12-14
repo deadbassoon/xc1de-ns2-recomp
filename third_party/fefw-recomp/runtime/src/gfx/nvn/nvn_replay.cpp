@@ -3341,7 +3341,11 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
                             // where the GPU runs long enough to overlap). The write-back went from ~65 to ~1 MB per second.
                             static const bool gfx_wb = nxrt::config_get_bool("nvn", "mirror_gfx_storage_writeback", true);
                             const bool gpu_written = !(ro_cap && d.nvn_stage != kCompute && !b.written);
-                            const bool wr = gpu_written && (gfx_wb || d.nvn_stage == kCompute);
+                            // [nvn] mirror_gfx_wb_small_bytes: a graphics-stage binding of at most that many bytes is written back even with the
+                            // switch above off (gate flags such as the 16 B draw-once flag of vs 1c5c6103b8077dba; issue 0011).
+                            static const uint64_t wb_small = static_cast<uint64_t>(std::max<int64_t>(0, nxrt::config_get_int("nvn", "mirror_gfx_wb_small_bytes", 0)));
+                            const bool small_wb = wb_small && bind.size && bind.size <= wb_small;
+                            const bool wr = gpu_written && (gfx_wb || d.nvn_stage == kCompute || small_wb);
                             const bool gfx_no_wb = gpu_written && !wr;
                             br = mirror_capture_bind(bind.addr, bind.size, wr, gfx_no_wb);
                             if (br.ok && br.snapped) {
