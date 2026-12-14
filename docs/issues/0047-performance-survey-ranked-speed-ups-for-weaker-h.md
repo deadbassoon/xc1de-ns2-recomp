@@ -2,11 +2,11 @@
 id: 0047
 title: Performance survey: ranked speed-ups for weaker hardware (render thread, game threads, compile)
 type: chore
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@55194a0
-branch:
+branch: feature/perf-survey
 plan:
 reports: []
 soak:
@@ -81,3 +81,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-14 12:10: new
 - 2026-12-14 (main session): filed at the user's request; next: investigate (xc1de-investigator), no code changes.
 - 2026-12-14 12:10: status new -> triaged
+- 2026-12-14 12:10: status triaged -> in-progress; branch  -> feature/perf-survey
