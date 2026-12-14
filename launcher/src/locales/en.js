@@ -231,6 +231,8 @@ export const en = {
     'settings.dist.x2': '2x',
     'settings.dist.x3': '3x',
     'settings.dist.x4': '4x',
+    'settings.dist.x6': '6x',
+    'settings.dist.x8': '8x',
     'settings.transRes.label': 'Transparent effects',
     'settings.transRes.hint': 'Full resolution draws smoke, water spray, magic and other transparent effects at full instead of half resolution: no blocky edges around them, at some GPU cost in heavy battles. Applies at the next start.',
     'settings.ao.label': 'Ambient occlusion',

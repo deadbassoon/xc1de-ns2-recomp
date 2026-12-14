@@ -103,8 +103,8 @@ const SECTIONS = [
         hint: 'settings.transRes.hint' },
       // Grass distance: a factor on the map's own grass distances, applied as each area loads and live (gfx_ns2.cpp section 3).
       { id: 'grass_distance', type: 'select', label: 'settings.grassDist.label', sec: 'xc1de', key: 'grass_distance', def: '1',
-        options: ['1', '1.5', '2', '3', '4'].map((v) => [v, v === '1' ? 'settings.gfx.console' : `settings.dist.x${v.replace('.', '_')}`]),
-        normalize: (v) => { const s = String(v).trim(); return ['1', '1.5', '2', '3', '4'].includes(s) ? s : '1'; },
+        options: ['1', '1.5', '2', '3', '4', '6', '8'].map((v) => [v, v === '1' ? 'settings.gfx.console' : `settings.dist.x${v.replace('.', '_')}`]),
+        normalize: (v) => { const s = String(v).trim(); return ['1', '1.5', '2', '3', '4', '6', '8'].includes(s) ? s : '1'; },
         hint: 'settings.grassDist.hint' },
       ...[
         // [id/key, console state, locale stem]
