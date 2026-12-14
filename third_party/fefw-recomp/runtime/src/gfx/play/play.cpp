@@ -439,11 +439,6 @@ Game3dSettings hydrate_game3d_from_config() {
         else ores = ores.substr(first, ores.find_last_not_of(" \t\r\n") - first + 1);
         r.out_res = ores;
     }
-    {
-        std::string uw = config_get_str("xc1de", "ultrawide", "auto");
-        for (char& c : uw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        r.ultrawide = (uw == "off" || uw == "0" || uw == "false") ? "off" : "auto";
-    }
     std::string cap = config_get_str("nvn", "mirror_capture", "auto");
     for (char& c : cap) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     r.capture = cap == "auto" ? "auto" : (cap == "1" || cap == "on" || cap == "true" || cap == "yes") ? "on" : "off";
@@ -496,24 +491,13 @@ void apply_game3d_settings(const Game3dSettings& old_g, const Game3dSettings& g3
         else NXLOG_I(kTag, "output resolution -> %s %s (takes effect on restart)",
                      g3d.out_res.empty() ? "auto" : g3d.out_res.c_str(), saved_to);
     }
-    if (g3d.ultrawide != old_g.ultrawide) {
-        std::string err;
-        if (!config_write("xc1de", "ultrawide", g3d.ultrawide, &err)) NXLOG_W(kTag, "cannot persist [xc1de] ultrawide to nxrt.ini: %s", err.c_str());
-        else NXLOG_I(kTag, "ultrawide -> %s %s (takes effect on restart)", g3d.ultrawide.c_str(), saved_to);
-    }
     // The mode is stored as intent: the runtime derives the scales and the lock from it and [am] resolution at start-up
     // (nxrt/render_quality.h), so changing the output resolution here or in the launcher cannot leave the scales of another output.
     if (g3d.res_preset != old_g.res_preset) {
         const int idx = std::clamp(g3d.res_preset, 0, kRenderQualityCount - 1);
         const RenderQuality& rq = kRenderQuality[idx];
         std::string err;
-        // Preserve an explicit [xc1de] native_res > 0 for fixed render quality presets: xc1de_boot scales native_res=2
-        // from [upscale] render_quality and disables NVN attachment scaling via game_handles_render_quality, so the
-        // two never multiply (issue #94). Only "console" (share <= 0, dynamic resolution) requires native_res = 0.
         bool ok = config_write("upscale", "render_quality", rq.key, &err);
-        if (ok && rq.share <= 0.0 && config_get_int("xc1de", "native_res", 0) > 0) {
-            ok = config_write("xc1de", "native_res", "0", &err) && config_write("xc1de", "res_class", "0", &err);
-        }
         if (!ok) NXLOG_W(kTag, "cannot persist the 3D render quality to nxrt.ini: %s", err.c_str());
         else NXLOG_I(kTag, "3D render quality -> %s %s (takes effect on restart)", rq.key, saved_to);
     }
