@@ -141,42 +141,73 @@ press A for 12
 ```
 
 ## Fix
-Runtime `nvn_replay.cpp` (StorageBuffer bind): new key `[nvn] mirror_gfx_wb_small_bytes` (default 0 = off in the runtime;
-XC1DE NS2 sets **64** in `xc1de/src/boot.cpp`: the gate is 16 B; 64 covers it with margin and no other graphics storage
-binding of a size seen in the traces (particle ranges ~300 KiB, morph VBs ~60 KiB) comes near; a per-shader match was not
-used because the runtime binding code has no shader hash at hand and a size bound is the same selection here). A
-graphics-stage storage binding of at most that many bytes is written back to the pool at the submission's end
-(`g_cap_wb`) even with `mirror_gfx_storage_writeback = 0`, but is NOT entered in the in-flight exclusion (`g_cap_wr`).
-Review fix 1: the exclusion is what would keep a CPU next-frame reset (100000.0f -> 0.0f, MODIFICATIONS.md DLC movie freeze)
-out of the copy while the GPU work is in flight; without it the CPU's reset is copied in after the submission (queue order),
-so the GPU's value cannot override it. The ~300 KiB particle ranges stay unwritten. Documented in `config/key-docs.tsv`,
-`config/keys.tsv` regenerated.
+Redesign after review round 2 (replaces the size-threshold write-back of 4fdc370/0edca7e).
+- What the gate needs: GPU set (vs `1c5c6103b8077dba` writes 100000.0f into **all** 16 B of its binding; decompiled from
+  `shader_cache\spirv\1c5c6103b8077dba.spv`; vs `e8d2e97fefaacd4b` adds the gate's x/y to the quad's position, so set =
+  drawn off screen), CPU reset to 0.0f, both in submission order with present_ahead on.
+- Change: the gate is identified by shader, not by size: new key `[nvn] mirror_gfx_wb_shaders` (runtime default empty;
+  XC1DE NS2 `1c5c6103b8077dba` in `xc1de/src/boot.cpp`). A listed graphics shader's storage write goes the compute way:
+  `cap_note_write` = write-back at the end of its submission (before its serial signals) **and** the in-flight exclusion
+  (`g_cap_wr`). No other binding changes class (the 64 B bindings of fs `fbbd55a7150bd6c3` / `564c942dabc79680` stay in
+  the copy; `trace_gfx_wb` lists the graphics storage writes). `mirror_gfx_wb_small_bytes` and the `wb_small` path are gone.
+- The rules moved into a pure header, `runtime/src/gfx/nvn/nvn_capture_order.h` (exclusion set, copy spans, prune,
+  `note_write` with its dedup, shader list, binding class), used by `nvn_gpu_pool.cpp` / `nvn_replay.cpp` and tested.
+- Why race-free (per gate range R, written by submission N):
+  - Finding 2 (stale page copy undoing the set): a capture taken before N completed (`done < N`) leaves R out of what it
+    copies, at byte granularity (`copy_spans`), so CPU writes elsewhere on the page get in and R keeps N's value.
+  - Finding 1 (late write-back over a CPU reset): N's write-back lands before N's serial signals; nvnSyncWait waits for the
+    real serial (`api_device.cpp` nvnSyncWait -> `wait_serial`). A reset made after the game saw N complete is therefore
+    after the write-back in the pool, and the next capture (done >= N) copies it into the copy unexcluded. A reset that
+    races an in-flight N (a race on the console too) is ordered *before* N's set in both views: the capture leaves it out
+    of the copy and N's write-back covers it in the pool, so pool and copy never disagree (the old path split them: copy
+    0, pool 100000, then the next page capture stuck the gate). Measured: the game does not race (below).
+  - Finding 3 (dedup): every write-back entry is also an in-flight entry (`note_write` adds both or neither), so a range
+    the dedup skips is still excluded through the entry that covers it.
+  - Finding 4: identity by shader hash; nothing else gets the class.
+  - Finding 5: the DLC/film movie uses the same gate; film check run (below).
+- Measured protocol (`trace_gfx_wb`, film run 130341, present_ahead=1, render_scale=3): 729 gate write-backs landing
+  (0 -> 100000) and 725 CPU resets (100000 -> 0); **every reset was seen with the gate's last GPU write complete, none in
+  flight**. Sets and resets pair up 1:1, so no invisible same-value reset in flight either. Load list (run 124642): 9 gate
+  slots, set once each, never reset (draw once per picture).
 
 ## Regression check
-`tests/tt/save_pictures_0011.tt` + `tests/tt/save_pictures_0011_check.py <run>` (crops the three picture boxes of
-`shots\list1.png`, correlates each with its `.tmb`, > 0.7 passes; right pictures score 0.84-0.96, black 0).
-Both runs are the same DLL (this branch @ 1425781+), fixture film-0027, `-DebugMode -Wait 1800`; settings off defaults per
-summary: reference.ini (mirror_capture=auto, present_ahead=auto, mirror_gfx_storage_writeback=0, DLSS K, 3840x2160),
-xc1de.fps=120 / language Japanese from agent-run.
-- After (default 64, no exclusion): `F:\Games\XB\work\sandbox\save-pictures\runs\20261214-120515`: corr 0.959 / 0.906 / 0.844, PASS.
-- Before (`-Set nvn.mirror_gfx_wb_small_bytes=0` = the old behaviour): `...\runs\20261214-120729`: corr 0.015 / -0.040 / 0.844 (slots 1-2
-  black), FAIL.
-- Waterfall mist [measured only as a proxy; no recorded repro location/fixture for the blink exists]: the mist's cause was
-  ~300 KiB particle ranges written back. The runtime's own stats line (`mirror_capture, last 10 s: written back`) in steady
-  state: 1386 KiB / 4724 ranges (fix on) vs 1346 KiB / 2715 ranges (old, run 120729): +40 KiB per 10 s, ~2000 more
-  ranges, i.e. only small bindings; the old ~65 MB/s of the all-write-back variant is not back. So the large buffers are
-  untouched by construction. A real mist look in game stays for the user (Verify).
+- Unit: `runtime/tests/gfx/test_nvn_capture_order.cpp` (group `gfx_nvn_capture_order`, 7 tests): a model of one pool page
+  (CPU writes, submit-time capture, replay records ahead of the GPU, GPU runs later) played through the real rules: the set
+  reaches the CPU (copy-only rule: it does not); a capture taken in flight does not undo the set (finding 2; the 0edca7e rule
+  does: draw-always); a fenced reset reaches the GPU and is not overwritten (finding 1); a racing reset is ordered before
+  the set in both views (the 0edca7e rule splits the views, then sticks the gate); the dedup keeps the exclusion (finding 3);
+  copy-span arithmetic; shader list and binding class. 7 passed (built with clang-cl against `build\rt\runtime\nxrt.lib`).
+- Game: `tests/tt/save_pictures_0011.tt` + `tests/tt/save_pictures_0011_check.py <run>` (> 0.7 correlation per picture).
+  Same DLL (this branch @ 7ad3c5f; the run log names fd4c69e, the HEAD before the commit of the same tree), fixture film-0027,
+  `-Seconds 110 -DebugMode -Wait 1800`; settings off defaults from summary.json: reference.ini (`nvn.mirror_capture=auto`,
+  `nvn.present_ahead=auto`, `nvn.mirror_gfx_storage_writeback=0`, DLSS K, 3840x2160), `xc1de.fps=120`,
+  `system.language=Japanese` (agent-run), debug.enabled=1.
+  - After (`-Set nvn.trace_gfx_wb=1`): `F:\Games\XB\work\sandbox\save-pictures\runs\20261214-124642`: corr 0.959 / 0.906 / 0.844, PASS.
+  - Before (`-Set nvn.mirror_gfx_wb_shaders=none`): `...\runs\20261214-125723`: corr 0.015 / -0.040 / 0.844, FAIL (slots 1-2 black).
+- Movie: `tests/tt/film_0027.tt` + `py -3 tools\dev\film_slots.py <run>`, `-Seconds 440 -DebugMode -Set
+  xc1de.fps=120,nvn.present_ahead=1,gfx.render_scale=3,nvn.film_slot_trace=1,nvn.trace_gfx_wb=1` (reference.ini otherwise):
+  `...\runs\20261214-130341`: agent-run PASS (0 errors), film_slots PASS (steps back 0, not matched inside 0; 2 films,
+  2817 presents); the film binds the gate (vs `1c5c6103b8077dba`, 6 slots watched).
+- Particles: `tests/tt/perf_rotate.tt` (film-0027, Colony 9 at night, particles on screen; no waterfall fixture exists), `-Seconds 260
+  -DebugMode -Set nvn.present_ahead=1,gfx.render_scale=3` (reference.ini otherwise): `...\runs\20261214-131028`: agent-run
+  PASS, PERF_END reached, 0 errors. Statistics "mirror_capture, last 10 s", last four windows: written back 14074 / 19033 /
+  17150 / 19980 KiB, in-flight bytes left out 242 / 285 / 290 / 290 KiB: the same as the earlier runs with the gate off
+  (17353 / 15515 / 16172 KiB, 286 / 239 / 283 KiB, run 122908), far from the ~65 MB/s of writing the particle ranges back.
+  The mist itself stays a user check.
+- `tools\ci\check.ps1`: ok.
 
 ## Diagnostics added
-- `[nvn] trace_tex_size = 320x180,240x180,256x144`: `nvn.tev` lines per texture of those sizes (init, CPU writes,
-  upload path, hash), and a Warning "its memory changed since the upload with no write reported" at use (debug key).
-- `[nvn] trace_tex_heal = 1`: re-upload such a texture (stopgap test; debug key).
+- `[nvn] trace_tex_size = 320x180,240x180,256x144` and `[nvn] trace_tex_heal = 1` (investigator; debug keys, still in;
+  remove at resolve or keep as the texture tracer).
+- `[nvn] trace_gfx_wb = 1` (debug key, this fix): promoted, documented in `config/key-docs.tsv` and the tools table of
+  `docs/DIAGNOSTICS.md` (the tool for "which graphics storage writes exist" and for the gate's ordering).
 
 ## Verify steps
 1. Install, load the game, open Load from the title: all slot pictures show their screenshots (not black/noise); repeat
    after a save and an autosave.
-2. Go to a waterfall (render scale 3 if you used it for the blink): the mist does not blink.
-3. The rare clothes-texture flash is not covered; note it if it still happens.
+2. Play a DLC opening movie (Future Connected) and an Event Theater film: the picture runs to the end, no freeze.
+3. Go to a waterfall (render scale 3 if you used it for the blink): the mist does not blink.
+4. The rare clothes-texture flash is not covered; note it if it still happens.
 
 ## History
 - 2026-12-09: plan opened on feature/xc1de-tex-garble; diagnostic merged into dev (WIP)
@@ -212,3 +243,10 @@ xc1de.fps=120 / language Japanese from agent-run.
   as such. Next: redesign (per-submission ordered merge with write stamps, or the identified gate specially), race
   argument in the issue, runtime unit tests for both race directions and the dedup case, save_pictures_0011 before/after,
   film_0027 movie check (present_ahead=1, render_scale=3), a particle run, check.ps1.
+- 2026-12-14 (xc1de-feature, redesign after review round 2): gate identified by shader (`[nvn] mirror_gfx_wb_shaders`,
+  XC1DE NS2 `1c5c6103b8077dba`) and routed through the normal write path (write-back + in-flight exclusion); rules in
+  `nvn_capture_order.h` with unit tests (7 pass); `mirror_gfx_wb_small_bytes` removed. Measured with the new `trace_gfx_wb`
+  probe: the game resets the gate only after the setting submission completed (725 of 725 resets, film at
+  present_ahead=1 + render_scale=3). Pictures before/after FAIL/PASS (125723 / 124642), film_slots PASS (130341),
+  particles unchanged (131028), check.ps1 ok.
+- 2026-12-14 13:20: status fix-ready -> fix-ready
