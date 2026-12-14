@@ -2,7 +2,7 @@
 id: 0025
 title: F4 opens an empty destination picker
 type: chore
-status: fix-ready
+status: verifying
 severity: S4
 area: xc1de
 found_in: dev @ 9fbcffa
@@ -60,3 +60,5 @@ The build proves no other caller; entry: press F4 in game, nothing opens (Verify
 ## History
 - 2026-12-11 15:41: new
 - 2026-12-14 (main session): removed the F4 and ZL+R3 picker hotkeys (fix-ready).
+- 2026-12-14 (main session): smoke F:/Games/XB/work/sandbox/f4-picker/runs/20261214-020035 PASS (0 errors); review low clean; merged into dev, verifying.
+- 2026-12-14 02:01: status fix-ready -> verifying
