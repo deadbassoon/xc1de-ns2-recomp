@@ -40,7 +40,8 @@ the page into the watched set.
 `mem/write_watch.cpp:750`, `nvn_gpu_pool.cpp:1610` (0047 table). `[nvn] mirror_valid_s=5` did not help (0047).
 
 ## Root cause
-Not a defect: a cost of the full-range write-watch design.
+Not a defect: a cost of the full-range write-watch design. Measured (see Regression check): the poll is ~1,500 GetWriteWatch
+calls a capture over a fragmented armed set of ~18k VAMM pages, of which ~400 are written within any 120 polls.
 
 ## Fix
 xc1de-feature (Opus; design first, written into the issue before code). Risks named by 0047: pages made read-only must never
@@ -135,6 +136,26 @@ reported). (3) perf_rotate key on vs off, then the rendering guards above.
 ## Regression check
 Unit tests for the page-set rules plus the poll time before/after and the rendering checks above, all with the key on.
 
+**Done so far** (commit e32f084; the runs' build-info says 0b085a8 dirty: the DLL was built before the code commit, same code):
+- Unit: `nxrt_tests write_watch`: 9/9 pass, new `vamm_hot_cold_pages` (decay protects after `ww_hot_polls` quiet polls, a
+  written page stays watched; a write to a cold page faults once, stays armed and valid, the next poll reports it once; ReadFile
+  into cold pages fails without an OsWriteScope and works with it; `release_written` and `forget` unprotect; `import_pin` makes
+  cold pages writable and blocks decay, overlapping pins counted; unpin lets them go cold again) and
+  `vamm_destroy_makes_cold_pages_writable`. Full suite `tools\ci\unit-tests.ps1`: 161/161. `check.ps1`: ok.
+- Diagnostics run, key off (`runs\20261214-143557` in `F:\Games\XB\work\sandbox\write-watch-split`, settings: reference
+  ini + `xc1de.fps=120 (-Set)`; PASS, 0 errors; other agents' games/builds may have overlapped, not recorded): measured turns
+  poll **2.03-2.05 ms** per capture (13 VAMM regions; per region poll 114-115 GetWriteWatch over 10.2 MiB, so ~1,500 calls a
+  capture: the cost is the number of calls over a fragmented armed set, not one big span as 0047 assumed); armed 17.5-18.1k
+  pages, **1.55-1.63k under a GPU import** (9 %), **written in the last 120 polls 388-407** (2.3 %). Fps 116.0 / 116.0, 1% low
+  98.0 / 97.9, guestWait 0.3 ms.
+- Key on (`memory.ww_hot_cold=1 (-Set)`, otherwise the same): `runs\20261214-144028` and repeat `runs\20261214-144641`, both
+  PASS, 0 errors: poll **0.39-0.44 ms** (per region poll 12.3-13.6 calls over 1.1-1.2 MiB; cold 15.2-17.1k pages; 30-63 cold
+  writes and 37-86 pages made cold per 10 s while turning). The builder saves ~1.6 ms. **But the frame is worse**: 112.1-115.3
+  fps, 1% low 66.3-78.4, guestWait 1.2-1.6 ms; standing before the turn also worse. Same signature as 0047's `hcfff` run (a
+  faster builder alone); filed as **issue 0052**. Not judged as this feature's fault yet, but it is what a player would get.
+- Not run yet: the rendering guards (save_pictures_0011, film_0027 + film_slots.py at present_ahead=1 render_scale=3,
+  event_theater_0026 at max multipliers), the 20-minute soak.
+
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 - Log line `nvn.pool: mirror_capture poll, last 10 s: ...` (beside the existing `mirror_capture time` line, same 10 s cadence,
@@ -150,6 +171,13 @@ Unit tests for the page-set rules plus the poll time before/after and the render
 1.
 
 ## History
+- 2026-12-14 (xc1de-feature): design written and committed (0b085a8), then implemented behind `[memory] ww_hot_cold` (e32f084):
+  unit tests and check green, 3 perf_rotate runs. The split works (poll 2.04 -> 0.40 ms, no errors, no unclaimed faults) but
+  frames at the cap get worse with it (issue 0052); poll is above the 0.15 ms goal (pinned imported pages and the 1-word gap
+  coalescing leave ~160 calls a capture). Left at in-progress; key stays default off. Next, for whoever continues: (1) 0052
+  first (why a faster builder loses frames), then rerun key on/off; (2) for the remaining 0.4 ms: coalesce watched words across
+  wider gaps (a call costs ~2 us, a span page far less), or skip regions with no watched page; (3) then the rendering guards and
+  the soak with the key on.
 - 2026-12-14 14:18: new
 - 2026-12-14 (main session): filed from 0047 at the user's request (item 5); next: fix (xc1de-feature, Opus), design first.
 - 2026-12-14 14:18: status new -> triaged
