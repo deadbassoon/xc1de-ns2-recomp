@@ -2,7 +2,7 @@
 id: 0039
 title: Grass distance x8
 type: feature
-status: fix-ready
+status: verifying
 severity: S4
 area: gfx
 found_in: dev@ec43153
@@ -65,3 +65,4 @@ None (grass_probe pre-exists).
 - 2026-12-14 (Opus RE leg): findings 1-3 answered in Root cause (bitmap fixed 8 KiB at X0, holds r < 1280: cap 600 kept; arena needs f^2 x 128 KiB: default 8192, factor capped by the arena). Commits f53d052 (code), e9d0ac3 (checks). Build + check.ps1 ok. Post-change run: the main session's queued field_0039 run (picks up this DLL).
 - 2026-12-14 (Opus RE leg, cont.): run 20261214-001745 (cap 600) crashed in fn 0x6a46e0: its bitmap is n^2 x 5 bits, not n^2; 600 overruns the 8 KiB into the cell pool. Cap back to 300 at every factor (79e9e1f); field_0032_check fails on a crash file. Re-run field_0039: 20261214-002135.
 - 2026-12-14: run 20261214-002135 PASS (see Regression check). Left: perf re-measure x4 vs x8 with OBS closed (tests/tt/perf_rotate_grass.tt); the user's in-game verify of 6x/8x.
+- 2026-12-14 01:57: status fix-ready -> verifying
