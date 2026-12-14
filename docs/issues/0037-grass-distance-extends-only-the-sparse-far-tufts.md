@@ -2,7 +2,7 @@
 id: 0037
 title: Grass distance extends only the sparse far tufts, not the dense grass ring
 type: feature
-status: fix-ready
+status: verifying
 severity: S4
 area: gfx
 found_in: dev@3f9ad4b
@@ -418,3 +418,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-14 (xc1de-feature, review round 2): all five findings fixed (Fix "Review round 2"); before FAIL 20261214-134812, after PASS
   20261214-135437; field_0032 PASS 20261214-141506; fx_arena_kb=0 run 20261214-141837 shows no conversion. build-dll ok, check.ps1 ok.
 - 2026-12-14 14:22: status fix-ready -> fix-ready
+- 2026-12-14 15:12: status fix-ready -> verifying

@@ -2,7 +2,7 @@
 id: 0011
 title: Save-slot pictures and textures sometimes garble
 type: bug
-status: fix-ready
+status: verifying
 severity: S2
 area: gfx
 found_in: dev@2b8dbda
@@ -250,3 +250,4 @@ Redesign after review round 2 (replaces the size-threshold write-back of 4fdc370
   present_ahead=1 + render_scale=3). Pictures before/after FAIL/PASS (125723 / 124642), film_slots PASS (130341),
   particles unchanged (131028), check.ps1 ok.
 - 2026-12-14 13:20: status fix-ready -> fix-ready
+- 2026-12-14 15:12: status fix-ready -> verifying
