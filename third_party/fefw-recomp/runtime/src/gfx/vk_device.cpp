@@ -981,18 +981,29 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     }
 #endif
     // [dlss] frame_gen = fsr3: the FSR 3 swapchain presents and acquires on queues of its own (extras/framegen_ffx.h)
-    uint32_t fg_queues = 0;
+    uint32_t fg_queues = 0, present_queues = 0;
     if (!headless) {
         uint32_t nfam = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(physical_, &nfam, nullptr);
         std::vector<VkQueueFamilyProperties> fams(nfam);
         vkGetPhysicalDeviceQueueFamilyProperties(physical_, &nfam, fams.data());
         if (queue_family_ < nfam) fg_queues = extras::ffx_fg_extra_queues(fams[queue_family_].queueCount);
+        // [gfx] present_decouple (issue 0038): a second queue of the same (graphics + present) family for the renderer's present
+        // thread, so a presentation engine that holds the swapchain images back (a window capture) stalls that queue, not the
+        // game's. Same family: no queue family ownership transfers. Not with frame generation (it brings its own present path).
+        if (config_get_bool("gfx", "present_decouple", false)) {
+            if (extras::framegen_mode() != 0)
+                NXLOG_W(kTag, "[gfx] present_decouple ignored: frame generation presents on its own");
+            else if (queue_family_ >= nfam || fams[queue_family_].queueCount < 2)
+                NXLOG_W(kTag, "[gfx] present_decouple ignored: queue family %u has a single queue", queue_family_);
+            else
+                present_queues = 1;
+        }
     }
     const float prio[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qci.queueFamilyIndex = queue_family_;
-    qci.queueCount = 1 + fg_queues;
+    qci.queueCount = 1 + fg_queues + present_queues;
     qci.pQueuePriorities = prio;
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &en};
     dci.queueCreateInfoCount = 1;
@@ -1019,6 +1030,11 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     }
     volkLoadDevice(device_);
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
+    present_queue_ = VK_NULL_HANDLE;
+    if (present_queues) {
+        vkGetDeviceQueue(device_, queue_family_, 1, &present_queue_);
+        NXLOG_I(kTag, "present decoupled: the swapchain is presented from queue 1 of family %u (the game's queue is 0)", queue_family_);
+    }
     if (fg_queues) extras::ffx_fg_install(*this, fg_queues);
 
     uint32_t nq = 0;
@@ -1411,6 +1427,7 @@ void Device::wait_idle() {
     VkResult r = VK_SUCCESS;
     {
         std::lock_guard<std::mutex> ql(queue_mutex_);
+        std::lock_guard<std::mutex> pl(present_queue_mutex_);   // vkDeviceWaitIdle needs every queue of the device to itself
         r = vkDeviceWaitIdle(device_);
     }
     note_device_lost(r, "Device::wait_idle");
