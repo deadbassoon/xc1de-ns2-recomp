@@ -46,6 +46,7 @@ struct PadMemory {
     uint8_t axis_hot = 0;    // bit per axis: past the threshold, not yet back below the re-arm level
     uint8_t face_held = 0;   // bit per Face
     uint8_t face_swap = 0;   // bit per Face: the swap latched on that button's rising edge
+    bool armed = false;      // a polled sample has been stored: prev_* and axis_hot are real
 };
 
 struct State {
@@ -81,13 +82,14 @@ inline Result update(State &st, const Sample *s, size_t n, const int rest[6]) {
         // Activity: a new button edge, or an axis crossing its threshold from below. A fresh pad's first sample only arms its
         // buttons and axes: a bit that is always set (a neutral hat bit, a synthetic pad) must not count as a press when a pad is
         // listed again under a new instance id.
-        bool active = known && ((p.buttons & ~m.prev_buttons) | (p.raw_buttons & ~m.prev_raw)) != 0;
+        const bool armed = known && m.armed;   // a pad first listed unpolled has no real previous sample yet
+        bool active = armed && ((p.buttons & ~m.prev_buttons) | (p.raw_buttons & ~m.prev_raw)) != 0;
         for (int a = 0; a < 6; ++a) {
             const int on = a < 4 ? kStickOn : kTrigOn, off = a < 4 ? kStickOff : kTrigOff;
             const int d = std::abs(p.axes[a] - rest[a]);
             const uint8_t bit = static_cast<uint8_t>(1u << a);
             if (d > on) {
-                if (!(m.axis_hot & bit) && known) active = true;
+                if (!(m.axis_hot & bit) && armed) active = true;
                 m.axis_hot |= bit;
             } else if (d < off) {
                 m.axis_hot &= static_cast<uint8_t>(~bit);
@@ -95,6 +97,7 @@ inline Result update(State &st, const Sample *s, size_t n, const int rest[6]) {
         }
         m.prev_buttons = p.buttons;
         m.prev_raw = p.raw_buttons;
+        m.armed = true;
         if (active) { any_active = true; active_id = p.id; active_kind = p.kind; }   // several in one poll: the last listed wins
         // Faces: latch the pad's swap on each rising edge, keep it while held.
         for (int f = 0; f < 4; ++f) {
