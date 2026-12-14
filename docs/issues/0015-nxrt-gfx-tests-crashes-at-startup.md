@@ -2,7 +2,7 @@
 id: 0015
 title: nxrt_gfx_tests crashes at startup on this machine
 type: bug
-status: fix-ready
+status: resolved
 severity: S2
 area: tooling
 found_in: dev@8a37830
@@ -47,3 +47,4 @@ Unknown; static initialisation order is the first suspect (see b99d8b5).
 - 2026-12-11 10:50: converted to an issue (triaged); next action: investigate
 - 2026-12-13 23:51: status triaged -> in-progress; branch  -> feature/gfx-tests
 - 2026-12-13 23:59: status in-progress -> fix-ready
+- 2026-12-14 00:00: status fix-ready -> resolved
