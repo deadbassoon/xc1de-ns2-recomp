@@ -111,14 +111,16 @@ change for this issue. With `render_quality = console` (or `dynamic_res = consol
 paused cutscene pulses at its steps (by design of that setting).
 
 ## Regression check
-`tests/tt/paused_cutscene_0016.tt` (Event Theater chapter 1, PLUS pause, 41 shots + 1 later) and
-`tests/tt/paused_cutscene_0016_check.py <run>` (worst % of pixels > 8 between consecutive shots, Pause label box masked; PASS <= 0.1).
-Command: `agent-run.ps1 -Wait 1800 -Seconds 260 -DebugMode -Script tests\tt\paused_cutscene_0016.tt -Set xc1de.fps=120,nvn.present_interval_hz=120`.
-- Default (`dynamic_res = auto`, top rung held): `...\runs\20261214-012120` PASS, worst 0.000 (settings: reference.ini keys, `xc1de.fps 120`, `nvn.present_interval_hz 120`, debug on).
-- `-Set xc1de.dynamic_res=console` (game's ladder): `...\runs\20261214-011141` (the investigator's run D, same script) check gives FAIL, worst 0.525 (his metric 0.842).
-  Caveat: the ladder's steps are not deterministic. Two further console runs, `20261214-011753` (0.050) and `20261214-012508` (+ `trace_dynres=1`,
-  ladder stepped 11 times while paused, 0.006), stayed under the 0.1 limit, so a console run can pass by luck; the default run cannot fail by that route.
-  All paths under `F:\Games\XB\work\sandbox\paused-shimmer`.
+`tests/tt/paused_cutscene_0016.tt` (Event Theater chapter 1, PLUS pause, 41 shots + 1 later, `@log paused0016: paused` / `: end`) and
+`tests/tt/paused_cutscene_0016_check.py <run>`: PASS needs 0 ladder steps (`dynres: level` lines between the two script lines; needs
+`xc1de.trace_dynres=1`) AND the worst % of pixels > 8 between consecutive shots (Pause label box masked) <= 0.1.
+Command: `agent-run.ps1 -Wait 1800 -Seconds 260 -DebugMode -Script tests\tt\paused_cutscene_0016.tt -Set xc1de.fps=120,nvn.present_interval_hz=120,xc1de.trace_dynres=1` (+ `,xc1de.dynamic_res=console` to fail).
+Settings off default: reference.ini keys, `xc1de.fps 120`, `nvn.present_interval_hz 120`, `xc1de.trace_dynres 1`, debug on (console run also `xc1de.dynamic_res console`).
+- Default (`dynamic_res = auto`, top rung held): `...\runs\20261214-013113`: 0 steps, worst 0.000, PASS.
+- Console (game's ladder): `...\runs\20261214-013433`: 10 steps while paused, worst 0.010, FAIL (on the step count).
+- Why the step count: the pixel metric alone passed 2 of 3 console runs (`20261214-011753` 0.050, `20261214-012508` 0.006 with 11 steps; only `20261214-011141` failed, 0.525).
+  Whether a step shows as changed pixels depends on the scene at that moment; whether the ladder steps at all is the cause and is logged exactly.
+All paths under `F:\Games\XB\work\sandbox\paused-shimmer`.
 
 ## Diagnostics added
 None kept (the script and check are tests; `xc1de.trace_dynres` is an existing key).
