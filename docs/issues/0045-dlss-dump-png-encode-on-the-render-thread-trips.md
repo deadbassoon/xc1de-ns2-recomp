@@ -44,14 +44,19 @@ pause the watchdog while a dump encodes. Find the dump writer with `rg -n dump_m
 `maybe_dump` (api_dlss_replay.cpp) ran in `f.defer` on the render thread: a pass over 8M pixels per image plus three `save_png_rgba` encodes (4K) took ~7 s here and >10 s on the far-birds run, so the watchdog saw no frame tick.
 
 ## Fix
-The deferred callback only copies the readbacks and frees the buffers; the .bin/.txt writes, luma mean and PNG encodes run on a detached worker (`gfx::png_job_begin/end` count it in `g_png_writes`, so `wait_screenshot_writes`, now up to 60 s, holds the test runner exit). File names and `dump_max` unchanged. MODIFICATIONS.md has the row.
+The deferred callback only copies the readbacks and frees the buffers; the .bin/.txt writes, luma mean and PNG encodes run on ONE long-lived worker (`dlss-dump` thread, api_dlss_replay.cpp `dump_worker`). File names and `dump_max` unchanged. MODIFICATIONS.md has the row. After the third review:
+1. Slots count frames and a pair reserves both when its first frame is taken (`dump_reserve_pair`, 2 slots = one pair in flight), else the whole pair is dropped (logged once per busy spell, not counted toward dump_max). Every early return of a second frame gives its slot back; a network freed with a pending second frame gives it back in `~NetGpu`.
+2. A job counts in `g_png_writes` (`png_job_begin`) only when the deferred callback queues it; a callback that never runs holds nothing.
+3. The worker catches every exception around the pop and `write_dump`, logs NXLOG_E and still releases the slot and `png_job_end`; the callback catches a failed ~150 MB copy, drops the frame and releases its slot.
+4. `nxrt::shutdown` stops samplers, hitch, watchdog and starvation guard under `g_lock`, then waits for the writers without `g_lock` (a `g_stopping` flag keeps a second call out), then memguard/log flush. tt `end_run` skips the wait on a freeze verdict and sets `diag_set_exiting` before waiting when writes are pending (a scripted pass on the render thread stops the frames). The wait bound is 30 s, not 15: a measured 4K pair takes 14 s on the title screen (run 20261214-022240: 80.3 s taken, 94.4 s written) and more than 20 s in a busy field (far-birds).
+Also: the `_final` readback is invalidated before it is read, and a failed buffer allocation frees `bf` too.
 
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
-`tests/tt/dump_encode_0045.tt` (`agent-run.ps1 -DebugMode -Script tests\tt\dump_encode_0045.tt -Seconds 200 -Wait 1800 -Set dlss.dump_max=2`). Check: the "dumped dlss_" log lines come from a worker thread, not `nvn-render`; verdict PASS.
-- Before: far-birds run 20261214-013134 FAIL (freeze). Unfixed DLL on the title screen, F:\Games\XB\work\sandbox\dump-encode\runs\20261214-020202: PASS by verdict (encode ~7 s, under the 10 s watchdog) but "dumped" lines on `nvn-render`.
-- After (one long-lived worker, queue cap 2): ...\runs\20261214-021156 PASS, "dumped" lines on the worker thread, 3840x2160 pairs written. Settings: reference.ini, xc1de.fps=120, dlss.dump_max=2, default watchdog.
+`tests/tt/dump_encode_0045.tt` (`agent-run.ps1 -DebugMode -Script tests\tt\dump_encode_0045.tt -Seconds 200 -Wait 1800 -Set dlss.dump_max=4`). Check in nxrt.log: "dumped dlss_" lines on `dlss-dump`, not `nvn-render`; a "dump pair dropped" line while the first pair is written (dump_every 5); 4 dumps in two whole pairs; the second pair written after "run ended" with no freeze; verdict PASS.
+- Before: far-birds run 20261214-013134 FAIL (freeze). Unfixed DLL on the title screen, F:\Games\XB\work\sandbox\dump-encode\runs\20261214-020202: PASS by verdict (encode ~7 s per frame, under the 10 s watchdog) but "dumped" lines on `nvn-render`.
+- After (pair slots, this leg): F:\Games\XB\work\sandbox\dump-encode\runs\20261214-022240 PASS, errors 0. Pairs dlss_2_7975/7976 and dlss_2_9515/9516 on `dlss-dump`, one drop line (busy spell), the second pair written at 101.4 s and 108.3 s after "run ended" at 100.3 s, no freeze report. Settings off default: reference.ini, xc1de.fps=120, nvn.present_interval_hz=120, dlss.dump_max=4, debug.enabled=1, default watchdog.
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
@@ -71,3 +76,5 @@ None.
   3. Worker: try/catch around write_dump; on any exception NXLOG_E, then still release the slot and png_job_end. Never let an exception leave the thread.
   4. Shutdown: wait for the queue (bounded, 15 s is enough for one 4K pair here) before taking g_lock and after the watchdog / starvation guard / samplers are stopped, so a clean exit never reports a freeze; tt finish keeps its wait but skips it when the verdict is a freeze. Revert the tt wait to 15 s unless a measured 4K pair needs more.
   Unit-test what is pure (the reservation / pair accounting) if it can be split out; else a tt run with dump_every small and dump_max 4 that shows a full queue drops whole pairs (log).
+- 2026-12-14 (Opus leg): the four review decisions done (commit on feature/dump-encode); tt run 20261214-022240 PASS shows whole pairs, one drop line, the end waiting for the second pair without a freeze. Wait bound 30 s (measured pair 14 s here, >20 s far-birds). Runtime unit tests not rebuilt (no build dir in the worktree); tt_core end_run only changes when PNG writes are pending.
+- 2026-12-14 02:25: status fix-ready -> fix-ready
