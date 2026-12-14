@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Keyboard tab logic in apps/launcher/bindings_edit.cpp: the list rows, slot edits, clears and resets on the factory bindings.
 // Only in-memory settings are used; no file, no window.
+#include "play_test_game.h"
 #include "test_framework.h"
 
 #include <cstddef>
@@ -10,6 +11,7 @@
 #include "bindings_edit.h"
 
 NXTEST_GROUP(launcher_bindings_edit)
+NXTEST_GROUP_SETUP(nxtest::use_play_test_game)
 
 namespace {
 

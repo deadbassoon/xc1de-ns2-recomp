@@ -2,6 +2,7 @@
 // Tests for the freeze watchdog and thread dump (nxrt/diag.h). Every case stops the watchdog it starts. Fire counts are
 // compared as deltas because the counter is process-wide. The frame counter is process-wide too; the first case runs
 // before any tick in this group, so it also covers a freeze before the first frame.
+#include <process.h>
 #include "test_framework.h"
 
 #include "nxrt/abi.h"
@@ -44,7 +45,7 @@ std::string exe_dir() {
 std::string temp_file(const char* tag) {
     char dir[MAX_PATH];
     DWORD n = GetTempPathA(MAX_PATH, dir);
-    return std::string(dir, n) + "nxrt_wd_" + tag + ".txt";
+    return std::string(dir, n) + "nxrt_wd_" + tag + "_" + std::to_string(GetCurrentProcessId()) + ".txt";
 }
 
 std::string read_file(const std::string& path) {

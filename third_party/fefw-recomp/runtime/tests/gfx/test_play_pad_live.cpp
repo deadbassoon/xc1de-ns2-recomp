@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Play mode, controller path end to end with an SDL virtual gamepad: hot-plug, button/stick/trigger state, gyro, rumble and face-button
 // labels travel SDL -> platform layer -> play mode's frame-boundary hook -> the hid input source the game reads. No hardware needed.
+#include <process.h>
 #include <SDL3/SDL.h>
 
 #include <chrono>
@@ -11,6 +12,7 @@
 #include <string>
 #include <thread>
 
+#include "play_test_game.h"
 #include "test_framework.h"
 
 #include "nxrt/config.h"
@@ -25,6 +27,7 @@ void vibration_dispatch(uint32_t npad_slot, int hand, const hid::VibrationValue&
 }
 
 NXTEST_GROUP(play_pad_live)
+NXTEST_GROUP_SETUP(nxtest::use_play_test_game_with_frame_hook)
 
 namespace {
 
@@ -58,10 +61,12 @@ bool setup() {
     static bool done = false, ok = false;
     if (done) return ok;
     done = true;
-    const auto dir = std::filesystem::temp_directory_path() / "nxrt_play_pad_live_test";
+    const auto dir = std::filesystem::temp_directory_path() / ("nxrt_play_pad_live_test_" + std::to_string(_getpid()));
     std::filesystem::create_directories(dir);
     nxrt::config_set("play", "controls", (dir / "controls.ini").string().c_str());
     nxrt::config_set("play", "game_base", "0x5B00000000");
+    // Only the virtual pad below (an Xbox 360 pad, 045E:028E) may be seen: a controller attached to this machine would otherwise be player one.
+    _putenv_s("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT", "0x045E/0x028E");
     if (!platform::init()) return false;
     play::load();
     play::StartOptions o;

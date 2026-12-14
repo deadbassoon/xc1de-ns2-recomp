@@ -2,7 +2,7 @@
 id: 0041
 title: 8 runtime unit-test groups (play_*, launcher_*) assume the MPR game vocabulary, not fefw
 type: chore
-status: in-progress
+status: fix-ready
 severity: S4
 area: tooling
 found_in: dev@ec43153
@@ -57,20 +57,28 @@ Found by issue 0040. Eight ctest groups (play_config, play_engine, play_pad, pla
 - Related: 0040 (resolved: found these, made the list), 0015, 0028.
 
 ## Root cause
+
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+The 8 groups were written against the MPR game module (factory controls.ini, acts fire / missile / jump, 26 launcher rows, [tweaks]), which this tree does not have; the registered test game (fefw) carries no play defaults at all. On top of that the fork's runtime moved on without these tests: fps key F10 and the rev 1-3 value migrations, 40 ms wheel pulse, hdr/upscale words and the [upscale] quality key, fps detail 0..3, the category-button settings page (no tab bar), and pad_capture / pad_live saw this machine's real controller.
 
 ## Fix
+Test only, no runtime change. `tests/play_test_game.h` (new, shared) builds a test-only copy of the registered game's Info with play_defaults (vocabulary, factory text, additions/changes); `NXTEST_GROUP_SETUP(fn)` (test_framework.h / test_main.cpp) runs it before each case of the 8 groups and test_main restores the registered game after. Expectations updated to this runtime where it differs (see MODIFICATIONS.md row); play_ui drives the category buttons by mouse; pad_capture waits for the virtual pad by id; pad_live ignores other controllers (SDL ignore-except 045E:028E) and uses the fixture's frame hook site. known-unit-failures.txt is now empty. Also (coordinator request): fixed %TEMP% names made unique per process in test_watchdog, test_audio_sink_opts, test_cheats, test_hdr_capture, test_hdr_tonemap_patch, test_hdr_tonemap_scene, test_nvn_shaderint, test_nvn_shaders, test_play_config, test_play_pad_live (parallel unit-test runs collided).
 
 ## Regression check
+
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+Before: `tools\ci\unit-tests.ps1` ok only through the 8 known failures (160 groups, 8 failing). After, with the file emptied: `100% tests passed, 0 tests failed out of 160`, `unit-tests: ok (0 known ...)`; `tools\ci\check.ps1` ok. (The lines left in the file make the script fail "listed as a known failure but passes", which is the guard.)
 
 ## Diagnostics added
+
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+None (temporary debug prints removed).
 
 ## Verify steps
+
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Nothing to check in game (test-only); run `powershell -File tools\ci\unit-tests.ps1`: expect 0 known failures.
 
 ## History
 - 2026-12-14 00:18: new
@@ -78,3 +86,5 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-14 02:10: triaged (xc1de-triage): no duplicate (0040 is the parent, resolved). S4 tooling: the suite is green only through the known-failures list, so these groups guard nothing today (play_* covers our F1 / bindings code). Repro from 0040's run, not re-run. Entry points: runtime CMakeLists.txt:42-44 / :127-137, play_types.h:350-380, the 8 test files.
 - next: fix (xc1de-feature: a test-only vocabulary/defaults fixture registered by the play_* / launcher_* groups, pad capture by id; unit-tests.ps1 green with known-unit-failures.txt emptied of these 8 lines).
 - 2026-12-14 02:25: status triaged -> in-progress; branch  -> feature/unit-vocab
+- 2026-12-14: fix-ready (xc1de-feature). Candidate for 0028 upstream set: test_framework/test_main hook + play_test_game.h; the expectation updates are fork-specific.
+- 2026-12-14 02:52: status in-progress -> fix-ready

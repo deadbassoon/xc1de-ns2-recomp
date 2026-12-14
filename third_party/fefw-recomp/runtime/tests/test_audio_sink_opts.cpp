@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The audio sink options: the WAV writer and the tee sink behind [audio] wav_dump (src/services/audio_wav.cpp), the master volume
 // and the output device listing (src/services/audio_devices.cpp). No real output device is opened here.
+#include <process.h>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -30,7 +31,7 @@ std::vector<int16_t> make_ramp(uint32_t frames, uint32_t channels) {
 }
 
 std::string temp_wav(const char* tag) {
-    return (std::filesystem::temp_directory_path() / (std::string("nxrt_sinkopts_") + tag + ".wav")).string();
+    return (std::filesystem::temp_directory_path() / (std::string("nxrt_sinkopts_") + std::to_string(_getpid()) + "_" + tag + ".wav")).string();
 }
 
 std::vector<uint8_t> read_bytes(const std::string& path) {

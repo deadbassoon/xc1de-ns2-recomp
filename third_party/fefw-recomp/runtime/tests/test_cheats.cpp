@@ -2,6 +2,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <process.h>
 #include <windows.h>
 
 #include <cstdint>
@@ -43,7 +44,7 @@ struct MemArena {
 struct TempDir {
     std::filesystem::path root;
     explicit TempDir(const char* name) {
-        root = std::filesystem::temp_directory_path() / name;
+        root = std::filesystem::temp_directory_path() / (std::string(name) + "_" + std::to_string(_getpid()));
         std::error_code ec;
         std::filesystem::remove_all(root, ec);
         std::filesystem::create_directories(root, ec);
