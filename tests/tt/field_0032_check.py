@@ -40,7 +40,12 @@ def main():
     c9_loaded = None
     mat_load, mat_live = 0, {}
     t0_dropped = False
+    arena_kb, arena_full = None, []
     for line in open(log, encoding='utf-8', errors='replace'):
+        # (issue 0039) the effect arena must cover the factor (F^2 x 128 KiB) and no frame may run past it
+        m = re.search(r'fx arena: effect lists get an arena of (\d+) KiB', line)
+        if m: arena_kb = int(m.group(1))
+        if 'fx arena full' in line or 'fx arena overflow' in line: arena_full.append(line.strip()[:160])
         m = PREFIX.match(line)
         thread = m.group(1) if m else '?'
         m = re.search(r'script: config \[xc1de\] grass_distance = (\S+)', line)
@@ -68,6 +73,9 @@ def main():
     for k in (F + '->1', '1->' + F):
         if mat_live.get(k, 0) < 1: fails.append('live x%s moved no material fade end' % k)
     if c9_loaded != F: fails.append('Colony 9 not loaded at x' + F)
+    print('effect arena: %s KiB, frames past it: %d' % (arena_kb, len(arena_full)))
+    if arena_kb is None or arena_kb < float(F) ** 2 * 128: fails.append('effect arena %s KiB < x%s^2 x 128 KiB' % (arena_kb, F))
+    for l in arena_full[:3]: fails.append('arena: ' + l)
     for k in (F + '->1', '1->' + F):
         if k not in seen: fails.append('live x%s not seen' % k)
     if not t0_dropped: fails.append('ma0000 record not dropped by its map')
