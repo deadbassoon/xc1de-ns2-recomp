@@ -2,11 +2,11 @@
 id: 0046
 title: Shadows flicker and alias (tree shadows, the player's shadow redraws) at some angles
 type: bug
-status: triaged
+status: in-progress
 severity: S3
 area: gfx
 found_in: dev@55194a0
-branch:
+branch: feature/shadow-flicker
 plan:
 reports: []
 soak:
@@ -67,3 +67,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
   sandbox (Colony 9 by day, shots/short capture while turning), A/B the leads in Evidence, find the cause, propose a fix with
   file:line. Consider perf cost of shadow_scale 4 at 120 fps while there.
 - 2026-12-14 10:29: status new -> triaged
+- 2026-12-14 10:29: status triaged -> in-progress; branch  -> feature/shadow-flicker
