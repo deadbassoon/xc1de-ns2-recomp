@@ -238,6 +238,51 @@ On 2c/4t the **frame builder** becomes the limit (its jobs and main's polling sh
   replacing; the rendering cost that limits the frame is already native code (the runtime's replay), and that is where the
   ranked items are.
 
+**More runs** [measured]
+- `hcfff` 135107 (unpinned process, only `sched.host_cpus=fff`): the builder keeps most of its gain (own work 3.8-4.3 ms, `rec`
+  5.2) but the frame is **worse**: 108.2 / 112.0 fps, 1% low 64.1 / 66.3, `sync` 1.0-1.5 ms, replay 5.9-6.6 ms. One run, cause
+  not found (guest threads crowded onto one CCD while the render and driver threads stay outside it is the guess). So the gain
+  needs the whole process on the CCD; the key alone is not a setting to recommend.
+- `ufree` 135934 (unpinned, `xc1de.fps=240`, `gfx.present_mode=immediate`, swapchain logged `present mode immediate`): still
+  116.0 / 115.5 / 116.0 fps (1% low 98.5 standing, 91.8 / 95.8 turning), present wait 2.6 ms. Something else holds 116/s (not
+  the game's limiter, not FIFO); not found. It serves as a second unpinned baseline of today's scene: replay 6.2-6.4 ms
+  (3.4 us/draw), builder 4.7 / 7.35 / 1.16 (1.07).
+
+### Ranked list (2026-12-14)
+Reference, unpinned at 120 in today's scene: **render thread 6.8 ms of work per 8.62 ms frame** (replay 6.3 + end of frame;
+1.8-2.5 ms waiting), **frame builder (guest-83) 6.0 ms** (2.6 ms waiting in present), GPU 6.0 ms. "%" is of that thread's work.
+No run can show fps above 116 here, so gains are ms on the two chains; a CPU with k times this one's single-thread speed
+reaches about `min(1000 / (6.8 / k), 1000 / (6.0 / k))` fps before any of this. "4-core": what the `55` / `ff` / `f` runs say.
+
+| # | Candidate | Where | Gain | 4-core stand-in | Risk | Effort | Guard test |
+|---|---|---|---|---|---|---|---|
+| 1 | Keep the whole process on the CCD with the large L3 on two-CCD X3D CPUs (auto-detected, `[sched]` key to turn off) | `kernel/sched.cpp:199` (process mask is only read today), start-up | render -1.2 ms (-19 %), builder -1.5 to -1.9 ms (-27 %), poll -0.35 ms [measured, 3 pinned runs] | it *is* the `55`/`fff` result; no effect on one-CCD CPUs (most weaker ones) | low: fewer processors for the driver's and loader's threads (loading time not measured) | small | `perf_rotate`: replay <= 2.9 us/draw, `guest_other` <= 3.7 ms on this PC; log line + no-op on a one-CCD CPU; load time of the fixture not longer |
+| 2 | Small replay fixes: pass checkpoint tag without `snprintf`/string/map per pass; `fs_list_matches` memo per shader instead of 8 colliding slots; the `new`/`free` in `run_list` | `nvn_replay.cpp:1427`, `vk_device.cpp:1518`; `nvn_replay.cpp:4191`; `run_list` :7733 | render -0.5 ms (-8 %): 0.21 + 0.22 + 0.13 [measured shares] | same | low | 1 day | rstats `pass` 0.50 -> ~0.38 and `dyn` 0.24 -> ~0.12 us/draw; unit test: new `fs_list_matches` equals the old one over all list keys x shader hashes; a device-lost report still carries pass tags |
+| 3 | `push_uniforms` + `ubo_only_rebind` on by default | keys exist (`nvn_pipeline.cpp:768-785`, `nvn_replay.cpp:5172`) | render -0.35 ms (-5 %) [measured, exp1] | same | medium-low: another binding path for every draw; picture not compared yet | flip + soak | rstats `sets` <= 0.72 us/draw; `@shot` pairs on/off at fixed frames equal; validation-layer run clean |
+| 4 | Fewer render-pass restarts (79 % of the traced frame's passes restart on the same targets) | `ensure_pass` :1276, the 36 `end_pass()` call sites | render up to -0.5 ms (-7 %) + some GPU [guess until counted] | same | medium: pass parameters carry correctness fixes (read-only depth, feedback loops) | probe 0.5 day, fix days | new rstats passes/frame falls from ~500; `[nvn] rt_check` clean; shot pairs equal |
+| 5 | Write-watch poll: watch only the pages written lately, protect the rest (first write faults once and moves the page to the watched set) | `mem/write_watch.cpp:750`, `nvn_gpu_pool.cpp:1610` | builder -0.8 to -1.0 ms (-15 %) [poll measured; the split is a design] | poll is 0.73-0.88 ms there: -0.6 ms | medium-high: read-only guest pages (kernel-mode writes such as file reads into them fail instead of faulting: every host write path must unprotect first); the flicker fixes rest on this code | 1-2 weeks | `mirror_capture time` poll <= 0.15 ms; write-fault counter; the mirror_capture flicker scenes; a long soak |
+| 6 | main's job polling gives the processor away when it finds nothing (and `busy_pump` reads the clock every Nth call) | entry hooks on `f_71009b20a0` / `f_71009b4400` (as `kernel/busy_mutex.cpp` does for `LockBusyMutex`); `gfx/play/play.cpp:82` | no frame gain with free cores; frees 0.25-0.3 core; `busy_pump` -0.36 ms of main | `ff`: the render thread's +1 ms against `55` may be this [guess]; `f`: relief for the starved builder | low-medium: a yield in a spin loop; latency if it yields to the wrong thread | 1-2 days | sampler: main busy 69 % -> ~45 %; fps and 1% low not lower on masks `fff`, `ff`, `f`; `[kernel] wait_stats` wake latency unchanged |
+| 7 | Skip rebuilding texture sets whose inputs did not change (today every draw resolves and hashes all bindings before the cache lookup) | `build_set` :3153, `bind_sets` :3971 | render -0.3 ms [guess: 950 hits/frame x ~0.35 us] | same | medium: a stale set shows the wrong texture | days, after 3 | new counter "hits with unchanged inputs"; debug key that builds anyway and compares |
+| 8 | Multi-threaded recording | all of `nvn_replay.cpp` | render -2.5 to -3.2 ms (-40 to -50 %) with 2-3 recorders, +10-15 % total CPU | none below 4 free cores | high | weeks | every rendering regression check there is |
+| 9 | Native pose blend `f_7100019e20` (0014) | lifted main+0x19e20 | 1.4 ms of worker time; no chain gain at 120 here | helps where workers are short (`f`) | medium | days + an A/B harness (run both, compare outputs) | bit or tolerance compare against the lifted version over a session |
+| - | `-O3`, `-O2 -march=native` | setup compile | 0 [measured] | - | - | - | dropped |
+| - | LTO / PGO of the lift | setup compile | unknown, expected small (flat profile) | - | toolchain | high | parked |
+
+Order: 1 (this PC; days), 2, 3 (needs the picture soak), then one diagnostics change for 4, 5 and 7 (below), 4, 6, 5, 7, 8.
+Items 2-4 together are about -1.2 ms of the render thread's 6.8 (-18 %); 5 is -15 % of the builder's chain. GPU: no stand-in
+exists; at 4K DLSS native the 4090 needs 6.0 ms, so a weaker GPU is limited by GPU time first and the levers are the existing
+settings (output resolution, DLSS mode, `shadow_scale`), not replay work.
+
+### Diagnostics wanted (first step for `xc1de-feature`, all under the existing `[nvn] replay_stats`)
+1. rstats: render passes per frame and why each began: which `ensure_pass` comparison failed (targets, depth read-only, depth
+   general, colour general, feedback, extent, int outputs) or which caller ended the pass before (upload, copy, clear, barrier
+   flush, capture copy, hudless, query, compute).
+2. The `nvn.pool: mirror_capture time` line: `GetWriteWatch` calls per poll, MiB of span scanned, pages armed, pages returned,
+   and the number of distinct pages written in the last 60 polls (the size a "hot" watched set would have).
+3. rstats: descriptor-set cache hits whose bindings were unchanged since that program's set was last built.
+4. Tooling: find what holds presents at 116/s with `xc1de.fps=240` + `gfx.present_mode=immediate`, so a perf run can show
+   headroom as fps; and keep `[nvn] trace_sec` away from 2-core runs (freeze, run 134812).
+
 ## Root cause
 Not a defect: a survey.
 
@@ -258,18 +303,22 @@ Investigate (xc1de-investigator), no code changes on dev paths (scratch scripts 
 Out of bounds: the user's game and install (agent-run only), merging, pushing. Budget ~100 turns; write findings into this file as you go.
 
 ## Regression check
+None for the survey itself (no code change). Each ranked item names its guard test in the table.
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
 
 ## Diagnostics added
+None: no code was changed. Scratch scripts only (a process-affinity watcher and a folded-profile splitter, in the session scratchpad).
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+None: a survey, nothing to install. The main session decides which ranked items become issues.
 
 ## History
 - 2026-12-14 12:10: new
 - 2026-12-14 (main session): filed at the user's request; next: investigate (xc1de-investigator), no code changes.
 - 2026-12-14 12:10: status new -> triaged
 - 2026-12-14 12:10: status triaged -> in-progress; branch  -> feature/perf-survey
+- 2026-12-14 (xc1de-investigator, leg 2): pinned runs (4c/8t, 4c/4t, 6c/12t, 2c/4t; 60 and 120), -O3 A/B (no gain), existing-key
+  experiment, traced frame, profile splits; ranked list and wanted diagnostics written. Next: the main session picks items to split.
