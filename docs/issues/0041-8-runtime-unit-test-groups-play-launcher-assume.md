@@ -2,11 +2,11 @@
 id: 0041
 title: 8 runtime unit-test groups (play_*, launcher_*) assume the MPR game vocabulary, not fefw
 type: chore
-status: triaged
+status: in-progress
 severity: S4
 area: tooling
 found_in: dev@ec43153
-branch:
+branch: feature/unit-vocab
 plan:
 reports: []
 soak:
@@ -77,3 +77,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-14 02:07: status new -> triaged; severity S4 -> S4; area tooling -> tooling
 - 2026-12-14 02:10: triaged (xc1de-triage): no duplicate (0040 is the parent, resolved). S4 tooling: the suite is green only through the known-failures list, so these groups guard nothing today (play_* covers our F1 / bindings code). Repro from 0040's run, not re-run. Entry points: runtime CMakeLists.txt:42-44 / :127-137, play_types.h:350-380, the 8 test files.
 - next: fix (xc1de-feature: a test-only vocabulary/defaults fixture registered by the play_* / launcher_* groups, pad capture by id; unit-tests.ps1 green with known-unit-failures.txt emptied of these 8 lines).
+- 2026-12-14 02:25: status triaged -> in-progress; branch  -> feature/unit-vocab
