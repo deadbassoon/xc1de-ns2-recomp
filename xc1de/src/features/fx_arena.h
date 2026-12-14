@@ -18,6 +18,10 @@ bool armed();
 // features/gfx_ns2.cpp raises grass (as an area loads, or live) only while it holds, and checks again when it changes.
 bool enlarged();
 
+// True when enlarged() can ever hold: armed and the whole block pool reserved at install (rule 5's fixed parts). Call after install().
+// features/gfx_ns2.cpp converts a map's dense grass group only then (issue 0037: else the console's grass is what was promised).
+bool can_enlarge();
+
 // The arena size each X gets ([xc1de] fx_arena_kb in bytes) once armed, else 0. features/gfx_ns2.cpp caps the grass factor by it
 // (issue 0039: f^2 x 128 KiB).
 uint64_t size();

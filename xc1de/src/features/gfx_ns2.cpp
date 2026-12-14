@@ -1374,9 +1374,15 @@ struct GrassWrite {
     float dense_from = 0.f, dense_to = 0.f;   // a converted dense group's radius before / after (0: none changed)
     bool dense_kept = false;                  // a dense group still on 5-unit cells (its ring is the console's)
 };
-inline void foliage_write(FoliageChunk &c, float f, bool live, GrassWrite *w) {
+// bias: the live level bias (grass_level_bias(), -1 unknown); read only when live.
+// A converted dense group's stored level was made for another level bias than the live one (bias >= 0): foliage_write redoes it.
+inline bool grass_relevel_due(const FoliageChunk &c, int bias) {
+    return bias >= 0 && c.bias0 >= 0 && bias != c.bias0 &&
+           std::find(c.dense.begin(), c.dense.end(), static_cast<uint8_t>(kDenseConverted)) != c.dense.end();
+}
+inline void foliage_write(FoliageChunk &c, float f, bool live, int bias, GrassWrite *w) {
     auto *d = reinterpret_cast<uint8_t *>(c.dest);
-    const int bias = live ? grass_level_bias() : 0;
+    if (!live) bias = 0;
     int nheld = 0;
     for (uint64_t i = 0; i < c.lay.layers; ++i) {
         const float v = grass_layer(c.layer0[i], f);
@@ -1391,6 +1397,7 @@ inline void foliage_write(FoliageChunk &c, float f, bool live, GrassWrite *w) {
         if (c.dense[i] == kDenseConverted) {
             // The stored level was made for the bias at load (c.bias0); fn 0x69fc60 adds the live one. Measured constant (0 from boot,
             // issue 0037 review), but if it moved, redo the level so the ring keeps the console's density: 2 x (level + b) - b.
+            // grass_apply comes here on a bias change alone too (grass_relevel_due; the watcher posts it).
             if (live && bias >= 0 && c.bias0 >= 0 && bias != c.bias0) {
                 const int lv = c.level[i] + bias, lv2 = 2 * lv - bias;
                 if (lv > 0 && 2 * lv <= 0x3c && lv2 <= 255) {
@@ -1452,11 +1459,13 @@ inline void foliage_forget(uint64_t a, uint64_t n) {
 }
 
 // The dense groups (kind 3, cell select +5 neither 1 nor 2: 5-unit cells, radius forced to 50) of a chunk the game has not parsed yet:
-// converted to 10-unit cells when the dense factor at load is above 1 (see kGrassDenseMax), else kept. The record is {u8 level,
-// u8 kind, .., u8 cell select at +5, .., f32 radius at +8}; fn 0x69fc60 adds the level bias and caps the sum at 60, so the level is
+// converted to 10-unit cells when the setting's dense factor is above 1 and it can be applied (the enlarged effect arena can come:
+// held loads convert too, the arena is only late), else kept. On 10-unit cells fn 0x6a3ba0 reads the data radius (10 on the maps
+// read), so a converted group's radius is always ours: foliage_record writes grass_dense_radius(f) right after (50 while held).
+// The record is {u8 level, u8 kind, .., u8 cell select at +5, .., f32 radius at +8}; fn 0x69fc60 adds the level bias and caps the sum at 60, so the level is
 // set to 2 x (level + bias) - bias: twice the samples a side on twice the cell, the console's spacing. Returns the converted count;
 // *why says why none was (no dense group: nullptr).
-inline int foliage_dense(FoliageChunk &c, uint8_t *d, float want, const char **why, int *lv_from, int *lv_to) {
+inline int foliage_dense(FoliageChunk &c, uint8_t *d, float want, bool can_apply, const char **why, int *lv_from, int *lv_to) {
     int bias = 0, n = 0;
     const bool bias_ok = grass_level_bias_read(&bias);
     c.bias0 = bias_ok ? bias : -1;
@@ -1468,6 +1477,7 @@ inline int foliage_dense(FoliageChunk &c, uint8_t *d, float want, const char **w
         c.dense[i] = kDenseKept;
         const int lv = static_cast<int>(d[rec]) + bias, lv2 = 2 * lv - bias;
         if (grass_dense(want) <= 1.f) *why = "console (factor 1 at load)";
+        else if (!can_apply) *why = "console (the enlarged effect arena cannot come: grass stays at the console's)";
         else if (!bias_ok) *why = "console (level bias not readable)";
         else if (lv <= 0 || 2 * lv > 0x3c || lv2 > 255) *why = "console (level out of range)";
         else {
@@ -1476,7 +1486,7 @@ inline int foliage_dense(FoliageChunk &c, uint8_t *d, float want, const char **w
             d[rec + 5] = 1;
             c.dense[i] = kDenseConverted;
             c.radius0[i] = kGrassDenseRadius;   // what the game used: the radius it has at x1
-            c.radius_now[i] = chunk_f32(d, rec + 8);
+            c.radius_now[i] = chunk_f32(d, rec + 8);   // the data radius, until foliage_write puts ours there
             ++n;
         }
     }
@@ -1507,9 +1517,9 @@ inline void foliage_record(uint64_t dest, uint64_t size, const FoliageLayout &la
     c.layer_now = c.layer0, c.radius_now = c.radius0, c.mend_now = c.mend0;
     const char *kept = nullptr;
     int lv_from = 0, lv_to = 0;
-    const int dn = foliage_dense(c, d, want, &kept, &lv_from, &lv_to);
+    const int dn = foliage_dense(c, d, want, xc1de_fx_arena::can_enlarge(), &kept, &lv_from, &lv_to);
     GrassWrite w;
-    if (f != 1.f) foliage_write(c, f, false, &w);
+    foliage_write(c, f, false, 0, &w);   // also at f = 1: a converted dense group gets radius 50 (x1 leaves everything else as it is)
     char dense[160] = "none";
     if (dn) std::snprintf(dense, sizeof dense, "radius %.0f (%d group(s) to 10-unit cells, level %d -> %d at bias %d, console 50)",
                           static_cast<double>(grass_dense_radius(f)), dn, lv_from, lv_to, c.bias0);
@@ -1536,6 +1546,7 @@ inline void foliage_record(uint64_t dest, uint64_t size, const FoliageLayout &la
 inline void grass_apply(uint64_t m) {
     const float want = g_grass_want.load(std::memory_order_relaxed);
     const bool enlarged = grass_arena_ready();
+    const int bias = grass_level_bias();
     static float told_arena = 1.f;
     bool changed = false;
     for (auto it = g_fol.begin(); it != g_fol.end();) {
@@ -1547,7 +1558,7 @@ inline void grass_apply(uint64_t m) {
             NXLOG_W("xc1de", "graphics: grass: x%.2g waits for the enlarged effect arena (issue 0026): the console's until it is in place",
                     static_cast<double>(want));
         }
-        if (it->m != m || it->factor == f) { ++it; continue; }
+        if (it->m != m || (it->factor == f && !grass_relevel_due(*it, bias))) { ++it; continue; }
         if (!foliage_owned(*it) || !foliage_unchanged(*it)) {
             NXLOG_I("xc1de", "graphics: grass: %s at 0x%llx is no longer loaded by map 0x%llx: record dropped", it->name.c_str(),
                     static_cast<unsigned long long>(it->dest), static_cast<unsigned long long>(m));
@@ -1555,13 +1566,15 @@ inline void grass_apply(uint64_t m) {
             continue;
         }
         const float from = it->factor;
+        const int bias0 = it->bias0;
         GrassWrite w;
-        foliage_write(*it, f, true, &w);
-        char dense[96] = "";
+        foliage_write(*it, f, true, bias, &w);
+        char dense[96] = "", relevel[96] = "";
         if (w.dense_to > 0) std::snprintf(dense, sizeof dense, ", dense ring radius %.0f -> %.0f", static_cast<double>(w.dense_from), static_cast<double>(w.dense_to));
         else if (w.dense_kept && grass_dense(f) > 1.f) std::snprintf(dense, sizeof dense, ", dense ring: console until the next area load");
-        NXLOG_I("xc1de", "graphics: grass: %s: x%.2g -> x%.2g live: %d grid radius(es), %d fade distance(s), %d material fade end(s) changed, level bias %d%s%s",
-                it->name.c_str(), static_cast<double>(from), static_cast<double>(f), w.groups, w.layers, w.mats, grass_level_bias(), dense,
+        if (w.relevel) std::snprintf(relevel, sizeof relevel, ", %d dense group(s) re-levelled for bias %d -> %d", w.relevel, bias0, bias);
+        NXLOG_I("xc1de", "graphics: grass: %s: x%.2g -> x%.2g live: %d grid radius(es), %d fade distance(s), %d material fade end(s) changed, level bias %d%s%s%s",
+                it->name.c_str(), static_cast<double>(from), static_cast<double>(f), w.groups, w.layers, w.mats, bias, dense, relevel,
                 w.held ? " (some groups held at radius 40 until the next area load: their cell size would change; material ends: full at next area load)" : "");
         ++it;
     }
@@ -1815,11 +1828,13 @@ inline void grass_probe_tick(GrassProbe &p) {
 }
 
 // Posts config changes for the game thread (the F1 page posts itself; this also catches config_set from the dev panel or a test
-// script, and the effect arena coming into place). Polls the config generation: one atomic load per tick. Writes nothing.
+// script, the effect arena coming into place and the level bias moving). Polls the config generation: one atomic load per tick.
+// Writes nothing.
 inline void grass_watch() {
     std::thread([] {
         uint64_t gen = nxrt::config_generation();
         bool arena = grass_arena_ready();
+        int bias = grass_level_bias();   // a change re-levels converted dense groups (grass_apply, issue 0037)
         GrassProbe probe;
         for (;;) {
             const bool probing = g_grass_probe;
@@ -1827,8 +1842,9 @@ inline void grass_watch() {
             if (probing) grass_probe_tick(probe);
             const uint64_t g = nxrt::config_generation();
             const bool a = grass_arena_ready();
-            if (g == gen && a == arena) continue;
-            gen = g, arena = a;
+            const int b = grass_level_bias();
+            if (g == gen && a == arena && b == bias) continue;
+            gen = g, arena = a, bias = b;
             grass_post();
         }
     }).detach();
