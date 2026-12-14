@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The hotkeys of XC1 DE NS2: F12 screenshots (any time), F4 (destination picker) and F9 / Ctrl+F11 (frame trace). Polled by the
+// The hotkeys of XC1 DE NS2: F12 screenshots (any time) and F9 / Ctrl+F11 (frame trace). Polled by the
 // live input source (input.cpp) while it runs; the state that used to be LiveInput's members lives here. Moved out of
 // xc1de_boot.cpp.
 #include "features/debug_keys.h"
@@ -101,10 +101,6 @@ void poll(bool focused) {
             NXLOG_I("input", "F12: %d frame(s) into %s", shot_burst, shot_raw ? "shots_raw" : "shots_manual");
         }
         f12_was_down = f12;
-        static bool f4_was_down = false;
-        const bool f4 = key_down(VK_F4) || key_tapped(VK_F4);
-        if (f4 && !f4_was_down) nxrt::play::toggle_picker();
-        f4_was_down = f4;
         // Debugging hotkeys (F10, F9 / Ctrl+F11 below) only in debug mode ([debug] enabled, the launcher's "Debug mode").
         static const bool debug_mode = nxrt::config_debug_enabled();
         static bool f10_was_down = false;
