@@ -2,7 +2,7 @@
 id: 0045
 title: DLSS dump PNG encode on the render thread trips the watchdog at 4K
 type: bug
-status: fix-ready
+status: verifying
 severity: S4
 area: tooling
 found_in: dev@ec43153
@@ -82,3 +82,5 @@ None.
   1. Wait cap back to 60 s (main session commit): safe now that the shutdown wait runs after the watchdog stops and tt skips it on a freeze.
   2. No wait after a freeze: kept. A freeze exit must be prompt; a half-written dump on a freeze is accepted (the freeze report and log are the evidence).
   3. Count at queue time, not at reservation: kept (round 3 decision 1, so an unrun callback on a freeze cannot hold the exit). A run that ends within a frame or two of recording a pair loses that pair: accepted for a debug dump.
+- 2026-12-14 (main session): unit tests on this branch: 151/160, the 8 known (0041) plus watchdog.fires_once_on_freeze, a collision on its fixed %TEMP% report name with a concurrent unit-test run in another worktree (passes 3/3 alone; fix handed to 0041). Merged into dev; verifying.
+- 2026-12-14 02:31: status fix-ready -> verifying
