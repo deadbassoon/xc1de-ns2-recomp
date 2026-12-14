@@ -2,7 +2,7 @@
 id: 0032
 title: Draw, LOD and grass distance options show no visible change
 type: bug
-status: verifying
+status: resolved
 severity: S2
 area: gfx
 found_in: next@bf09733
@@ -266,3 +266,5 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-13 (xc1de-feature): review fixes (guest_read owned check, per-map settle + aging, bind warning, F1 text when not live); field_0032 and grass=1 smoke PASS.
 - 2026-12-13 (xc1de-feature): 10 s aging removed (7ed9419), bounded by teardown and the caps instead; field_0032 PASS.
 - 2026-12-13 20:34: status fix-ready -> verifying
+- 2026-12-13 (user, dev @ 3f9ad4b): live changes apply fast enough and Console vs x1.5..x4 differ visibly; warps Colony 9 <-> Tefla Cavern at x4 without problems. Resolved. The extra distance is only the far tufts, not the dense ring: follow-up issue 0037. One CPU temperature rise (59 -> low 70s C) on one warp, not reproducible; the session log shows no errors and 115-116 fps around the warps.
+- 2026-12-13 21:18: status verifying -> resolved
