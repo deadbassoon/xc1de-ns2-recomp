@@ -100,7 +100,28 @@ Not a broken hook: the data path works, the options promise more than they can s
 - draw_distance / lod_distance: scale only the per-prop LOD tables of `/seamwork/inst/out/*.te` (gfx_ns2.cpp:1127 `scale_prop_lods`). In Colony 9 those props either already reach 2000-90000 units or are small clutter, and the far scenery is terrain / map models the hook does not touch [measured, findings 2-3]. So on most maps the option has no visible effect.
 
 ## Fix
-NEXT (investigator, 2026-12-13, finding 6b): replace the watcher-thread writes with writes on the game thread that owns the
+DONE (xc1de-feature, 2026-12-13 evening, commits 2127d3e..): live writes only on the game thread that owns the foliage.
+- `gfx_ns2.cpp` section 3: fn_register wraps M's vtable slots 0/1/2/3/8 (0x6c4450, 0x6c45e0, 0x6c5a00, 0x6c6520, 0x6c47e0) and the
+  load callback 0x6d0e50 (checked by their code words + fn_lookup; the vtable data itself is relocated by the guest rtld after
+  install, so it cannot be compared at install: the first attempt did and disarmed itself).
+- chunk_hook stays (proven, gives the map name): scales at load and records the chunk unbound. The load callback (after the original,
+  on success) binds it: F = [req+8] read before the call, B = [F+0x18], dest = [B+0x18], [F+0x30] == dest; bumps the generation.
+- Slot 2 wrapper, under g_fol_mu, before the game's update: when the posted generation is not settled and M is not busy, each of M's
+  chunks still owned (F holds B, B the buffer, F's data points at it) and unchanged (buffer == what was written last) is written with
+  plain stores; then busy[M]++, unlock, original, lock, busy[M]--, drop M's chunks no longer owned ("streamed out"). Slot 3: busy +
+  the same check. Slots 0/1/8: drop M's chunks ("dropped at teardown"), busy, original, drop again. g_fol_mu never held across game code.
+- F1 (`option_saved`) and the watcher only post (`grass_post`: g_grass_want + generation); the watcher still runs the probe.
+  Removed: cas_f32 + __try/__except, the per-value is_mapped, the watcher's writes, grass_apply_live, FoliageLayout ==.
+- The five review findings: no SEH left; a change during decompression is caught (the bound chunk is compared with the posted
+  factor); the fast path reads the setting once; a write cannot fail half-way (ownership and content are checked before any store);
+  no is_mapped on the written values. Rule 5 (raised grass stays when the arena drops; only raises wait), held-at-40, the arena gate,
+  `@config`, field_0032 and grass_probe kept.
+- [measured] run 20261213-200319 (grass_trace): slots 2, 3, 1 and the load callback all run on guest-83, M's vtable = main+0xbbaef8.
+  Area change ma0000 -> ma0101: slot 3 streamed ma0000's foliage out (record dropped) at 113.24 s, then slot 1 deleted M; the new M
+  (same address) bound ma0101 at 113.53 s. Same buffer 0x23a2588000 as the crash run 135647.
+- Follow-up, not done: applying while standing still (Fix step 6, the group's "last cell" offset is unresolved).
+
+Design (investigator, 2026-12-13, finding 6b): replace the watcher-thread writes with writes on the game thread that owns the
 foliage. Hook M's vtable slots and the foliage load callback with fn_register (as fx_arena wraps 0x653c10; no sites, no re-lift);
 unload drops records under g_fol_mu before the memory goes, and only M's own update writes.
 1. Records keyed by (M, F, B, dest) plus the console / current values. Validation (cheap, no ReadProcessMemory needed on the owning
@@ -130,7 +151,7 @@ live raise with grass x4 (`event_theater_0026.tt` or field_0032 extended by a wa
 the old map's record, and the new map's chunk raised at load; and no live write logged from a non-game thread.
 
 Done on feature/map-distances-visible (xc1de-feature, 2026-12-13):
-- `xc1de/src/features/gfx_ns2.cpp` section 3 (now "Grass distance"): the chunk hook keeps every loaded foliage chunk (buffer,
+- (superseded by DONE above: the watcher no longer writes) `xc1de/src/features/gfx_ns2.cpp` section 3 (now "Grass distance"): the chunk hook keeps every loaded foliage chunk (buffer,
   layout, console radii / fade distances, what was written last). A watcher thread polls `config_generation()` (100 ms) and the
   fx arena state; the F1 page calls `grass_apply_live()` directly. On a change each chunk is checked to be intact (copy via
   `ReadProcessMemory`: same layout, same values as written last; else dropped as unloaded) and rewritten (`WriteProcessMemory`)
@@ -159,6 +180,20 @@ listed in F1 Advanced graphics only after the user has seen it work (kGfxVerifie
 
 
 ## Regression check
+**Current (game-thread writes, 2026-12-13 evening):** `tests/tt/field_0032.tt` now raises grass to x4 on the title (ma0000 written
+live), loads the save (area change with raised grass), checks Colony 9 loaded at x4, then x4 -> x1 -> x4 live. `field_0032_check.py`
+asserts: ma0101 loaded at x4; live `x4 -> x1` and `x1 -> x4`; ma0000's record dropped by its map (teardown or stream-out); no chunk
+found changed; ma0000 not written after Colony 9 loaded; every live write on the thread that bound the chunks (a guest thread).
+- Before (the watcher-thread design, log of run `F:\Games\XB\work\sandbox\map-distances-visible\runs\20261213-140011`): check
+  **FAIL** (live writes on host thread `-`, ma0000 found changed, never dropped). The same design crashed in run 20261213-135647.
+- After (2127d3e + code-word check, `-DebugMode -Set xc1de.fps=120,xc1de.grass_trace=1 -Unset xc1de.grass_distance`):
+  `...\runs\20261213-200319` agent-run PASS (0 errors), check **PASS** (bind and live threads: guest-83; ma0000 dropped).
+- 0026 at grass x4 (`event_theater_0026.tt -DebugMode -Seconds 420 -Set xc1de.fps=120,xc1de.fx_arena_probe=1,xc1de.grass_distance=4,xc1de.grass_trace=1`):
+  `...\runs\20261213-200640` PASS, 0 errors, no `fx arena overflow/full`; ma0000 -> ma1401 -> ma0101 -> ma0000, each old record
+  dropped by stream-out on guest-83 before the next map bound.
+- Smoke 60 s, no -Set (the sandbox ini has grass_distance 4): `...\\runs\\20261213-201330` PASS, 0 errors, 116 fps steady.
+
+Earlier (watcher design):
 `tests/tt/field_0032.tt` + `tests/tt/field_0032_check.py <run dir>`: loads fixture film-0027 slot 2 (Colony 9 outskirts), x1 at
 load, `@config xc1de grass_distance 4` mid-run, camera turn, shot, `@config ... 1`, turn, shot. The check asserts on the log that
 the loaded `ma0101/bin` chunk is rewritten live at both changes (`x1 -> x4 live: 4 grid radius(es)` and back). The shots are only
@@ -184,6 +219,9 @@ golden compare), with both run results; or why it cannot be automated + its entr
   Colony 9: never empty in x1 or x4 (free nodes 2 at x1, 8..66 after x4 live): no sign of exhaustion here; hand to issue 0022
   for Gaur Plain. Keep as a debug key until 0022 is settled, then remove.
 - `xc1de_fx_arena::last_x()` (accessor for the probe).
+- `[xc1de] grass_trace` (kDebugKeys, keys.tsv, key-docs; gfx_ns2.cpp `grass_trace_once`): the first call of each wrapped slot and
+  the load callback with its thread and M (and a load whose buffer is no recorded chunk). Result: all on guest-83 (run 200319).
+  Keep with grass_probe until the user has verified the live apply, then remove both.
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 
 ## Verify steps
@@ -191,10 +229,12 @@ golden compare), with both run results; or why it cannot be automated + its entr
 1. Load a save in an open grass field (Colony 9 outskirts towards the shore, or Gaur Plain), daytime; grass distance at Console.
    The dev panel (debug mode) lists Grass distance among the unverified options; or set `[xc1de] grass_distance` there.
 2. Stand still and look across the field: note where the grass tufts stop and bare ground starts.
-3. Set Grass distance to 4x; close the panel; turn the camera once around (or take a few steps). Within a second the sparse tufts
+3. Set Grass distance to 4x; close the panel; turn the camera once around (or take a few steps). (Standing still with the camera
+   unmoved does not apply it: a follow-up.) Within a second the sparse tufts
    reach much further out (towards the shore in Colony 9); the grass near you looks the same.
 4. Set it back to Console and turn the camera again: the far tufts go away. No area change or reload needed.
-5. Say whether it is worth keeping (then it gets listed in F1 and the launcher); the launcher no longer has Draw / LOD distance.
+5. Travel to another area (a landmark warp) and back with 4x set: no crash, grass still reaches far in the new area.
+6. Say whether it is worth keeping (then it gets listed in F1 and the launcher); the launcher no longer has Draw / LOD distance.
 
 ## History
 - 2026-12-13 09:05: new
@@ -210,3 +250,5 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-13 (main session): the 3.5 s worst frames and 63-79 fps windows in runs 140011/140631 are the test script, not the grass code: each 3840x2160 HDR @shot stalls 2.4-3.6 s (the same stalls occur at 83-110 s, before any grass change) and the script holds @rate 60 during the live phase. Steady state 116 fps in both. No regression.
 - 2026-12-13 (main session): review of 9b629d9..74a6353 found five more races in the live write (SEH handler may be optimised away without /EHa; a setting change during decompression is lost; the fast path reads the setting twice; a failed write leaves a chunk half-written and untracked; is_mapped drops write-watched pages). Root problem: we write area data from our own thread with no notice of the area's unload. User wants live if possible. Next: investigate the foliage unload path (which thread frees/unmaps the chunk buffer, through which function, hookable without a re-lift?) so that unload drops our record under g_fol_mu before the memory goes, or the writes run on a thread/point where unload cannot. If no such point exists without a re-lift, fall back to applying at area load.
 - 2026-12-13 (xc1de-investigator): foliage unload path found (finding 6b): stream-out fn 0x6ce890 -> fn 0x72fb40 frees the block into the map's pool inside the map update (vtable slot 2 0x6c5a00, guest-83); teardown via slots 0/1/8 -> 0x6c44c0, then the pool is unmapped. No re-lift needed: wrap the map vtable slots 0/1/2/3/8 and the load callback 0x6d0e50 with fn_register, write only from slot 2 (Fix, NEXT). RT unmap callback is a backstop only (misses pool reuse).
+- 2026-12-13 (xc1de-feature): live writes moved onto the game thread (Fix, DONE): map vtable slot wrappers + load callback bind; watcher/F1 only post. field_0032 (area change at x4) PASS, 0026 at x4 PASS, smoke. Follow-up: apply while standing still (Fix step 6).
+- 2026-12-13 20:14: status fix-ready -> fix-ready
