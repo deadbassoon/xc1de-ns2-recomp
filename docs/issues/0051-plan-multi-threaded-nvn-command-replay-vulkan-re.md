@@ -2,11 +2,11 @@
 id: 0051
 title: Plan: multi-threaded NVN command replay / Vulkan recording (0047 item 8)
 type: chore
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@55194a0
-branch:
+branch: feature/mt-replay-plan
 plan:
 reports: []
 soak:
@@ -70,3 +70,4 @@ None: a plan. Each step it proposes names its own.
 - 2026-12-14 14:18: new
 - 2026-12-14 (main session): filed from 0047 at the user's request (plan item 8 while Fable is available); next: investigate (xc1de-investigator on Fable), plan only.
 - 2026-12-14 14:18: status new -> triaged
+- 2026-12-14 14:19: status triaged -> in-progress; branch  -> feature/mt-replay-plan
