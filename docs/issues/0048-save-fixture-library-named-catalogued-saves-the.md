@@ -2,7 +2,7 @@
 id: 0048
 title: Save-fixture library: named, catalogued saves the tests swap in, not the user's current saves
 type: feature
-status: in-progress
+status: fix-ready
 severity: S3
 area: tooling
 found_in: dev@55194a0
@@ -43,9 +43,11 @@ Invariants: save fixtures are user data, never committed (docs/TESTING.md:47, do
 the user's `F:\Games\XB\save` is read only for agents. Related: 0007 (scenario regression tests, golden images) builds on this.
 
 ## Root cause
-Not a defect: missing tooling.
+Not a defect: missing tooling. Save layout (read from the fixtures): `account\<uid>\bfsgame{00,00a,01,02}.sav` (1.39 MB) + `.tmb` (172 KB picture), `bfssystem.sav` (1.7 KB options), two `.meta` files; the map id is not decoded.
 
-## Fix
+## Fix (phase 1 done)
+Added `tools/dev/fixture.ps1` (list / check / capture / compose / add), `tests/fixtures.tsv` (4 rows: the 3 legacy whole fixtures + the new single-slot `colony9-commercial-1022`), `tests/tt/fixture_slot1.tt`, docs/TESTING.md "Save fixtures". A captured slot becomes bfsgame00, the only slot, so the load menu has one entry. Existing tests already use manifest names. Not done: map id read from the save, phase 2.
+
 Phase 1 (xc1de-feature, tooling):
 1. A committed manifest (e.g. `tests/fixtures.tsv`: name, source slot file(s), map id, area / landmark, time of day, party / chapter,
    what it is for, which tests use it, date captured) and a doc section in docs/TESTING.md. The save bytes stay in
@@ -64,18 +66,21 @@ the gaps list in the manifest says which places need the user to save there.
 Out of bounds: the user's save folder and save_backups (read only / untouched), the install outside work\, committing any save bytes.
 
 ## Regression check
+Phase 1 (tools): `fixture.ps1 check` fails when a `-Save <name>` has no manifest row (before: no manifest, no check; with film-0027's row removed: `FAIL -Save film-0027 is not in tests/fixtures.tsv`, exit 1; with the manifest: `OK (4 fixtures)`). Layout check in game: `tests/tt/fixture_slot1.tt` with a captured single-slot fixture, `agent-run -Save colony9-commercial-1022 -Script tests\tt\fixture_slot1.tt -Seconds 150` (dev DLL 55194a0, reference ini, no settings off default) PASS: `F:\Games\XB\work\sandbox\save-fixtures\runs\20261214-121359` (0 errors; log loads ma0101; shot `loaded` = Colony 9 commercial district 10:22). `compose` was exercised file-only (slots 00/01 written), not in game.
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
 
 ## Diagnostics added
+None.
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Nothing to install (tooling only). Optional: `powershell -File tools\dev\fixture.ps1 list` shows the catalogue; to add a place (Gaur Plain, a waterfall), save there and tell an agent to `fixture.ps1 capture` that slot.
 
 ## History
 - 2026-12-14 12:11: new
 - 2026-12-14 (main session): filed at the user's request; next: fix (xc1de-feature), phase 1.
 - 2026-12-14 12:11: status new -> triaged
 - 2026-12-14 12:11: status triaged -> in-progress; branch  -> feature/save-fixtures
+- 2026-12-14 12:32: status in-progress -> fix-ready

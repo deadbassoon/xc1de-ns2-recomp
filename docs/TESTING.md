@@ -65,6 +65,23 @@ Game runs are the slow, serial part (one machine-wide, minutes each). Spend them
 - **Short:** 1-3 minutes a run; long runs are for soak questions only.
 - DLSS and other upscalers only run in the sandbox if agent-run links them in (issue 0031); otherwise say the run had none.
 
+## Save fixtures (issue 0048)
+
+A test names a fixture (`agent-run.ps1 -Save <name>`), never the user's current saves. The catalogue is the committed manifest
+`tests/fixtures.tsv` (name, kind, source slot, map, area, time of day, progress, purpose, date captured); the bytes live in
+`F:\Games\XB\work\fixtures\<name>\save\` and never enter git. The save folder is `account\<uid>\` with `bfsgameNN.sav` + `.tmb`
+(1.39 MB + the 172 KB picture) per slot (`00`, `00a`, `01`, `02`), `bfssystem.sav` (options), and two `.meta` files. The format is not decoded:
+map and time are written by the person who captures.
+- `tools\dev\fixture.ps1 capture <name> -Slot 01 -Area ... -Time ... -Purpose ...` copies ONE slot of the user's save folder (read
+  only; `-From` for another) into a fixture where it is `bfsgame00`, the only slot: the load menu has one entry, so scripts press the same
+  keys every time. `compose <name> <part>...` builds slots 00/01/02 from single-slot fixtures (a test that needs 3-4 entries).
+  `add <name> -Whole` registers a legacy whole-folder copy (film-0027, field-0022, tephra-0038: slot choice is by menu position).
+  `list` shows each row, its folder, and the files that name it (`-Save <name>` scan); `check` fails on a row without folder, or a `-Save` of a
+  name that is not in the manifest.
+- To get a place the manifest lacks (the gaps list in its header), the user saves there; capture it by name afterwards.
+- `tests/tt/fixture_slot1.tt` loads slot 1 of any single-slot fixture: the layout check.
+- Phase 2 (not done): compile a save by editing map / position / time of day.
+
 ## Tier 4a: films (issue 0008)
 
 Pre-rendered films have an exact oracle that needs no footage: decode the same file from the game data with ffmpeg and
