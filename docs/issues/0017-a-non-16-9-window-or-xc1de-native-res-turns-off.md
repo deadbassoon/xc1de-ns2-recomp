@@ -2,11 +2,11 @@
 id: 0017
 title: A non-16:9 window or [xc1de] native_res turns off [upscale] render_quality
 type: bug
-status: triaged
+status: in-progress
 severity: S3
 area: gfx
 found_in: dev@8f64d6b
-branch:
+branch: feature/aspect-render-quality
 plan:
 reports: []
 soak:
@@ -91,3 +91,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-14 02:07: status new -> triaged; severity S3 -> S3; area gfx -> gfx
 - 2026-12-14 02:10: triaged (xc1de-triage): no duplicate (only 0001 mentions native_res/ultrawide, as the issue that found this). S3 gfx: anyone on a 16:10 / 21:9 window or monitor silently loses `[upscale] render_quality` and the dynamic-resolution lock; the user's 4K 16:9 install is not affected. Repro written (agent-run, log-only), not run tonight (game slot held); 16:9 control confirmed from two existing dev-based run logs. Entry points updated to boot.cpp / dynres.cpp / play.cpp / play_ui.cpp positions. Related: 0001.
 - next: fix (cause known: the XC2-era claim in boot.cpp:216-228 / :401-403; delete it and the F1/ini leftovers, then check a 2560x1080 run's log and shot).
+- 2026-12-14 02:08: status triaged -> in-progress; branch  -> feature/aspect-render-quality
