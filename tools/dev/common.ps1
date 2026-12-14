@@ -117,7 +117,24 @@ function Get-IniKeys([string]$Path) {
     foreach ($l in (Get-Content -LiteralPath $Path)) {
         $t = $l.Trim()
         if ($t -match '^\[(.+)\]$') { $sec = $Matches[1].Trim(); continue }
-        if ($t -match '^([^=;#\[]+?)\s*=') { $out += ("{0}.{1}" -f $sec, $Matches[1].Trim()).ToLower() }
+        if ($t -match '^([^=;#\[]+?)\s*=') { $out += (Join-KeyId $sec $Matches[1].Trim()) }
     }
     return $out
+}
+
+function Join-KeyId([string]$Section, [string]$Key) {
+    # "section.key" lower-case; a key before any section header is just "key" (as in keys.tsv)
+    if ($Section) { return ("{0}.{1}" -f $Section, $Key).ToLower() }
+    return $Key.ToLower()
+}
+
+function Get-KeyEnvMap([string]$Root) {
+    # environment variable name -> "section.key", from the env column of config/keys.tsv (never guessed from underscores)
+    $map = @{}
+    foreach ($l in Get-Content -LiteralPath (Join-Path $Root 'config\keys.tsv')) {
+        if ($l.StartsWith('#') -or -not $l.Trim()) { continue }
+        $f = $l -split "`t"
+        if ($f.Count -ge 4 -and $f[3]) { $map[$f[3]] = (Join-KeyId $f[0] $f[1]) }
+    }
+    return $map
 }

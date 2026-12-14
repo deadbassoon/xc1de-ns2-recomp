@@ -62,3 +62,4 @@ none (summary.json fields ini, ini_keys are permanent).
 - 2026-12-13 20:32: implemented on feature/sandbox-ini (runs used main build\rt DLL: script-only change)
 - 2026-12-13 20:32: status in-progress -> fix-ready
 - 2026-12-13 20:39: reworked to the decided fix (reference.ini, key checks, settings, install warning, docs); dev merged
+- review fixes: `settings` now built by the runtime's precedence (ini < launch.env < agent-run env < -Set; env over ini confirmed at RT config.cpp lookup_raw), env names mapped back through keys.tsv (Get-KeyEnvMap), sectionless keys use the bare key (Join-KeyId). Proof: `-Set dlss.preset=J,xc1de.grass_distance=2` run F:\Games\XB\work\sandbox\sandbox-ini\runs\20261213-204236: settings dlss.preset = J (-Set), xc1de.grass_distance = 2 (-Set); Join-KeyId '' LOG -> "log"; check.ps1 ok.
