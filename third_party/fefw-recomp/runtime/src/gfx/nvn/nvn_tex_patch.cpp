@@ -519,12 +519,15 @@ bool texture_write_bc7_mip_blocks(uint32_t id, uint32_t x, uint32_t y, uint32_t 
     if (!r || !blocks || !is_bc7(*r)) return false;
     const uint32_t n = rect_levels(r.get(), x, y, w, h);
     if (n == 0) return false;
+    // The whole chain must be in the buffer before any level is written: a short buffer writes nothing and fails.
+    size_t need = 0;
+    for (uint32_t l = 0; l < n; ++l) need += static_cast<size_t>((w >> l) / 4) * 16 * ((h >> l) / 4);
+    if (size < need) return false;
     size_t at = 0;
     bool ok = true;
     for (uint32_t l = 0; l < n && ok; ++l) {
         const uint32_t lw = w >> l, lh = h >> l, lx = x >> l, ly = y >> l;
         const size_t row = static_cast<size_t>(lw / 4) * 16;
-        if (at + row * (lh / 4) > size) { ok = false; break; }   // a short buffer cut the mip chain: not a full write
         ok = with_level(r.get(), l, lx, ly, lw, lh, true, [&](uint8_t* lin, size_t stride) {
             for (uint32_t by = 0; by < lh / 4; ++by, at += row)
                 std::memcpy(lin + (ly / 4 + by) * stride + static_cast<size_t>(lx / 4) * 16, blocks + at, row);
