@@ -2,7 +2,7 @@
 id: 0038
 title: Tephra Cave: 50-75 ms frame stalls several times per 10 s (1% low 24-35 fps)
 type: bug
-status: in-progress
+status: triaged
 severity: S2
 area: fps
 found_in: dev@ec43153
@@ -192,3 +192,4 @@ long enough to see several stalls (at least 3 minutes measured). Tools: hitch li
   method" = "Prefer layered on DXGI Swapchain"); if neither helps, an investigation of GPU scheduling (GPU timestamps of
   submit vs start, HAGS on/off). Issue 0040 filed for the WGC capture helper.
 - 2026-12-14 (main session): present_decouple code reverted on this branch (measured, no improvement; the branch keeps the findings only). Its Diagnostics entries are gone with the code. The WGC capture helper issue is renumbered 0043 (0040 was taken on dev). Status: waiting for the user's OBS test (Game Capture source, or NVIDIA "Vulkan/OpenGL present method" = "Prefer layered on DXGI Swapchain"); if neither helps, next is a GPU-scheduling investigation (GPU timestamps at submit vs start, HAGS on/off) under the capture.
+- 2026-12-14 00:42: status in-progress -> triaged

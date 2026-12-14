@@ -43,6 +43,10 @@ last shot is never written.
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
 
 ## Fix
+Also in scope (issue 0037 Investigation finding 7, 2026-12-13): (a) run 20261213-215308 (sandbox\dev) took its @shot frames,
+wrote none of them and froze in end_run: likely this issue; (b) agent-run with `-Build <repo>\build\rt` files the run under
+sandbox\dev instead of the calling worktree's topic; (c) nxrt.log reached disk ~9 s late (check the log flush policy; a run
+that ends by script must flush before the verdict reads it).
 next: fix (small): end_run lets one more frame present before waiting, or drops the wait for shots not yet captured.
 
 ## Regression check

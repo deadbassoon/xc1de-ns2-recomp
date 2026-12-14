@@ -18,6 +18,10 @@ bool armed();
 // features/gfx_ns2.cpp raises grass (as an area loads, or live) only while it holds, and checks again when it changes.
 bool enlarged();
 
+// The arena size each X gets ([xc1de] fx_arena_kb in bytes) once armed, else 0. features/gfx_ns2.cpp caps the grass factor by it
+// (issue 0039: f^2 x 128 KiB).
+uint64_t size();
+
 // The render object X of the latest frame begin (0 before the first). It also holds the grass grid's cell pool ([X+0x120]):
 // features/gfx_ns2.cpp's grass probe reads it. Any thread; X may be deleted soon after, so read it only through checked loads.
 uint64_t last_x();

@@ -15,7 +15,7 @@ const IS_LINUX = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.
 
 // Options not yet confirmed to work: hidden from the launcher (and the F1 page, gfx_ns2.cpp kGfxVerified), still honoured in the ini.
 // Remove an id here once the user confirms it.
-const UNVERIFIED = ['transparency_res', 'grass_distance', 'ssr', 'god_rays',
+const UNVERIFIED = ['transparency_res', 'ssr', 'god_rays',
   'cloud_shadows', 'post_aa'];
 
 const SECTIONS = [
@@ -103,8 +103,8 @@ const SECTIONS = [
         hint: 'settings.transRes.hint' },
       // Grass distance: a factor on the map's own grass distances, applied as each area loads and live (gfx_ns2.cpp section 3).
       { id: 'grass_distance', type: 'select', label: 'settings.grassDist.label', sec: 'xc1de', key: 'grass_distance', def: '1',
-        options: ['1', '1.5', '2', '3', '4'].map((v) => [v, v === '1' ? 'settings.gfx.console' : `settings.dist.x${v.replace('.', '_')}`]),
-        normalize: (v) => { const s = String(v).trim(); return ['1', '1.5', '2', '3', '4'].includes(s) ? s : '1'; },
+        options: ['1', '1.5', '2', '3', '4', '6', '8'].map((v) => [v, v === '1' ? 'settings.gfx.console' : `settings.dist.x${v.replace('.', '_')}`]),
+        normalize: (v) => { const s = String(v).trim(); return ['1', '1.5', '2', '3', '4', '6', '8'].includes(s) ? s : '1'; },
         hint: 'settings.grassDist.hint' },
       ...[
         // [id/key, console state, locale stem]
