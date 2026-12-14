@@ -142,9 +142,14 @@ press A for 12
 
 ## Fix
 Runtime `nvn_replay.cpp` (StorageBuffer bind): new key `[nvn] mirror_gfx_wb_small_bytes` (default 0 = off in the runtime;
-XC1DE NS2 sets 4096 in `xc1de/src/boot.cpp`). A graphics-stage storage binding of at most that many bytes takes the `wr`
-path (written back at the end of the submission, in-flight exclusion) even with `mirror_gfx_storage_writeback = 0`, so the
-16 B draw-once flag reaches the pool. The ~300 KiB particle ranges stay unwritten. Documented in `config/key-docs.tsv`,
+XC1DE NS2 sets **64** in `xc1de/src/boot.cpp`: the gate is 16 B; 64 covers it with margin and no other graphics storage
+binding of a size seen in the traces (particle ranges ~300 KiB, morph VBs ~60 KiB) comes near; a per-shader match was not
+used because the runtime binding code has no shader hash at hand and a size bound is the same selection here). A
+graphics-stage storage binding of at most that many bytes is written back to the pool at the submission's end
+(`g_cap_wb`) even with `mirror_gfx_storage_writeback = 0`, but is NOT entered in the in-flight exclusion (`g_cap_wr`).
+Review fix 1: the exclusion is what would keep a CPU next-frame reset (100000.0f -> 0.0f, MODIFICATIONS.md DLC movie freeze)
+out of the copy while the GPU work is in flight; without it the CPU's reset is copied in after the submission (queue order),
+so the GPU's value cannot override it. The ~300 KiB particle ranges stay unwritten. Documented in `config/key-docs.tsv`,
 `config/keys.tsv` regenerated.
 
 ## Regression check
@@ -153,7 +158,7 @@ path (written back at the end of the submission, in-flight exclusion) even with 
 Both runs are the same DLL (this branch @ 1425781+), fixture film-0027, `-DebugMode -Wait 1800`; settings off defaults per
 summary: reference.ini (mirror_capture=auto, present_ahead=auto, mirror_gfx_storage_writeback=0, DLSS K, 3840x2160),
 xc1de.fps=120 / language Japanese from agent-run.
-- After (new default 4096): `F:\Games\XB\work\sandbox\save-pictures\runs\20261214-120515`: corr 0.959 / 0.906 / 0.844, PASS.
+- After (default 64, no exclusion): `F:\Games\XB\work\sandbox\save-pictures\runs\20261214-120515`: corr 0.959 / 0.906 / 0.844, PASS.
 - Before (`-Set nvn.mirror_gfx_wb_small_bytes=0` = the old behaviour): `...\runs\20261214-120729`: corr 0.015 / -0.040 / 0.844 (slots 1-2
   black), FAIL.
 - Waterfall mist [measured only as a proxy; no recorded repro location/fixture for the blink exists]: the mist's cause was
@@ -187,3 +192,4 @@ xc1de.fps=120 / language Japanese from agent-run.
   0011 trace keys (`trace_tex_size`, `trace_tex_heal`) can go with the fix.
 - 2026-12-14 (xc1de-feature): Fix 1 implemented (`mirror_gfx_wb_small_bytes`, 4096 for XC1DE NS2); check fails before (run 120729) and passes after (run 120515); mist verified by write-back statistics only, user to confirm in game. Left for resolve: the investigator's `trace_tex_size` / `trace_tex_heal` probes remain.
 - 2026-12-14 12:09: status in-progress -> fix-ready
+- 2026-12-14 (xc1de-feature, review fixes): threshold 4096 -> 64 and the small write-back no longer enters the in-flight exclusion (see Fix). Regression check with the new code: `...\runs\20261214-121518` (default 64): corr 0.959 / 0.906 / 0.844, PASS (4733 ranges written back in the last 10 s, 1386 KiB: as before). Before = run 120729 (`-Set nvn.mirror_gfx_wb_small_bytes=0`), FAIL. present_ahead + render_scale 3 runs: see below.
