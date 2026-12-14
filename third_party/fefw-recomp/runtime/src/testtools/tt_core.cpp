@@ -674,6 +674,7 @@ void end_run(int code, const char* verdict, const std::string& message) {
         flush_files(s);
         if (s.trace) std::fflush(s.trace);
     }
+    log_flush();   // the verdict reads the log: on disk before the (up to 15 s) wait for the shot writers
     nxrt::gfx::wait_screenshot_writes();   // shots are written on a worker
     ExitFn fn = s.exit_fn ? s.exit_fn : default_exit;
     fn(code);
