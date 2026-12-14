@@ -2,11 +2,11 @@
 id: 0042
 title: Merge upstream 0dd8e91 (Xbox/PlayStation button icons) into dev
 type: chore
-status: triaged
+status: in-progress
 severity: S3
 area: input
 found_in: dev@ec43153
-branch:
+branch: feature/upstream-icons
 plan:
 reports: []
 soak:
@@ -64,3 +64,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-14 00:38: new
+- 2026-12-14 00:38: status triaged -> in-progress; branch  -> feature/upstream-icons
