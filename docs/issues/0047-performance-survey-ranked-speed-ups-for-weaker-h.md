@@ -112,6 +112,54 @@ guest-83 47 %, guest-86 25 %, workers 5-9 %: 2.8 cores registered (+ driver/DLSS
   `play::busy_pump` runs `keyboard_service()` + `SDL_GetTicks` before **every** SVC of main (`RT/src/gfx/play/play.cpp:82`):
   5.9 % + 1.4 % of main's busy time.
 
+### Survey findings, leg 2 (xc1de-investigator on Fable, 2026-12-14)
+All shares below are of wall time in R2's window t160 (`r2.folded`, 4970 samples per thread per 10 s; 1 % = 0.086 ms/frame at
+115.8 fps), read with a scratch script that splits a folded profile by caller/callee. File:line is `RT/src/...` at dev@55194a0.
+
+**Render thread, where the 6.4 ms go** [measured]
+- The submit closure is 73.8 % (6.37 ms), `run_list` 71.3 %, `begin_draw` 56.8 % (4.9 ms); the limiter holds 21 % (17.5 % asleep,
+  3.4 % QPC spin): **1.5 ms of slack per frame at the 120 cap**, so this PC would reach about 140 fps uncapped, and a CPU with
+  0.6x its single-thread speed about 84 fps, 0.45x about 60 fps, with the render thread as the limit.
+- `bind_sets` 17.6 % (1.52 ms), `gfx/nvn/nvn_replay.cpp:3971`: `build_set` (:3153) 15.4 % = resolving every binding and hashing
+  it (self 4.9 %, `resolve_read` 1.2 %, views 1.4 %) + `Frame::alloc_set` 3.0 % (`nvn_gpu.cpp:659`, one `vkAllocateDescriptorSets`
+  per miss) + `vkUpdateDescriptorSet(WithTemplate)` 2.4 % (:3716/:3759); `vkCmdBindDescriptorSets` 1.8 %. The cache
+  (`g_set_cache`, per submission, looked up only *after* all bindings are resolved) hits 41 %: 2314 sets/frame, 1360 built, about
+  one per descriptor-dirty draw (1277 of 1644 draws), which fits "set 0 = uniform buffers, new offsets every draw".
+- `ensure_pass` (:1276) 11.6 % (1.0 ms): `vkCmdBeginRendering` 5.1 %, `vkCmdEndRendering` 1.1 %, barriers 0.6 %, and
+  **2.4 % (0.21 ms) for the NVIDIA device-fault checkpoint of each pass**: `snprintf` of a tag (:1427-1432) then
+  `Device::cmd_checkpoint` (`gfx/vk_device.cpp:1518`): a mutex, a `std::string` built from the tag and a `std::map` find. Passes
+  per frame are not counted anywhere (see Diagnostics wanted).
+- `set_dynamic_state` (:4331) 5.1 % (0.44 ms), of it **`fs_list_matches` 2.5 % (0.22 ms)** (:4191): its 8-slot memo is indexed
+  by `(key pointer >> 4) & 7`, keys collide, and every miss builds a `std::string` from the key (`operator new` 0.8 %) for a
+  `std::map<std::string,...>::find`. Called several times per draw (cull_off_fs, earlyz_fs, depth lists).
+- Pipeline: `vkCmdBindPipeline` (driver) 3.8-4.8 % (0.33-0.41 ms, 1060 binds/frame), `graphics_pipeline` lookup 1.6 %, key 1 %.
+- Textures: `prepare_textures` 3.0 %, `resolve_texture_ref` 2.1 %, `tex_or_null` 2.1 % under `begin_draw` (3700 resolves/frame).
+- Outside draws 1.3 ms: `run_list` self 4.0 % (15.4 k bind commands/frame), `replay_begin_submit` 2.1 %, `dlss_replay` 1.7 %,
+  `free`/`new` directly in `run_list` 1.5 %, `flush_pending_reports` 0.7 %, `Renderer::end_frame` 1.9 %.
+- Driver total 33 % of busy time: it is entered once per Vulkan call; fewer calls is the only lever (no driver thread to add).
+
+**guest-83's submit: the write-watch poll is one system call, not user code** [measured + read in code]
+- `mirror_capture_take` (`gfx/nvn/nvn_gpu_pool.cpp:1610`) 12.9 % of guest-83's wall time, 11.8 % of it with the thread inside
+  the kernel under `mem::ww::capture_poll` (`mem/write_watch.cpp:750`): `GetWriteWatch(WRITE_WATCH_FLAG_RESET)` over the armed
+  span of each of the 12 mirrored pools (248 MiB), :792. The copy is 0.08 ms for 0.93 MB of written pages per frame. So the
+  1.1 ms is the kernel walking and resetting the page table entries of the whole armed span (and its TLB shoot-down, which
+  interrupts every core the process runs on), every frame, to find ~230 written pages.
+- guest-83's own chain per frame (`nvn.gprof`): submit 1.19 + sync 0.21 + other 5.0 = 6.4 ms, then 2.24 ms waiting in present.
+  So the frame builder has barely more slack (2.2 ms) than the render thread (1.5 ms): **two co-limiters**, and the poll is 17 %
+  of the builder's chain.
+
+**main: the job loop spins** [measured + read in lifted code]
+- `f_71009b5ee0` (the job system's "help until done" loop, called from `f_71009c7b80`) is 22.5 % of main's wall time with 4 of
+  1117 samples in a wait: it never blocks. 2.8 % of it runs jobs (`f_71009b4400`); the other **19.7 % (0.2 core, 1.7 ms/frame)
+  polls**: `f_71009b20a0` walks the queues and for each calls `f_71009b24e0`, which locks and unlocks that queue's
+  `nn::os::Mutex` through `host_import` (`f_71009d13c0/13d0` -> sdk `f_7500166d10` -> `f_7500171ea0`/`f_7500171de0`, the two
+  hottest leaves on main at 11.3 % and 11.2 %). A second poller, `f_71009b4fc0` -> `f_71009b4950` -> `f_71009b1ba0`, is 16.4 %
+  (6.2 % of it real waits).
+- So of main's 69 % "busy", about 30 points are polling for jobs. It costs no frame time while a core is free; on a 4-core
+  it competes with the workers it waits for, and every poll takes the queue mutexes the workers need.
+- `play::busy_pump` (`gfx/play/play.cpp:82`) 4.2 % of main's wall time (0.36 ms/frame): `keyboard_service()` reads
+  `SDL_GetTicks` (3.5 % inclusive) before every SVC, and a spinning main makes many SVCs.
+
 ## Root cause
 Not a defect: a survey.
 
