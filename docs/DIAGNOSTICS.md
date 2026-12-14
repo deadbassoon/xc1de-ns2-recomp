@@ -46,6 +46,7 @@ and until then `check.ps1` carries an allowlist of what is left (it may only shr
 | Frame time / perf | F10 HUD; `hitch:` summary lines (on by default); `[prof] sample_hz` sampler; `[prof] trace` | overlap of `[gfx] log_fps`, `[nvn] replay_stats`, `frame_csv`, `[time] csv`, `[latency] log_timings` (issue 0010 decides) |
 | Input debugging | `[input] debug` (debug key; the runtime's checks since issue 0002, xc1de's in issue 0004) | `XC1DE_PAD_DEBUG`, `XC1DE_MOUSE_DEBUG` (`[nvn] pad_dbg`, `[nvn] hid_dbg` are gone) |
 | Film / media | `[media] movie_trace`, `movie_log`; debug keys `[media] film_trace`, `film_dump`; picture order on the GPU: debug key `[nvn] film_slot_trace` + `tools/dev/film_slots.py` | (`NXRT_FILM_TRACE/DUMP` became those keys; `NXRT_FILM_HASH` did nothing and is gone) |
+| GPU/CPU ordering of pool writes (`[nvn] mirror_capture`) | debug key `[nvn] trace_gfx_wb`: the graphics storage writes (shader, size, written back or not) once each, and every CPU-side change of a written-back gate (16-64 B) with the serials (`IN FLIGHT`: the last GPU write was not complete); the rules: `RT/src/gfx/nvn/nvn_capture_order.h` (issue 0011) | |
 | Live A/B of a setting | dev panel A/B pin (issue 0005); `[dlss] hot_file` for the upscaler | one-off F-key toggles per feature |
 | Evidence for an issue | dev panel Report (issue 0006): `F:\Games\XB\work\reports\<stamp>\` | ad-hoc screenshots + log searches |
 
