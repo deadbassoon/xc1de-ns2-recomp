@@ -42,6 +42,7 @@ def main():
     c9_loaded = None
     mat_load, mat_live = 0, {}
     dense_load, dense_live = None, {}
+    dense_bias, dense_loaded_x1 = None, ''
     t0_dropped = False
     arena_kb, arena_full = None, []
     for line in open(log, encoding='utf-8', errors='replace'):
@@ -60,6 +61,9 @@ def main():
         if m: c9_loaded = m.group(1)
         m = re.search(r'grass: /seamwork/mpfmap/ma0101/bin: x\S+: .*, (\d+) of \d+ material fade end', line)
         if m: mat_load = int(m.group(1))
+        m = re.search(r'level \d+ -> \d+ at bias (\d+)', line)
+        if m: dense_bias = int(m.group(1))
+        if re.search(r'grass: /seamwork/mpfmap/\S+: x[2-8]\S*: .*dense ring: console \(loaded at x1', line): dense_loaded_x1 = line.strip()[:200]
         m = re.search(r'grass: /seamwork/mpfmap/ma0101/bin: x\S+: .*; dense ring: radius (\d+) \((\d+) group', line)
         if m: dense_load = (int(m.group(1)), int(m.group(2)))
         m = re.search(r'grass: /seamwork/mpfmap/(\w+)/bin: x(\S+) -> x(\S+) live: (\d+) grid radius', line)
@@ -79,6 +83,8 @@ def main():
     if mat_load < 6: fails.append('Colony 9 load line: %d material fade ends raised (want 6)' % mat_load)
     dense_r = int(50 * min(float(F), 1.5))
     print('dense ring: load %s (radius, groups), live %s' % (dense_load, dense_live))
+    if dense_bias is None: fails.append('Colony 9 load line: no "at bias N" (issue 0037 review: the level bias the conversion used)')
+    if dense_loaded_x1: fails.append('a chunk with a dense group was kept on 5-unit cells although the setting was raised: ' + dense_loaded_x1)
     if dense_load != (dense_r, 1): fails.append('Colony 9 load line: dense ring %s, want radius %d on 1 converted group' % (dense_load, dense_r))
     if dense_live.get(F + '->1') != (dense_r, 50): fails.append('live x%s->1: dense ring radius %s, want %d -> 50' % (F, dense_live.get(F + '->1'), dense_r))
     if dense_live.get('1->' + F) != (50, dense_r): fails.append('live x1->%s: dense ring radius %s, want 50 -> %d' % (F, dense_live.get('1->' + F), dense_r))

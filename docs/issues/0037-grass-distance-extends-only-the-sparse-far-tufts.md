@@ -352,3 +352,27 @@ golden compare), with both run results; or why it cannot be automated + its entr
   live radius only); layer fades and sparse radii capped at x4; grass_probe free bytes. d = 2 ran the pool dry while walking and cost
   ~14 fps on the game thread, so d = 1.5. Walking x1/x4/x8 with shadow_scale 4 before/after in Fix; field_0032 PASS (20261214-123936).
 - 2026-12-14 13:01: status in-progress -> fix-ready
+- 2026-12-14 (review of 3439403, main session): two findings. (1) gfx_ns2.cpp foliage_dense bakes the level bias read at decompress time
+  ([[main+0xc0fd10]+0x3b18]) into the stored level 2*(lv+bias)-bias; fn 0x69fc60 adds the live bias and caps at 60, and grass_fine_cells treats
+  the bias as changeable: if it differs from the load-time value the converted ring no longer matches console density. Establish with
+  grass_probe (bias at each chunk load and on live writes: boot / first area / area change / quality change); if it can differ, keep the
+  load-time bias per chunk and re-convert on a change. (2) A chunk loaded while the factor is held at 1 (arena not enlarged yet) is marked
+  kDenseKept forever and logged "loaded at x1": convert from `want` (radius 50 = console) and log "held". Both to fix with runs
+  (boot at grass_distance=4; field_0032 check extended for the dense line on the first area).
+- 2026-12-14 (xc1de-feature, review round): both findings addressed.
+  Finding 1 (level bias): measured with grass_probe in boot run 20261214-130537 (`-DebugMode`, grass_distance=4, grass_probe=1, script
+  field_0037_boot.tt): unreadable until 4.3 s, 0 from 6.5 s, never changed through the title map (14 s), the load of Colony 9 (101 s) or any
+  later point; every load line and live line reads bias 0 (also 20261214-131344, field_0032: live x4->1->4 lines say "level bias 0").
+  So the load-time value equals the live one in everything reachable by script (boot, first area, area change); a change by the in-game
+  quality menu could not be scripted and was not seen. Safety net added anyway: FoliageChunk.bias0 keeps the load-time bias; foliage_write
+  (every live write) re-levels a converted group as 2*(orig+b)-b when the live bias b differs. Not exercised (bias never differs).
+  Finding 2 (held): foliage_dense now decides from `want`, not from the factor written; a chunk loaded while held converts (radius stays
+  50 = console until the arena arrives, then grass_apply raises it as for any converted chunk) and its dense line says "held at the
+  console's radius until the enlarged effect arena is in place". The kept line no longer says "loaded at x1" ("factor 1 at load").
+  NOT exercised by a run: with the arena reserved at 4.3 s the first foliage chunk (ma0000, 14 s, no dense group) already loads at
+  x4 not held, so the held path is verified by reading only.
+  Checks: tests/tt/field_0032_check.py now requires "at bias N" on the dense line and no kept dense group at x4; new
+  tests/tt/field_0037_boot.tt + field_0037_boot_check.py (boot at x4, bias constant, no kept dense group). Before: field_0032_check on
+  20261214-123936 FAIL (no bias on the dense line); after: 20261214-131344 PASS (settings: xc1de.fps=120 -Set; others ini). Boot check
+  20261214-130537 PASS (settings: xc1de.fps=120, xc1de.grass_distance=4, xc1de.grass_probe=1, debug.enabled via -DebugMode).
+  check.ps1 ok, build-dll ok. Diagnostics added: probe line "grass probe: level bias A -> B" in grass_probe (existing debug key, kept).
