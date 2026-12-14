@@ -1,6 +1,6 @@
 # Issue 0016: a paused cutscene is a still picture. Event Theater > main story > chapter 1 (no save needed) plays the new-game
 # opening cutscene; PLUS pauses it; 41 shots 10 frames apart, then one 5 s later (the dynamic-resolution ladder steps in that time).
-#   powershell -File tools\dev\agent-run.ps1 -Wait 1800 -Seconds 260 -DebugMode -Script tests\tt\paused_cutscene_0016.tt -Set xc1de.fps=120 [-Set xc1de.dynamic_res=console to see it fail]
+#   powershell -File tools\dev\agent-run.ps1 -Wait 1800 -Seconds 260 -DebugMode -Script tests\tt\paused_cutscene_0016.tt -Set xc1de.fps=120,nvn.present_interval_hz=120,xc1de.trace_dynres=1 [-Set xc1de.dynamic_res=console to see it fail]
 #   py -3 tests\tt\paused_cutscene_0016_check.py <run dir>
 # Timing: host time (@sleep), the boot to the title takes ~45 s, the pick plays 112 s of cutscene before the pause.
 @timeout 0
@@ -113,4 +113,5 @@ press PLUS for 12
 10
 @sleep 5000
 @shot s_end
+@log paused0016: end
 @pass
