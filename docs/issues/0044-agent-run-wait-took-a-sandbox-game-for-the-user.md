@@ -2,11 +2,11 @@
 id: 0044
 title: agent-run -Wait took a sandbox game for the user's game and refused
 type: bug
-status: triaged
+status: in-progress
 severity: S4
 area: tooling
 found_in: dev@ec43153
-branch:
+branch: feature/wait-foreign
 plan:
 reports: []
 soak:
@@ -59,3 +59,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-14 01:05: new
+- 2026-12-14 01:17: status triaged -> in-progress; branch  -> feature/wait-foreign
