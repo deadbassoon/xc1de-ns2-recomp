@@ -2,7 +2,7 @@
 id: 0020
 title: Dead SDL pump helper in features/input.cpp
 type: chore
-status: fix-ready
+status: resolved
 severity: S4
 area: input
 found_in: dev@75e561f
@@ -59,3 +59,5 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-11 14:31: new
 - 2026-12-14 (main session): removed pump_platform_events, the SDL_UpdateGamepads declaration and the allow-getenv entry for XC1DE_NO_SDL_PUMP; rewrote the LiveInput header and focus comments (play mode pumps SDL on the main thread). Proof: build-dll, check.ps1, smoke below.
+- 2026-12-14 (main session): smoke F:/Games/XB/work/sandbox/sdl-pump-dead/runs/20261214-012137 PASS (0 errors); review low clean. Merged into dev; resolved (no user-visible change).
+- 2026-12-14 01:26: status fix-ready -> resolved
