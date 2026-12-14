@@ -2,7 +2,7 @@
 id: 0048
 title: Save-fixture library: named, catalogued saves the tests swap in, not the user's current saves
 type: feature
-status: fix-ready
+status: resolved
 severity: S3
 area: tooling
 found_in: dev@55194a0
@@ -110,3 +110,4 @@ None.
   -Recurse removed the link, fake save kept its 5 files); the new code refuses it regardless. After: `tests/fixture_safety_test.ps1`
   25 checks ok, `fixture.ps1 check` OK (6 fixtures, real folders read only), check.ps1 ok. No game run: capture / compose output
   bytes are unchanged (same files, same layout), only refusals and the manifest column are new.
+- 2026-12-14 13:01: status fix-ready -> resolved
