@@ -175,7 +175,7 @@ bool texture_put_bc7_blocks(const void* guest, uint32_t x, uint32_t y, uint32_t 
     for (uint32_t l = 0; l < n && ok; ++l) {
         const uint32_t lw = w >> l, lh = h >> l, lx = x >> l, ly = y >> l;
         const size_t row = static_cast<size_t>(lw / 4) * 16;
-        if (at + row * (lh / 4) > size) break;
+        if (at + row * (lh / 4) > size) { ok = false; break; }   // a short buffer cut the mip chain: not a full write
         ok = with_level(t, l, lx, ly, lw, lh, true, [&](uint8_t* lin, size_t stride) {
             for (uint32_t by = 0; by < lh / 4; ++by, at += row) std::memcpy(lin + (ly / 4 + by) * stride + static_cast<size_t>(lx / 4) * 16, blocks + at, row);
         });
@@ -468,6 +468,8 @@ bool texture_read_bc7_level(const void* guest, uint32_t level, std::vector<uint8
     if (height) *height = lh;
     return ok;
 }
+
+bool texture_exists(uint32_t id) { return static_cast<bool>(texture_by_id(id)); }
 
 std::vector<uint32_t> texture_find_by_hash(int nvn_format, uint32_t width, uint32_t height, uint64_t prefix_hash,
                                            size_t prefix_size, const std::vector<uint32_t>* skip) {
