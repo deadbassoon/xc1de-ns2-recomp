@@ -2,7 +2,7 @@
 id: 0037
 title: Grass distance extends only the sparse far tufts, not the dense grass ring
 type: feature
-status: in-progress
+status: fix-ready
 severity: S4
 area: gfx
 found_in: dev@3f9ad4b
@@ -187,6 +187,43 @@ so at x4 more cells are placed, but beyond 20..80 units their blades are shrunk 
 Not the cell pool, the radius-40 cell switch or a per-model LOD (finding 5).
 
 ## Fix
+**Implemented (reopened round, xc1de-feature, feature/grass-ring-2), gfx_ns2.cpp section 3, data only, no re-lift:**
+- Dense ring (`foliage_dense`, called from `foliage_record` at chunk load, before the game parses the grid): each kind-3 group with cell
+  select (+5) neither 1 nor 2 is converted when the dense factor d = min(f, 1.5) (`grass_dense`, `kGrassDenseMax`) is above 1 and the
+  level bias reads: +5 = 1 (10-unit cells), level = 2 x (level + bias) - bias (Colony 9: 7 -> 14), radius 50 x d. Live changes write only
+  its radius (`grass_dense_radius`: 50 at x1, 75 at x1.5+); cell select and level never change live. A chunk loaded with d = 1 keeps its
+  5-unit group (`kDenseKept`, radius untouched) and the live line says "dense ring: console until the next area load". Load line:
+  `...; dense ring: radius 75 (1 group(s) to 10-unit cells, level 7 -> 14, console 50)`; live: `..., dense ring radius 75 -> 50`.
+- d is capped at 1.5, not 2, by the probe (step 0) and a walking run: with d = 2 the cell pool ran dry at moments while walking at x4
+  (free bytes down to 0, two nodes < 1 KiB) and the game thread was ~14 fps slower (below); d = 1.5 keeps ~1.9 MiB of 3.5 free.
+  No pool extension (step 2): not done (the pool's lifetime per X and its resets would have to be read first; a follow-up if a larger ring
+  is wanted).
+- Perf caps: layer fade distances `grass_layer` = v0 x min(f, 4); sparse group radii `grass_radius` = min(r0 x min(f, 4), max(r0, 300)).
+  Material fade ends keep the full factor (`grass_mat_end` -> `grass_scaled(e0, f)`, up to 300): x6 / x8 now differ from x4 only there.
+- Text: key docs (grass_distance, grass_probe), F1 option (zh/en) and launcher hint describe the dense ring (x1.5+, from the next area
+  load when an area was loaded at x1) and the x4 cap.
+- Measured (walk_grass.tt, all: reference.ini (4K, DLSS K at native, lock_render_size 1) + `-DebugMode -Set xc1de.fps=120,
+  xc1de.grass_distance=N,xc1de.grass_probe=1,prof.sample_hz=250,gfx.shadow_scale=4`; fixture film-0027 slot 2, ma0101 loaded and shot
+  `loaded` checked; two 10 s windows inside PERF_MEASURE..END (the third holds the end shot write); game thread guest-83 samples over the
+  `walk` label; OBS: no obs / GameSentenceMiner process at the end of the runs, no stall signature (worst frame <= 19 ms, 0 over 2x the
+  median in every measured window)):
+  | run | DLL | fps | 1% low | render idle ms | game busy / grass incl. | 0x6a87e0 / 0x6a6ec0 | pool free KiB (min) |
+  |---|---|---|---|---|---|---|---|
+  | x1 `20261214-121652` (= before: x1 changes nothing) | b520914's code, d n/a | 114.0 / 115.2 | 68.8 / 69.5 | 0.0-0.1 | 4745 / 418 | 67 / 94 | 2614 |
+  | x4 before `20261214-122602` | dev 55194a0 | 114.5 / 114.8 | 70.3 / 72.0 | 0.1-0.2 | 5433 / 1157 | 496 / 417 | (no probe) |
+  | x4 after d=2 `20261214-120912` | 4cd692a+dirty (d=2) | 98.8 / 98.0 / 97.1 | 62-67 | 3.5-4.3 | 9359 / 1483 | 488 / 393 | **0** (2 s of 48) |
+  | x4 after `20261214-123326` | 4896e3b+dirty (d=1.5 = b520914) | 111.4 / 113.7 | 73.5 / 75.0 | 0.8-1.2 | 7371 / 1319 | 461 / 428 | 1961 |
+  | x8 before `20261214-124220` | dev 55194a0 | 115.5 / 115.2 | 77.9 / 75.2 | 0.1-0.2 | 5814 / 1405 | 585 / 484 | (no probe) |
+  | x8 after d=2 `20261214-121254` | 4cd692a+dirty (d=2) | 85.3 / 89.2 / 97.8 | 62-68 | 1.8-2.8 | 10303 / 1605 | 586 / 390 | 1077 |
+  | x8 after `20261214-124757` | b520914 clean | 116.0 / 116.0 | 101.8 / 102.0 | 0.0 | 6777 / 1120 | 406 / 365 | 1952 |
+  Reading: the caps take x8's grass game-thread samples below the old x8 (1405 -> 1120; the 0x6a87e0 / 0x6a6ec0 chains 585/484 -> 406/365).
+  The wider dense ring costs game-thread time outside the grass functions too (busy 5433 -> 7371 at x4: more instances recorded and
+  drawn) and ~1-3 fps at x4 in this window; the x8 after run held 116. Runs of one build vary by 1-2 fps (TESTING.md), so x4 / x8 after
+  are about at the cap. The sandbox does not reproduce the user's x8 drop (before x8 holds 115 here); not measured: Gaur Plain (no fixture).
+  Look: shot `loaded` x1 vs x4 after (same camera): edge density (mean |dx|, x 2100..3100, 40-px bands) y 1160..1280: 2.1 / 4.2 / 4.9 / 8.2
+  -> 4.8 / 9.6 / 9.2 / 11.4 (the dense carpet reaches further); near bands y 1400..1520: 18.9..17.9 -> 15.6..16.5 (near grass a little
+  shorter at x4: finding 11, out of scope, see the plan).
+
 **Proposed (reopened, for xc1de-feature), data only, no re-lift.** In gfx_ns2.cpp section 3 (`foliage_layout` / `foliage_write`):
 0. First step, a probe (debug key, extend `[xc1de] grass_probe`, gfx_ns2.cpp ~1640): sum the free list's sizes ([node+0x1c], walking
    +0x28 from [X+0x120]) and log min/max free **bytes** per second, plus the count of walks that ended on an empty pool if it can be
@@ -248,6 +285,17 @@ and both live changes (x4 -> x1, x1 -> x4) to change them.
   x4 run 20261213-221019: 115.7 / 115.9 fps, replay 5.4 / 5.4 ms, present 3.2 / 3.2, 1% low 93.6 / 95.4, gpuWait 0.
   No measurable cost at 120 fps pacing on this GPU (settings: xc1de.fps=120, xc1de.grass_distance=1 / 4 (-Set)).
 
+Reopened round (implemented): `tests/tt/field_0032_check.py` also requires the ma0101 load line to report the dense group converted with
+radius 50 x min(F, 1.5) (`dense ring: radius 75 (1 group(s)`) and the live changes x F -> x1 / x1 -> x F to move its radius 75 -> 50 / 50 -> 75.
+- Before: `py -3 tests\tt\field_0032_check.py F:\Games\XB\work\sandbox\grass-ring\runs\20261213-221638` (the first round's build, no dense
+  conversion): FAIL ("Colony 9 load line: dense ring None, want radius 75 ...", "live x4->1: dense ring radius None", "live x1->4 ...").
+  (Checked with 100 while d was 2; the same three lines fail with 75.)
+- After: `F:\Games\XB\work\sandbox\grass-ring-2\runs\20261214-123936` (b520914, clean): agent-run PASS (errors 0), field_0032: PASS; load (75, 1 group), live 4->1 (75 -> 50),
+  1->4 (50 -> 75), material ends 6 / 6 / 6, arena 8192 KiB, no overflow. Settings: xc1de.fps=120 (-Set), grass_distance unset (script @config).
+- Pool check (grass_probe free bytes, walk_grass.tt at x4 / x8 with shadow_scale 4): pool empty in 0 of ~16.5k samples, free >= 1952 KiB
+  (runs 20261214-123326, -124757); with d = 2 it reached 0 (run -120912), which is why d is 1.5.
+- New scripts: `tests/tt/walk_grass.tt` (walking perf + pool), `tests/tt/ring_grass.tt` (same-camera look at a load-time factor).
+
 Proposed for the reopened fix (the first round's check stays):
 - Log check (extend field_0032_check.py): the ma0101 load line at x4 reports the dense group converted ("1 dense group(s): 5-unit ->
   10-unit cells, radius 50 -> 100" or similar); live x4 -> x1 -> x4 changes its radius only (never +5 / level); a chunk loaded at x1
@@ -262,15 +310,21 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+- Reopened round (xc1de-feature): `[xc1de] grass_probe` (existing debug key) now also logs the cell pool's free KiB (sum of [node+0x1c]) and
+  the smallest largest free node per second. Kept (promoted: key-docs.tsv text updated): it is how the dense factor cap was chosen and how
+  a larger one would be checked. No other probe.
 - Reopened investigation (2026-12-14): none added in code; existing debug keys `[xc1de] grass_probe`, `[prof] sample_hz` and the D1 poke
   file only. Proposed: grass_probe free-bytes (Fix step 0).
 - None added in this change. The investigation used the existing D1 poke file (`XC1DE_GFX_POKE_FILE`, debug mode) with a scratch script and
   watcher outside the repo.
 
 ## Verify steps
-1. Daytime Colony 9 outskirts (grass field towards the shore), launcher or F1 grass distance x1: note where the dense grass thins to short meadow.
-2. Switch to x4 (live, no reload): the next frame the full-size grass reaches much further (to the shoreline).
-3. Walk around at x4 for a minute: no hard edge in the grass, no frame-rate loss against x1.
+1. Daytime Colony 9 outskirts (grass field towards the shore), grass distance x1, then load the area again (warp or load a save):
+   note where the tall dense grass around Shulk thins to short meadow.
+2. Set x4 (or x1.5 and up), then warp / load the area again (the dense ring is set up as the area loads): the tall dense carpet
+   reaches about half again as far before it thins. Switching x4 -> x1 -> x4 live afterwards shrinks and regrows it as you move.
+3. Walk around at x4 and at x8 for a minute: the far edge of the dense grass fills in as you move (no holes that stay), and the frame
+   rate is close to x1's (x8 should no longer be slower than x4 by much).
 
 ## History
 - 2026-12-13 21:18: new
@@ -294,3 +348,7 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-14 10:29: status resolved -> reopened
 - 2026-12-14 10:29: status reopened -> in-progress; branch feature/grass-ring -> feature/grass-ring-2
 - 2026-12-14 12:00: investigated (xc1de-investigator): the ring is grid group 0 (kind 3, cell select 0) whose radius fn 0x6a3ba0 hard-codes to 50; measured by poke (run 20261214-105019, dense carpet to the shore, cell pool then empty half the time); perf x1/x4/x8 turning and walking measured (game-thread grass 0.4 / 1.0 / 1.25 ms a frame, in per-frame lists 0x6a87e0 / 0x6a6ec0); fix proposed (convert the group at load to 10-unit cells, pool room, layer/radius caps) for xc1de-feature
+- 2026-12-14 13:00: implemented (xc1de-feature): dense group converted at load (10-unit cells, level doubled, radius 50 x min(f, 1.5),
+  live radius only); layer fades and sparse radii capped at x4; grass_probe free bytes. d = 2 ran the pool dry while walking and cost
+  ~14 fps on the game thread, so d = 1.5. Walking x1/x4/x8 with shadow_scale 4 before/after in Fix; field_0032 PASS (20261214-123936).
+- 2026-12-14 13:01: status in-progress -> fix-ready
