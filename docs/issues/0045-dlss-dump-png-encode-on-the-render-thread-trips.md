@@ -65,3 +65,9 @@ None.
 - 2026-12-14 01:57: new
 - 2026-12-14 01:59: status triaged -> in-progress; branch  -> feature/dump-encode
 - 2026-12-14 02:12: fix-ready
+- 2026-12-14 (main session): third review (dev...feature/dump-encode @ single worker), four findings; next leg on Opus (two review rounds of the Sonnet leg found real bugs). Decisions:
+  1. Count a job in g_png_writes only when it is queued (in the deferred callback), never at dump_reserve; a freeze with an unrun callback must not hold the tt exit.
+  2. The cap counts pairs: reserve both slots when the first frame of a pair is taken (or drop the whole pair); a pair's second frame never finds the queue full. A dropped pair does not count toward dump_max.
+  3. Worker: try/catch around write_dump; on any exception NXLOG_E, then still release the slot and png_job_end. Never let an exception leave the thread.
+  4. Shutdown: wait for the queue (bounded, 15 s is enough for one 4K pair here) before taking g_lock and after the watchdog / starvation guard / samplers are stopped, so a clean exit never reports a freeze; tt finish keeps its wait but skips it when the verdict is a freeze. Revert the tt wait to 15 s unless a measured 4K pair needs more.
+  Unit-test what is pure (the reservation / pair accounting) if it can be split out; else a tt run with dump_every small and dump_max 4 that shows a full queue drops whole pairs (log).
