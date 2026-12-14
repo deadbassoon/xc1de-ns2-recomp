@@ -212,6 +212,20 @@ void first_sample_bits_are_not_a_press() {   // a pad listed again under a new i
     CHECK(update(st, q, 2, kRest).icon_kind == kPS);   // still no edge on later polls
     q[1].raw_buttons = 0x30;                            // a real new bit: that is a press
     CHECK(update(st, q, 2, kRest).icon_kind == kXbox);
+
+    State s2;   // first listed with a failed poll, then polled with the stuck bit: still only arming
+    Sample r[2] = {pad(1, kPS), pad(8, kXbox, true)};
+    press(r[0], kSouth);
+    update(s2, r, 2, kRest);
+    r[0] = pad(1, kPS);
+    CHECK(update(s2, r, 2, kRest).icon_kind == kPS);
+    Sample u[2] = {pad(1, kPS), pad(9, kXbox, true)};
+    u[1].polled = false;
+    CHECK(update(s2, u, 2, kRest).icon_kind == kPS);
+    u[1].polled = true;
+    u[1].raw_buttons = 0x10;
+    u[1].axes[0] = 20000;
+    CHECK(update(s2, u, 2, kRest).icon_kind == kPS);
 }
 
 int main() {
