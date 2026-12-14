@@ -52,6 +52,13 @@ if (-not $SkipManifest) {
     if (-not ($out -match '"?ok"?\s*:\s*true')) { throw 'install: the manifest check did not report ok: true (see above)' }
 }
 
+# keys of the install's nxrt.ini the runtime no longer has (removed or renamed): warn only, the file is the user's
+$known = Get-KnownKeys $script:RepoRoot
+$iniPath = Join-Path $Install 'nxrt.ini'
+if (Test-Path -LiteralPath $iniPath) {
+    $stale = @(Get-IniKeys $iniPath | Where-Object { -not $known.Contains($_) })
+    if ($stale.Count) { Write-Warning ("install: nxrt.ini has keys this build does not know (ignored; remove them by hand if unwanted): " + ($stale -join ', ')) }
+}
 $stamp = (Get-Date).ToString('s')
 $lines = @(
     "branch=$($info['branch'])",

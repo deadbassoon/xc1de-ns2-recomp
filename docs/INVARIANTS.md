@@ -11,7 +11,7 @@ with `MapViewOfFileEx error 487`. Linking while the game runs fails with `permis
 
 **Agent runs.** An agent may start the game only through `tools/dev/agent-run.ps1`, which enforces the rest of this
 rule: it refuses while any `xc1de_boot.exe` runs, holds a machine-wide lock so only one run exists, waits out the 25 s
-gap, runs from a sandbox (`F:\Games\XB\work\sandbox\<topic>\`: its own exe link, DLL, ini, save, log and pipeline
+gap, runs from a sandbox (`F:\Games\XB\work\sandbox\<topic>\`: its own exe link, DLL, ini (`tests/ini/reference.ini`, not the user's), save, log and pipeline
 cache; game data and the shader cache are read from the install, the preload pack is off so nothing is written beside
 it), and stops only the process it started, after a fixed time. Nothing else of the install is written by an agent:
 installing (`tools/dev/install.ps1`) is the operator's step.
