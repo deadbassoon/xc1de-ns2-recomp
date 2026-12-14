@@ -204,6 +204,40 @@ Other agents' games ran between these runs, never during one (the machine-wide l
 - `xc1de.fps=240` does not uncap: presents stay at 111-115/s with both threads waiting in present, and the 1% low drops to
   67. The ~116/s ceiling is presentation, so no run here can show a gain as fps; gains are stated as ms of the two chains.
 
+**2 cores / 4 threads and a traced frame** run `134812`, `f`, 120, `nvn.trace_sec=128`: **FAIL (freeze)**, a test artefact: the
+watchdog saw no frame tick after the traced frame 14449 (the frame trace on two cores outlasted it; freeze report in the
+sandbox). Before the trace, standing in Colony 9 (t110-t130, not the turn): **104-112 fps, 1% low 69-72** against 116 / 96-100
+standing in the 4-core runs; guest-83's own work 5.7-5.9 ms (3.8 on `ff`), `sync` 0.8-1.0 ms, present wait down to 1.5-1.9 ms.
+On 2c/4t the **frame builder** becomes the limit (its jobs and main's polling share two cores); the cliff is between 2 and 4 cores.
+- The traced frame (1735 draws) [measured, in trace mode]: **584 render passes with colour targets, 462 of them (79 %) begin on
+  the same colour targets as the pass before**; the G-buffer set (t274-278, 1280x720) alone begins 275 times, in runs of one
+  pass per draw between draws with identical shaders and depth state (EQUAL, no write). 558 of the 1735 draws start a pass.
+  Not proven that an untraced frame does the same (the trace may end passes itself), but the profile fits ~500 passes a frame:
+  0.21 ms of checkpoint tags and 0.44 ms of `vkCmdBeginRendering`. The reason for each restart is not logged anywhere.
+
+**Multi-threaded recording, sized** [read in code]
+- The replay is one state machine: `nvn_replay.cpp` keeps the NVN state (`S`), the open pass (`P`), the dirty bits, the bound
+  sets and pipeline, the per-submission set cache, pending barriers and feedback state in file-scope globals, and records into
+  one `VkCommandBuffer` (`F->cb`). Texture layouts (`tex_transition`), first-use uploads (`tex_ensure_current`), mirror-capture
+  copies and query reports are side effects in command order.
+- A parallel version would cut the frame's command lists at pass boundaries, give each chunk its own replay context and command
+  buffer, and needs first a serial pre-pass that (a) replays only the binds to snapshot `S` at each cut and (b) performs every
+  ordered side effect (layout changes, uploads, copies) so chunks only read. Then 4.5 of the 6.4 ms (draw setup + draw calls)
+  could spread over 2-3 threads: roughly 6.4 -> 3.2-3.9 ms on the render thread, at 10-15 % more total CPU.
+- Verdict: weeks of work on the file that carries most of this port's rendering fixes, and it buys nothing below 4 free cores
+  (2c/4t is already short of cores). The single-thread items below remove 1.2-1.9 ms first, for days of work. Last in the order.
+
+**0014's open items, answered**
+- Item 2 (`-O3`): measured, no gain. LTO: possible as "compile `-flto=thin`, link plain", untested on the lift. PGO: not with
+  zig alone. Neither is promising: the lifted code's profile is flat and the two limiting chains are runtime code and system calls.
+- Item 3 (`host_import` fast path in game): it is in (`core/abi_glue.cpp:34`, `core/nxmodule.cpp:318`) and lean. What is left
+  on main, `host_import` 5.0 % + `import_fast` 3.0 % of wall time, is call volume from the job polling, not per-call overhead.
+- Item 4 (host replacements): the only self-contained hot lifted function is still the pose blend `f_7100019e20` (1.4 ms of
+  core time per frame, on the workers). The frame builder's command building is flat (top function 3.4 %). The answer to "is
+  there safe ground for reimplementing parts of the game's rendering natively": no single part of the *game's* renderer is worth
+  replacing; the rendering cost that limits the frame is already native code (the runtime's replay), and that is where the
+  ranked items are.
+
 ## Root cause
 Not a defect: a survey.
 
