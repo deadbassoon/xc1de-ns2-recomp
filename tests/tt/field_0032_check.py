@@ -5,6 +5,7 @@
 #   - it rewritten live at both later changes (`x4 -> x1 live`, `x1 -> x4 live`, N grid radius(es) > 0),
 #   - the title map's chunk (ma0000) dropped by its map (teardown or stream-out) before it could be written stale: no line says a
 #     chunk was found changed, and ma0000 is not written live after Colony 9's chunk is loaded,
+#   - (issue 0037) the load line reports the six material fade ends of ma0101 raised (the dense ring) and the live changes move them,
 #   - every live write logged on the thread that bound the chunks (the map's update on the game thread: a guest thread), never on a
 #     host thread such as the old watcher (issue 0032 finding 6b; run 20261213-135647 crashed writing ma0000's freed buffer from it).
 # The shots are reported, not judged: the camera does not come back to exactly the same view after the turn.
@@ -36,6 +37,7 @@ def main():
     want, seen, fails = None, {}, []
     bind_threads, live_threads = set(), set()
     c9_loaded = None
+    mat_load, mat_live = 0, {}
     t0_dropped = False
     for line in open(log, encoding='utf-8', errors='replace'):
         m = PREFIX.match(line)
@@ -47,15 +49,23 @@ def main():
         if 'is no longer loaded' in line or 'its values changed' in line: fails.append('stale chunk seen: ' + line.strip()[:160])
         m = re.search(r'grass: /seamwork/mpfmap/ma0101/bin: x(\S+): (\d+) of', line)
         if m: c9_loaded = m.group(1)
+        m = re.search(r'grass: /seamwork/mpfmap/ma0101/bin: x\S+: .*, (\d+) of \d+ material fade end', line)
+        if m: mat_load = int(m.group(1))
         m = re.search(r'grass: /seamwork/mpfmap/(\w+)/bin: x(\S+) -> x(\S+) live: (\d+) grid radius', line)
         if m:
             live_threads.add(thread)
             if m.group(1) == 'ma0000' and c9_loaded is not None: fails.append('ma0000 written after Colony 9 loaded: ' + line.strip()[:160])
             if m.group(1) == 'ma0101' and want and m.group(3) == want and int(m.group(4)) > 0: seen[m.group(2) + '->' + want] = line.strip()[:160]
+            mm = re.search(r', (\d+) material fade end\(s\) changed', line)
+            if m.group(1) == 'ma0101' and mm: mat_live[m.group(2) + '->' + m.group(3)] = int(mm.group(1))
             if m.group(1) == 'ma0000': print('title live: ' + line.strip()[:160])
     print('Colony 9 loaded at: x%s' % c9_loaded)
     for k in ('4->1', '1->4'): print('live x%s: %s' % (k, seen.get(k, 'not seen')))
     print('bind thread(s): %s, live write thread(s): %s, ma0000 dropped: %s' % (sorted(bind_threads), sorted(live_threads), t0_dropped))
+    print('material fade ends: raised at load %d, changed live %s' % (mat_load, mat_live))
+    if mat_load < 6: fails.append('Colony 9 load line: %d material fade ends raised (want 6)' % mat_load)
+    for k in ('4->1', '1->4'):
+        if mat_live.get(k, 0) < 1: fails.append('live x%s moved no material fade end' % k)
     if c9_loaded != '4': fails.append('Colony 9 not loaded at x4')
     for k in ('4->1', '1->4'):
         if k not in seen: fails.append('live x%s not seen' % k)

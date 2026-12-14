@@ -1166,7 +1166,12 @@ inline uint64_t guest_u64(uint64_t a) { uint64_t v; std::memcpy(&v, reinterpret_
 // +0x14/+0x16) and index the bitmap with them. So a live change never moves a group across that line: it waits for the next load.
 struct FoliageLayout {
     uint64_t t = 0, layers = 0, recs = 0, groups = 0;
+    uint64_t mats = 0, nmats = 0, nbad = 0;   // the grass materials' records (0x34 bytes: fade start +0x18, end +0x1c), 0 when not usable
 };
+inline bool grass_mat_ok(const uint8_t *d, uint64_t rec) {
+    const float s0 = chunk_f32(d, rec + 0x18), e0 = chunk_f32(d, rec + 0x1c);
+    return std::isfinite(s0) && std::isfinite(e0) && s0 >= 0 && s0 <= e0 && e0 <= 100000.f;
+}
 inline bool foliage_layout(const uint8_t *d, uint64_t n, FoliageLayout *out) {
     if (n < 0x40) return false;
     const uint64_t t = chunk_u32(d, 8);
@@ -1189,18 +1194,32 @@ inline bool foliage_layout(const uint8_t *d, uint64_t n, FoliageLayout *out) {
             if (!std::isfinite(r) || r < 0 || r > 100000.f) gc = 0;
         }
     }
-    *out = {t, cnt, gc ? gr : 0, gc};
+    // The materials (issue 0037): MT = chunk + [chunk+4], records at MT + [MT+0x10], count [MT+0x14]. Their fade end is the dense ring.
+    // Anything unexpected leaves them alone; the rest keeps working.
+    uint64_t mr = 0, mc = 0;
+    const uint64_t mt = chunk_u32(d, 4);
+    if (mt + 0x18 <= n) {
+        const uint64_t c = chunk_u32(d, mt + 0x14), ro = mt + chunk_u32(d, mt + 0x10);
+        if (c > 0 && c <= 256 && ro + 0x34 * c <= n) {
+            mr = ro, mc = c;   // a bad record is skipped alone (foliage_record counts and logs them)
+        }
+    }
+    *out = {t, cnt, gc ? gr : 0, gc, mr, mc};
     return true;
 }
 inline float grass_layer(float v0, float f) { return v0 >= 2.f ? v0 * f : v0; }
 inline float grass_radius(float r0, float f) { return r0 >= 2.f ? (std::min)(r0 * f, (std::max)(r0, kGrassGridMax)) : r0; }
+
+// A material's fade end (issue 0037): scaled like a radius; a (0, 0) record means the game's 7000/8000 default and is left alone.
+inline float grass_mat_end(float s0, float e0, float f) { return (s0 > 0 || e0 > 0) ? grass_radius(e0, f) : e0; }
 
 // A loaded foliage chunk: where it is, its owner once bound (M, F, B), the console values, and what is in it now.
 struct FoliageChunk {
     uint64_t dest = 0, size = 0;
     uint64_t m = 0, f = 0, b = 0;   // 0 until the load callback binds it: an unbound chunk is never written live
     FoliageLayout lay;
-    std::vector<float> layer0, radius0, layer_now, radius_now;
+    std::vector<float> layer0, radius0, layer_now, radius_now, mstart, mend0, mend_now;
+    std::vector<uint8_t> mok;
     std::vector<uint8_t> level, kind;
     float factor = 1.f;
     std::string name;
@@ -1273,9 +1292,10 @@ inline bool grass_fine_cells(const FoliageChunk &c, uint64_t i, float r, int bia
 
 // Writes factor f into the chunk (plain stores: the caller owns the buffer, see section 3). live: a group whose cell function would
 // change stays on its side of the line (*held counts them).
-inline void foliage_write(FoliageChunk &c, float f, bool live, int *layers_changed, int *groups_changed, int *held) {
+inline void foliage_write(FoliageChunk &c, float f, bool live, int *layers_changed, int *groups_changed, int *held, int *mats_changed) {
     auto *d = reinterpret_cast<uint8_t *>(c.dest);
     const int bias = live ? grass_level_bias() : 0;
+    int nheld = 0;
     for (uint64_t i = 0; i < c.lay.layers; ++i) {
         const float v = grass_layer(c.layer0[i], f);
         if (v != c.layer_now[i]) chunk_put(d, c.lay.t + 0x20 + 0x18 * i + 0xc, v), c.layer_now[i] = v, ++*layers_changed;
@@ -1285,9 +1305,20 @@ inline void foliage_write(FoliageChunk &c, float f, bool live, int *layers_chang
         const float cur = c.radius_now[i];
         if (live && grass_fine_cells(c, i, cur, bias) != grass_fine_cells(c, i, r, bias)) {
             r = cur >= kGrassFineRadius ? kGrassFineRadius : std::nextafter(kGrassFineRadius, 0.f);
-            ++*held;
+            ++*held, ++nheld;
         }
         if (r != cur) chunk_put(d, c.lay.recs + 12 * i + 8, r), c.radius_now[i] = r, ++*groups_changed;
+    }
+    // No line of its own: the shader re-reads the end every drawn frame. But a group held at radius 40 places no grass past it, so
+    // while any group is held the ends are capped at the largest radius in effect (the material -> group link is not known).
+    float cap = 0.f;
+    if (nheld)
+        for (uint64_t i = 0; i < c.lay.groups; ++i) cap = (std::max)(cap, c.radius_now[i]);
+    for (uint64_t i = 0; i < c.lay.nmats; ++i) {
+        if (!c.mok[i]) continue;
+        float v = grass_mat_end(c.mstart[i], c.mend0[i], f);
+        if (nheld && v > c.mend0[i]) v = (std::max)(c.mend0[i], (std::min)(v, cap));
+        if (v != c.mend_now[i]) chunk_put(d, c.lay.mats + 0x34 * i + 0x1c, v), c.mend_now[i] = v, ++*mats_changed;
     }
     c.factor = f;
 }
@@ -1306,6 +1337,8 @@ inline bool foliage_unchanged(const FoliageChunk &c) {
         if (chunk_f32(d, c.lay.t + 0x20 + 0x18 * i + 0xc) != c.layer_now[i]) return false;
     for (uint64_t i = 0; i < c.lay.groups; ++i)
         if (chunk_f32(d, c.lay.recs + 12 * i + 8) != c.radius_now[i]) return false;
+    for (uint64_t i = 0; i < c.lay.nmats; ++i)
+        if (chunk_f32(d, c.lay.mats + 0x34 * i + 0x1c) != c.mend_now[i]) return false;
     return true;
 }
 
@@ -1326,11 +1359,21 @@ inline void foliage_record(uint64_t dest, uint64_t size, const FoliageLayout &la
         c.level.push_back(d[lay.recs + 12 * i]);
         c.kind.push_back(d[lay.recs + 12 * i + 1]);
     }
-    c.layer_now = c.layer0, c.radius_now = c.radius0;
-    int lc = 0, gc = 0, held = 0;
-    if (f != 1.f) foliage_write(c, f, false, &lc, &gc, &held);
-    NXLOG_I("xc1de", "graphics: grass: %s: x%.2g: %d of %d grid radius(es), %d of %d fade distance(s) raised", name, static_cast<double>(f),
-            gc, static_cast<int>(lay.groups), lc, static_cast<int>(lay.layers));
+    uint64_t bad = 0;
+    for (uint64_t i = 0; i < lay.nmats; ++i) {
+        const bool ok = grass_mat_ok(d, lay.mats + 0x34 * i);
+        bad += !ok;
+        c.mok.push_back(ok);
+        c.mstart.push_back(chunk_f32(d, lay.mats + 0x34 * i + 0x18));
+        c.mend0.push_back(chunk_f32(d, lay.mats + 0x34 * i + 0x1c));
+    }
+    if (bad) NXLOG_W("xc1de", "graphics: grass: %s: %d of %d material record(s) rejected (fade start/end not sane): left as the game has them",
+                     name, static_cast<int>(bad), static_cast<int>(lay.nmats));
+    c.layer_now = c.layer0, c.radius_now = c.radius0, c.mend_now = c.mend0;
+    int lc = 0, gc = 0, held = 0, mc = 0;
+    if (f != 1.f) foliage_write(c, f, false, &lc, &gc, &held, &mc);
+    NXLOG_I("xc1de", "graphics: grass: %s: x%.2g: %d of %d grid radius(es), %d of %d fade distance(s) raised, %d of %d material fade end(s) raised", name, static_cast<double>(f),
+            gc, static_cast<int>(lay.groups), lc, static_cast<int>(lay.layers), mc, static_cast<int>(lay.nmats));
     if (g_fol.size() >= 8) {   // the oldest one not bound to a map (bound ones go when their map drops them), else the oldest
         auto it = std::find_if(g_fol.begin(), g_fol.end(), [](const FoliageChunk &o) { return o.m == 0; });
         if (it == g_fol.end()) {
@@ -1368,11 +1411,11 @@ inline void grass_apply(uint64_t m) {
             continue;
         }
         const float from = it->factor;
-        int lc = 0, gc = 0, held = 0;
-        foliage_write(*it, f, true, &lc, &gc, &held);
-        NXLOG_I("xc1de", "graphics: grass: %s: x%.2g -> x%.2g live: %d grid radius(es), %d fade distance(s) changed, level bias %d%s",
-                it->name.c_str(), static_cast<double>(from), static_cast<double>(f), gc, lc, grass_level_bias(),
-                held ? " (some groups held at radius 40 until the next area load: their cell size would change)" : "");
+        int lc = 0, gc = 0, held = 0, mc = 0;
+        foliage_write(*it, f, true, &lc, &gc, &held, &mc);
+        NXLOG_I("xc1de", "graphics: grass: %s: x%.2g -> x%.2g live: %d grid radius(es), %d fade distance(s), %d material fade end(s) changed, level bias %d%s",
+                it->name.c_str(), static_cast<double>(from), static_cast<double>(f), gc, lc, mc, grass_level_bias(),
+                held ? " (some groups held at radius 40 until the next area load: their cell size would change; dense ring: full at next area load)" : "");
         ++it;
     }
     if (changed) fol_counts();
