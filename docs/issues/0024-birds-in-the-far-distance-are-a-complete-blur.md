@@ -2,11 +2,11 @@
 id: 0024
 title: Birds in the far distance are a complete blur
 type: bug
-status: triaged
+status: in-progress
 severity: S3
 area: gfx
 found_in: dev @ 9fbcffa
-branch:
+branch: feature/far-birds
 plan:
 reports: []
 soak:
@@ -55,3 +55,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-11 15:41: new
+- 2026-12-14 01:27: status triaged -> in-progress; branch  -> feature/far-birds
