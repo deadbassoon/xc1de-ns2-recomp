@@ -82,7 +82,8 @@ ring_0037.tt with `@log POKE_NOW` after the first shot, 30 s wait, a turn right/
 Shader-side fade formula of the materials (why near blades are shorter at x4 / x8 than x1, finding 11): a follow-up if it shows after the ring fix.
 
 ## Diagnostics added
-None yet (step 1 adds one).
+`[xc1de] grass_probe` free KiB / largest free node (kept, documented in key-docs.tsv).
 
 ## Status / Resume here
-2026-12-14: investigation done (xc1de-investigator), cause found; next: xc1de-feature from step 1.
+2026-12-14: investigation done (xc1de-investigator), cause found.
+2026-12-14 13:00: steps 1, 2, 4 done and the sparse cap; step 3 = dense factor capped at 1.5 by the probe (no pool extension). fix-ready; numbers in the issue's Fix. Follow-ups: a pool extension for a larger ring; the shorter near grass at x4 (out of scope above).
