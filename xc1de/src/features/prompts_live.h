@@ -28,6 +28,7 @@ namespace xc1de::prompts {
 
 namespace detail {
 
+inline std::thread g_thread;   // the watcher; joined by shutdown()
 inline std::atomic<bool> g_stop{false};   // set by xc1de::prompts::shutdown(): the watcher thread leaves its loop
 
 constexpr const char *kTag = "xc1de.prompts";
@@ -372,9 +373,10 @@ inline Style resolve_style(const nxrt::play::LivePadConfig &pcfg) {
         default: break;               // Auto (4)
     }
     // Auto: match the first connected gamepad (PlayStation -> PlayStation, Switch -> Switch, Xbox/Other -> Xbox).
-    const uint32_t n = nxrt::input::gamepad_count();
-    for (uint32_t i = 0; i < n; ++i) {
-        const nxrt::input::PadKind k = nxrt::input::gamepad_kind_of(i);
+    nxrt::input::GamepadInfo info[8];
+    const size_t n = nxrt::input::gamepad_list(info, 8);
+    for (size_t i = 0; i < n; ++i) {
+        const nxrt::input::PadKind k = info[i].kind;
         if (k == nxrt::input::PadKind::PlayStation) return kStylePlayStation;
         if (k == nxrt::input::PadKind::Switch) return kStyleSwitch;
         if (k == nxrt::input::PadKind::Xbox || k == nxrt::input::PadKind::Other) return kStyleXbox;
@@ -389,6 +391,14 @@ inline bool confirm_swap(const nxrt::play::LivePadConfig &pcfg) {
     if (pcfg.prompt_style == 0) return false;
     if (pcfg.prompt_style == 1 || pcfg.prompt_style == 2 || pcfg.prompt_style == 3) return true;
     return resolve_style(pcfg) != kStyleSwitch;
+}
+
+// The same for one pad (features/input.cpp decides per pad): in Auto the pad's own kind says, a Switch pad keeps the console's diamond.
+inline bool confirm_swap_for(const nxrt::play::LivePadConfig &pcfg, nxrt::input::PadKind kind) {
+    if (pcfg.prompt_confirm != 0) return false;
+    if (pcfg.prompt_style == 0) return false;
+    if (pcfg.prompt_style == 1 || pcfg.prompt_style == 2 || pcfg.prompt_style == 3) return true;
+    return kind != nxrt::input::PadKind::Switch;
 }
 
 inline const char *style_name(Style s) {
@@ -625,7 +635,7 @@ inline bool apply_atlas(const AtlasSpec &spec, TrackedAtlas &tr, Style style, bo
 inline void start_watcher() {
     static std::atomic<bool> started{false};
     if (started.exchange(true, std::memory_order_relaxed)) return;
-    std::thread([] {
+    detail::g_thread = std::thread([] {
         std::array<std::vector<detail::TrackedAtlas>, detail::kAtlasCount> tracked;
         std::array<std::vector<uint32_t>, detail::kAtlasCount> seen_ids;
         int last_logged_style = -1;
@@ -658,6 +668,11 @@ inline void start_watcher() {
                         NXLOG_I(detail::kTag, "tracked %s as live texture %u (%ux%u)", spec.name, id, spec.width, spec.height);
                     }
                 }
+                // Drop copies the game freed (the registry no longer lists them) before any write.
+                const size_t listed = tracked[i].size();
+                tracked[i].erase(std::remove_if(tracked[i].begin(), tracked[i].end(), [](const detail::TrackedAtlas &a) { return !nxrt::gfx::texture_exists(a.tex_id); }),
+                                 tracked[i].end());
+                if (tracked[i].size() != listed) NXLOG_I(detail::kTag, "forgot %zu freed copy(ies) of %s", listed - tracked[i].size(), spec.name);
                 for (auto &tr : tracked[i]) {
                     if (tr.applied_style == static_cast<int>(style) && tr.applied_label_abxy == label_abxy) continue;
                     // Avoid writing untouched Switch blocks on initial discovery when Switch is selected.
@@ -675,7 +690,7 @@ inline void start_watcher() {
                 if (tracked[i].size() != before) NXLOG_I(detail::kTag, "dropped %zu freed copy(ies) of %s", before - tracked[i].size(), spec.name);
             }
         }
-    }).detach();
+    });
 }
 
 }  // namespace xc1de::prompts

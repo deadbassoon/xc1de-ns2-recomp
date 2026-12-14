@@ -78,6 +78,9 @@ bool texture_patch_rgba(uint32_t id, uint32_t layer, uint32_t x, uint32_t y, uin
 
 // Finds live block-linear textures matching (nvn_format, width, height) whose first `prefix_size` bytes of tiled
 // storage hash to `prefix_hash` (FNV-1a 64-bit). Allows content-matched patching without shipping game bytes.
+// True while the registry still lists texture `id` (the game frees its UI textures when a screen goes away).
+bool texture_exists(uint32_t id);
+
 std::vector<uint32_t> texture_find_by_hash(int nvn_format, uint32_t width, uint32_t height, uint64_t prefix_hash,
                                            size_t prefix_size, const std::vector<uint32_t>* skip = nullptr);
 
