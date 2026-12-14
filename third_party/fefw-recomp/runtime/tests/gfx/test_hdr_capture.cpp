@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // HDR capture decoder (hdr_capture.h): the 10-bit PQ words in both channel orders, IEEE half decode, the 8-bit sRGB path, the
 // brightness fractions, the PFM writer (read back from disk) and the argument checks.
+#include <process.h>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -243,7 +244,7 @@ NXTEST(hdr_cap_write_pfm_round_trip) {
     // 2x2 image, top row first in memory: (1,2,3) (4,5,6) / bottom row (7,8,9) (10,11,12). Scale 0.5.
     const std::vector<float> lin = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
     const char* tmp = std::getenv("TEMP");
-    const std::string path = std::string(tmp ? tmp : ".") + "/nxrt_hdr_capture_test.pfm";
+    const std::string path = std::string(tmp ? tmp : ".") + "/nxrt_hdr_capture_test_" + std::to_string(_getpid()) + ".pfm";
     CHECK(hdr::write_pfm(path, lin, 2, 2, 0.5f));
 
     std::vector<uint8_t> bytes;

@@ -2,6 +2,7 @@
 // nxrt::extras::spirv_hdr_tonemap_scene (hdr_tonemap_patch.h) against Xenoblade Chronicles: Definitive Edition's shader cache. The shaders are game-derived data:
 // they are read at run time from the folder in NXTEST_XC1DE_SPIRV (a shader_cache/spirv folder) and never copied into the repository. The cases
 // skip when it is not set.
+#include <process.h>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -99,7 +100,7 @@ NXTEST(patches_both_tone_maps_into_valid_modules) {
             return;
         }
         const char* temp = std::getenv("TEMP");
-        const fs::path tmp = fs::path(temp ? temp : ".") / "nxrt_hdr_scene.spv";
+        const fs::path tmp = fs::path(temp ? temp : ".") / ("nxrt_hdr_scene_" + std::to_string(_getpid()) + ".spv");
         CHECK(write_words(tmp, out));
         const std::string cmd = std::string("\"\"") + kSpirvVal + "\" --target-env vulkan1.3 \"" + tmp.string() + "\"\"";
         CHECK_EQ(std::system(cmd.c_str()), 0);

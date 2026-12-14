@@ -6,6 +6,8 @@
 #include <cstring>
 #include <set>
 
+#include "nxrt/game.h"
+
 #ifdef NXRT_TEST_GAME_REGISTER
 void NXRT_TEST_GAME_REGISTER();     // the test game (CMakeLists.txt NXRT_TEST_GAME): the tests run with its tables registered (docs/GAME_BOUNDARY.md)
 #endif
@@ -17,6 +19,10 @@ std::vector<Case>& cases() {
 }
 std::vector<Child>& children() {
     static std::vector<Child> v;
+    return v;
+}
+std::vector<Setup>& setups() {
+    static std::vector<Setup> v;
     return v;
 }
 static thread_local int t_failures = 0;
@@ -63,7 +69,11 @@ int main(int argc, char** argv) {
         t_failures = 0;
         t_skipped = false;
         std::printf("[ RUN  ] %s\n", full.c_str());
+        const nxrt::game::Info* const registered = nxrt::game::current();
+        for (auto& st : setups())
+            if (!std::strcmp(st.group, c.group)) st.fn();
         c.fn();
+        nxrt::game::set_current(registered);
         if (t_failures) {
             failed++;
             std::printf("[ FAIL ] %s (%d check(s) failed)\n", full.c_str(), t_failures);

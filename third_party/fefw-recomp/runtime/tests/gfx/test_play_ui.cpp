@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Play mode settings page (src/gfx/play/play_ui.cpp) drawn headless: ImGui without a renderer or platform backend, a few frames
 // at a time, against a fake host. No input is simulated: tabs are opened through ImGui's tab bar (TabBarQueueFocus).
+#include "play_test_game.h"
 #include "test_framework.h"
 
 #include <windows.h>
@@ -17,6 +18,7 @@
 #include "play/play_ui.h"
 
 NXTEST_GROUP(play_ui)
+NXTEST_GROUP_SETUP(nxtest::use_play_test_game)
 
 namespace {
 
@@ -87,45 +89,67 @@ void run_frames(play::UiHost& host, int n) {
     }
 }
 
-// The tab bar of the settings page inside the Controls window, or nullptr before the first frame.
-ImGuiTabBar* settings_tab_bar() {
-    ImGuiWindow* win = ImGui::FindWindowByName("Controls");
-    return win ? ImGui::TabBarFindByID(win->GetID("settings_tabs")) : nullptr;
-}
+// The page's six category buttons (display, graphics, audio, controls, gameplay, overlay) sit in one row at the top of the window's content
+// area, each (width - 5 gaps) / 6 wide and 38 units high (play_ui.cpp draw_category_tabs; one unit is font size / 18).
+constexpr int kCategoryTabs = 6;
 
-// Asks the tab bar to open the named tab at the next frame. A tab's id is its label hashed with the tab bar's id as the seed (the tab
-// bar is on the ID stack while its tabs are drawn). TabBarQueueFocus by name needs a current window, which there is not between frames.
-void open_tab(const char* name) {
-    ImGuiWindow* win = ImGui::FindWindowByName("Controls");
-    ImGuiTabBar* bar = settings_tab_bar();
-    if (win && bar) bar->NextSelectedTabId = ImHashStr(name, 0, win->GetID("settings_tabs"));
-}
-
-// Returns true when the open tab has this name. Checked through the tab bar's selected id.
-bool tab_open(const char* name) {
-    ImGuiTabBar* bar = settings_tab_bar();
-    if (!bar) return false;
-    for (int i = 0; i < bar->Tabs.Size; ++i) {
-        if (bar->Tabs[i].ID == bar->SelectedTabId) return std::strcmp(ImGui::TabBarGetTabName(bar, &bar->Tabs[i]), name) == 0;
+// Which category button is selected in the last drawn frame of window `name`, read from its draw list (the page keeps its tab in a static
+// that the tests cannot see): the selected button is the only one outlined in gold, and nothing above the tab row is gold. -1 when none.
+int active_tab_of(const char* name) {
+    ImGuiWindow* win = ImGui::FindWindowByName(name);
+    if (!win) return -1;
+    const ImU32 gold = IM_COL32(240, 198, 92, 255);   // play_ui.cpp kColGold
+    const ImDrawList* dl = win->DrawList;
+    float top = 1e30f;
+    for (int v = 0; v < dl->VtxBuffer.Size; ++v)
+        if (dl->VtxBuffer[v].col == gold && dl->VtxBuffer[v].pos.y < top) top = dl->VtxBuffer[v].pos.y;
+    if (top > 1e29f) return -1;
+    const float unit = ImGui::GetFontSize() / 18.0f;
+    float x0 = 1e30f, x1 = -1e30f;
+    for (int v = 0; v < dl->VtxBuffer.Size; ++v) {
+        const ImDrawVert& dv = dl->VtxBuffer[v];
+        if (dv.col != gold || dv.pos.y > top + 3.0f * unit) continue;
+        if (dv.pos.x < x0) x0 = dv.pos.x;
+        if (dv.pos.x > x1) x1 = dv.pos.x;
     }
-    return false;
+    const float gap = 8.0f * unit;
+    const ImRect cr = win->ContentRegionRect;
+    const float btn_w = (cr.GetWidth() - gap * (kCategoryTabs - 1)) / kCategoryTabs;
+    const int i = static_cast<int>(((x0 + x1) * 0.5f - cr.Min.x) / (btn_w + gap));
+    return (i >= 0 && i < kCategoryTabs) ? i : -1;
 }
 
-// Draws every tab: one frame so the tabs exist, then each tab is opened in turn with two frames, and checked to be the open one.
-// Returns false when a tab did not open.
-bool draw_all_tabs(play::UiHost& host) {
-    static const char* const kTabs[] = {"Mouse", "Controller", "Display", "Bindings", "Switch layout", "Status"};
-    bool ok = true;
+// Presses and releases the left mouse button over the centre of category button `i`, one frame per step. True when that button is then the
+// selected one; false (also when the window is not found) otherwise.
+bool click_category_tab(play::UiHost& host, int i) {
+    ImGuiWindow* win = ImGui::FindWindowByName("Controls");
+    if (!win) return false;
+    const float unit = ImGui::GetFontSize() / 18.0f;
+    const float gap = 8.0f * unit;
+    const ImRect cr = win->ContentRegionRect;
+    const float btn_w = (cr.GetWidth() - gap * (kCategoryTabs - 1)) / kCategoryTabs;
+    const ImVec2 at(cr.Min.x + i * (btn_w + gap) + btn_w * 0.5f, cr.Min.y + 19.0f * unit);
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(at.x, at.y);
     run_frames(host, 1);
-    for (const char* t : kTabs) {
-        open_tab(t);
+    io.AddMouseButtonEvent(0, true);
+    run_frames(host, 1);
+    io.AddMouseButtonEvent(0, false);
+    run_frames(host, 2);   // the page marks the selected button one frame after the click (its test is drawn before the click is handled)
+    return active_tab_of("Controls") == i;
+}
+
+// Draws every tab: one frame so the buttons exist, then each category is clicked in turn (and must open) and drawn for two frames. A page
+// that cannot draw one of its tabs crashes or asserts (the children below run this with empty and 300 bindings).
+bool draw_all_tabs(play::UiHost& host) {
+    run_frames(host, 1);
+    for (int i = 0; i < kCategoryTabs; ++i) {
+        const bool opened = click_category_tab(host, i);
+        CHECK(opened);
+        if (!opened) return false;
         run_frames(host, 2);
-        if (!tab_open(t)) {
-            std::printf("    tab did not open: %s\n", t);
-            ok = false;
-        }
     }
-    return ok;
+    return true;
 }
 
 }  // namespace
@@ -148,6 +172,7 @@ NXTEST(every_tab_draws_with_default_settings) {
 
 // The page keeps its working copy for the life of the process, so the binding counts run in a fresh process each.
 NXTEST_CHILD(play_ui_empty_bindings) {
+    nxtest::use_play_test_game();
     Headless ui;
     FakeHost host;
     host.settings_.bindings.clear();
@@ -155,6 +180,7 @@ NXTEST_CHILD(play_ui_empty_bindings) {
 }
 
 NXTEST_CHILD(play_ui_300_bindings) {
+    nxtest::use_play_test_game();
     Headless ui;
     FakeHost host;
     host.settings_.bindings.clear();
@@ -263,6 +289,10 @@ NXTEST(gamepad_dpad_nav_stays_in_rows_pane) {
     draw_once(false);
     draw_once(false);
 
+    // The page keeps its tab in a static that earlier cases leave anywhere: L1 back to Display (tab 0) first.
+    for (int n = 0; n < kCategoryTabs && active_tab_of("##xc1de_settings_modal") != 0; ++n) press_key(ImGuiKey_GamepadL1);
+    CHECK_EQ(active_tab_of("##xc1de_settings_modal"), 0);
+
     ImGuiContext* ctx = ImGui::GetCurrentContext();
     REQUIRE(ctx->NavWindow != nullptr);
     CHECK(std::strstr(ctx->NavWindow->Name, "##rows_pane") != nullptr);
@@ -291,6 +321,7 @@ NXTEST(gamepad_dpad_nav_stays_in_rows_pane) {
 
     // R1 switches to Graphics tab and keeps focus inside the new tab's ##rows_pane; Down moves through multiple cards.
     press_key(ImGuiKey_GamepadR1);
+    CHECK_EQ(active_tab_of("##xc1de_settings_modal"), 1);
     CHECK(std::strstr(ctx->NavWindow->Name, "##rows_pane") != nullptr);
     const ImGuiID tab2_id0 = ctx->NavId;
     CHECK(tab2_id0 != 0);
@@ -306,9 +337,13 @@ NXTEST(gamepad_dpad_nav_stays_in_rows_pane) {
     CHECK(ctx->NavId != 0);
     CHECK(ctx->NavId != tab2_id1);
 
-    // Step across to Controls tab (Display -> Graphics -> Audio -> Controls) and verify Down crosses all cards + skips monitor lamps cleanly.
+    // Step on to a tab with enough cards for eight Down steps: the original walk's tab has too few cards in this
+    // runtime (Gameplay has fewer than eight cards); four more R1 from Graphics land on Overlay (tab 5), which has enough.
     press_key(ImGuiKey_GamepadR1);
     press_key(ImGuiKey_GamepadR1);
+    press_key(ImGuiKey_GamepadR1);
+    press_key(ImGuiKey_GamepadR1);
+    CHECK_EQ(active_tab_of("##xc1de_settings_modal"), 5);
     CHECK(std::strstr(ctx->NavWindow->Name, "##rows_pane") != nullptr);
     ImGuiID prev_ctrl = ctx->NavId;
     CHECK(prev_ctrl != 0);

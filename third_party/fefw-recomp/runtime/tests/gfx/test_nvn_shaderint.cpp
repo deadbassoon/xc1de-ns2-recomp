@@ -8,6 +8,7 @@
 //   a compute shader with 28 push words finds its storage buffer after them and reads the pushed words and the work-group counts in c[0];
 //   a fragment shader samples the texture pool by handle through the 2D and the cube array, before and after an id is registered again,
 //   and gets the dummy for a texture finalized while still registered.
+#include <process.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -146,7 +147,7 @@ bool cache_ready() {
     static int state = -1;
     if (state >= 0) return state == 1;
     state = 0;
-    const fs::path dir = fs::temp_directory_path() / "nxrt_test_shaderint" / "spirv";
+    const fs::path dir = fs::temp_directory_path() / ("nxrt_test_shaderint_" + std::to_string(_getpid())) / "spirv";
     std::error_code ec;
     fs::remove_all(dir.parent_path(), ec);
     fs::create_directories(dir, ec);
