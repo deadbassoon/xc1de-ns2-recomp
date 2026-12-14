@@ -1,0 +1,11 @@
+# Runtime unit-test groups that fail on this project's build for a known, environmental or ownership reason (issue 0040).
+# Format: group|reason. tools/ci/unit-tests.ps1 fails on a failing group that is NOT listed, and on a listed group that now passes
+# (delete its line). Entries may only shrink: fix the test instead of adding a line.
+play_config|tests assume the MPR game vocabulary (act names fire/missile, [tweaks]); the registered test game is fefw (issue 0041)
+play_engine|same: MPR act names (issue 0041)
+play_pad|same: default pad mapping of the MPR build (SOUTH = Switch A) differs from the fefw/XC1 default (issue 0041)
+play_pad_live|same (issue 0041)
+play_ui|same: MPR tabs and bindings (issue 0041)
+launcher_bindings_edit|same: MPR key rows (26 rows, fire/jump) (issue 0041)
+launcher_tweaks|same: the default settings text has no [tweaks] section for fefw (issue 0041)
+launcher_pad_capture|a real controller (Xbox synthetic gamepad bus) is attached here and is opened before the virtual pad, so row 0 is never reported (issue 0041)
