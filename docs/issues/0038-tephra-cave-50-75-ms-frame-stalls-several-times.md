@@ -110,6 +110,18 @@ the presentation engine holds back all images for ~55-75 ms at a time, not one i
 frames at 30 fps; why DWM waits that long (NVIDIA's native Vulkan windowed present vs a DXGI flip-model swapchain, WGC
 copy sync) is outside the runtime's view.
 
+Update 2026-12-14 (xc1de-feature, runtime fix tried and measured) [measured]: the single-queue mechanism above is **refuted**.
+With `[gfx] present_decouple = 1` no queue of ours waits for the presentation engine at all (the present thread acquires with
+a fence and waits for it on the CPU; frames are drawn into staging images on queue 0 and copied/presented on queue 1), yet
+the stalls are unchanged: the render thread still waits 45-57 ms on the slot fence of its own queue-0 submission
+(`acquire` in the hitch lines = the begin_frame fence wait, vk_renderer.cpp), game threads in GPU sync waits for the same
+time, and present.end is 0.1 ms. So while the WGC capture runs, the GPU finishes our queue-0 work ~55 ms late although
+nothing on the queue waits for the compositor and the work itself is of normal size (investigator's trace: gpu.exec
+unchanged). The same holds with it off in tonight's run: the stall shows as the slot fence (acquire 53.5 ms), present.end
+~1 ms. [guess] Our GPU context is not scheduled for ~2 OBS frames at a time (OS GPU scheduler with DWM / OBS GPU work at
+higher priority, or the driver's windowed-present path serialising the whole device). The runtime's present path cannot fix
+it; the next levers are outside the queue design (the user's part of the Fix, NVIDIA present method, HAGS).
+
 ## Fix
 Two parts; the user's part needs no build.
 1. User (needs-info, see Verify steps): in GSM's OBS scene "Xenoblade Chronicles: Definitive Edition (Switch 2 Edition)"
@@ -128,7 +140,23 @@ Two parts; the user's part needs no build.
    Risks: queue-family ownership of the window texture (same family, so none), FG / Streamline queues (vk_device.cpp:990).
 
 ## Regression check
-Proposed: a tiny WGC capture helper in tools/dev (Windows.Graphics.Capture on the game window at 30 fps, frame pool
+Runtime part (`[gfx] present_decouple`), off vs on under the live GSM/OBS WGC capture, one run each, this branch's DLL,
+`tests/tt/perf_rotate.tt -Seconds 200`, fixture tephra-0038 (it loaded Colony 9, ma0101), reference ini. Settings off their
+defaults besides the reference ini and agent-run's own: none (off) / `gfx.present_decouple 1 (-Set)` (on). Title = the
+10-100 s windows; in-game = load + 15 s to PERF_END (includes the warm-up turn's shader stutter).
+
+| run | variant | title: over 2x median / mean 1% low / worst | in-game: over 2x / 1% low / worst | slow frames: acquire / present.end mean |
+|---|---|---|---|---|
+| tephra-stalls/runs/20261214-003718 | off (deae8d6) | 191 / 33.4 / 74.7 ms | 99 / 32.4 / 75.2 ms | 53.5 / 1.2 ms (max 4.2) |
+| tephra-stalls/runs/20261214-002933 | on, acquire semaphore waited on queue 1 (718dce6) | 152 / 33.7 / 87.1 ms | 82 / 35.2 / 73.5 ms | 54.1 / 0.1 ms |
+| tephra-stalls/runs/20261214-003348 | on, acquire fence waited on the CPU (deae8d6) | 193 / 31.5 / 72.0 ms | 125 / 58.8 / 71.8 ms | 56.0 / 0.1 ms |
+
+Verdict: no improvement. present.end falls from ~1 ms to 0.1 ms because the present call left the render thread, but the
+wait stays on the queue-0 fence; the hitch numbers are the same within this condition's run-to-run spread. A clean-condition
+check (no capture) was not possible tonight: the user's OBS attaches to every game window. All three runs PASS (errors 0,
+warnings 283-292, 5 missing-shader files each).
+
+Earlier proposal (kept, now issue 0040): a tiny WGC capture helper in tools/dev (Windows.Graphics.Capture on the game window at 30 fps, frame pool
 copy like OBS), started by agent-run on request (`-Capture`), so the stall reproduces without the user's OBS. Check: title
 phase 15-105 s, frames over 2x the median. Before (OBS attached, ec43153): 212-308 per ~90 s, 1% low 26-37. Clean: 3,
 1% low 107. Pass: under 30 with the helper attached. Until the helper exists the check needs GSM/OBS running (manual).
@@ -143,6 +171,9 @@ long enough to see several stalls (at least 3 minutes measured). Tools: hitch li
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+- `[gfx] present_decouple` (documented key, default off; vk_device.cpp second queue, vk_renderer.cpp staging images +
+  present thread), its 10 s `gfx: present thread: ...` log line and the NXFT zones `present.thread.*`: answered "does taking
+  the present off the game's queue fix the capture stall" = no. Recommendation: do not merge; drop with the branch.
 
 ## Verify steps
 1. With GSM/OBS running as usual, change the XC1 DE scene's source to Game Capture (or the NVIDIA present-method setting),
@@ -154,3 +185,9 @@ long enough to see several stalls (at least 3 minutes measured). Tools: hitch li
 - 2026-12-13 23:48: new
 - 2026-12-13 23:48: status triaged -> in-progress; branch  -> feature/tephra-stalls
 - 2026-12-14 00:30: investigated (xc1de-investigator): stalls = GSM/OBS WGC window capture holding up presentation, not the cave or grass; present modes / image counts do not help; fix proposed (user OBS source + runtime present decoupling), needs-info from the user
+- 2026-12-14 00:45: runtime fix (xc1de-feature): `[gfx] present_decouple` built (present thread on queue 1 of family 0,
+  staging images on queue 0; then a fence acquire with a CPU wait, so no queue waits for the compositor). Measured off vs on
+  under the OBS capture: no improvement; the game's own queue-0 work still completes ~55 ms late. Single-queue mechanism
+  refuted (Root cause update). Not fix-ready. Next: the user's part (Game Capture source, or NVIDIA "Vulkan/OpenGL present
+  method" = "Prefer layered on DXGI Swapchain"); if neither helps, an investigation of GPU scheduling (GPU timestamps of
+  submit vs start, HAGS on/off). Issue 0040 filed for the WGC capture helper.
