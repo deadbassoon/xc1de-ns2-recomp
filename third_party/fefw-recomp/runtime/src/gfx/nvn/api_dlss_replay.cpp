@@ -215,7 +215,13 @@ struct History {
     float prev_jitter[2] = {};
 };
 
+void dump_release(size_t slots);   // [dlss] dump_every (below)
+
 struct NetGpu {
+    // A pair whose second frame never came: its reserved slot goes back with the network (issue 0045).
+    ~NetGpu() {
+        if (dump_pair) dump_release(1);
+    }
     bool dead = false;   // the back end shut down: the images are gone
     History hist;
     Img sdk[4];          // the SDK upscalers' colour, depth, motion (input size) and output (output size)
@@ -446,20 +452,24 @@ float half_to_float(uint16_t h) {
     return (h & 0x8000) ? -v : v;
 }
 
-// The dump's files are written by ONE long-lived worker (the PNG encodes take > 10 s at 4K: on the render thread they tripped the watchdog,
-// issue 0045). At most kDumpQueueMax jobs (queued + running) exist; a dump that finds the queue full is dropped. Each job counts in
-// gfx::png_job_begin/end, which wait_screenshot_writes (runtime shutdown) waits on.
+// The dump's files are written by ONE long-lived worker (the PNG encodes take ~7 s per frame at 4K: on the render thread they tripped the
+// watchdog, issue 0045). Slots bound the memory (~150 MB per 4K frame): one per frame, from the moment the first frame of a pair is taken
+// until the worker has written it. The first frame reserves both slots of its pair, or the whole pair is dropped, so a second frame never
+// finds the queue full. A job counts in gfx::png_job_begin/end (which wait_screenshot_writes waits on) only once it is queued: a frame whose
+// deferred callback never runs (a freeze) does not hold the exit. A pair whose second frame never comes keeps its slot until its network goes.
 struct DumpJob {
     std::vector<uint8_t> di, dm, dout, dfin;
     bool has_mv = false;
     VkExtent2D in{}, out{}, mv{};
     std::string name, text;
 };
-constexpr size_t kDumpQueueMax = 2;
+constexpr size_t kDumpSlots = 2;   // one pair in flight
 std::mutex g_dump_mu;
 std::condition_variable g_dump_cv;
 std::deque<DumpJob> g_dump_q;
-size_t g_dump_live = 0;   // queued + running
+size_t g_dump_slots = 0;           // reserved: frames taken or still to come, queued, being written
+uint64_t g_dump_dropped = 0;       // pairs dropped because the slots were taken
+bool g_dump_told_full = false;     // the current run of drops is logged
 // ExitProcess can skip explicit shutdown; never destroy a joinable thread in DLL detach.
 std::thread& g_dump_thread = *new std::thread;
 
@@ -508,51 +518,75 @@ void write_dump(const DumpJob& j) {
             static_cast<double>(k), mean, weight);
 }
 
+void dump_release(size_t slots) {   // slots that are written or will not be used
+    std::lock_guard<std::mutex> lk(g_dump_mu);
+    g_dump_slots -= std::min(slots, g_dump_slots);
+}
+
 void dump_worker() {
+    log_set_thread_name("dlss-dump");
     for (;;) {
         DumpJob j;
-        {
-            std::unique_lock<std::mutex> lk(g_dump_mu);
-            g_dump_cv.wait(lk, [] { return !g_dump_q.empty(); });
-            j = std::move(g_dump_q.front());
-            g_dump_q.pop_front();
+        bool have = false;
+        // No exception leaves this thread (it would end the process): a job that fails is logged and still gives its slot and count back.
+        try {
+            {
+                std::unique_lock<std::mutex> lk(g_dump_mu);
+                g_dump_cv.wait(lk, [] { return !g_dump_q.empty(); });
+                j = std::move(g_dump_q.front());
+                g_dump_q.pop_front();
+                have = true;
+            }
+            write_dump(j);
+        } catch (const std::exception& e) {
+            NXLOG_E(kTag, "dump %s not written: %s", have ? j.name.c_str() : "(none taken)", e.what());
+        } catch (...) {
+            NXLOG_E(kTag, "dump %s not written: unknown exception", have ? j.name.c_str() : "(none taken)");
         }
-        write_dump(j);
-        {
-            std::lock_guard<std::mutex> lk(g_dump_mu);
-            --g_dump_live;
+        if (!have) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            continue;
         }
+        j = DumpJob();   // the memory goes before the slot does
+        dump_release(1);
         gfx::png_job_end();
     }
 }
 
-// A slot for one more job (counted in png_job_begin), or false: the queue is full or the worker cannot start (the dump is dropped).
-bool dump_reserve() {
-    std::lock_guard<std::mutex> lk(g_dump_mu);
-    if (g_dump_live >= kDumpQueueMax) {
-        NXLOG_W(kTag, "dump dropped: %zu earlier dumps are still being written", g_dump_live);
-        return false;
-    }
-    if (!g_dump_thread.joinable()) {
-        try {
-            g_dump_thread = std::thread(dump_worker);
-        } catch (const std::exception& e) {
-            static bool told = false;
-            if (!told) {
-                told = true;
-                NXLOG_E(kTag, "dump worker did not start (%s): dumps are dropped", e.what());
+// The first frame of a pair: both slots of the pair, or false (the whole pair is dropped and does not count toward dump_max).
+bool dump_reserve_pair() {   // render thread
+    bool tell_full = false, no_worker = false;
+    uint64_t dropped = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_dump_mu);
+        if (g_dump_slots + 2 > kDumpSlots) {
+            dropped = ++g_dump_dropped;
+            tell_full = !g_dump_told_full;
+            g_dump_told_full = true;
+        } else {
+            if (!g_dump_thread.joinable()) {
+                try {
+                    g_dump_thread = std::thread(dump_worker);
+                } catch (const std::exception&) {
+                    no_worker = true;
+                }
             }
-            return false;
+            if (!no_worker) {
+                g_dump_slots += 2;
+                g_dump_told_full = false;
+                return true;
+            }
         }
     }
-    ++g_dump_live;
-    gfx::png_job_begin();
-    return true;
-}
-
-void dump_release() {   // a reserved slot that is not used
-    { std::lock_guard<std::mutex> lk(g_dump_mu); --g_dump_live; }
-    gfx::png_job_end();
+    if (tell_full)
+        NXLOG_W(kTag, "dump pair dropped: the previous pair is still being written (%llu pairs dropped so far; logged once per busy spell)",
+                static_cast<unsigned long long>(dropped));
+    static bool told_no_worker = false;
+    if (no_worker && !told_no_worker) {
+        told_no_worker = true;
+        NXLOG_E(kTag, "dump worker did not start: dumps are dropped");
+    }
+    return false;
 }
 
 // [dlss] dump_every = N: every N-th evaluation of a network and the one after it write, in the working directory, the input region and the
@@ -570,10 +604,17 @@ void maybe_dump(Frame& f, NetGpu& n, const DlssEval& e, const Region& c, const R
     static int dumps = 0;
     const bool second = n.dump_pair;
     n.dump_pair = false;
-    if (every <= 0 || dumps >= max_dumps || (!second && n.evals % static_cast<uint64_t>(every) != 0)) return;
+    // The second frame's slot was reserved with the first: every return before the job is handed to f.defer gives it back.
+    if (every <= 0 || dumps >= max_dumps || (!second && n.evals % static_cast<uint64_t>(every) != 0)) {
+        if (second) dump_release(1);
+        return;
+    }
     const VkExtent2D in{static_cast<uint32_t>(std::lround(c.w * c.sc)), static_cast<uint32_t>(std::lround(c.h * c.sc))};
-    if (!ensure(n, n.dump, in, VK_FORMAT_R16G16B16A16_SFLOAT, "dlss dump")) return;
-    if (!dump_reserve()) return;   // before any copy: a full queue costs the render thread nothing
+    if (!ensure(n, n.dump, in, VK_FORMAT_R16G16B16A16_SFLOAT, "dlss dump")) {
+        if (second) dump_release(1);
+        return;
+    }
+    if (!second && !dump_reserve_pair()) return;   // before any copy: a busy worker costs the render thread nothing
     Texture* color = e.color.get();
     Texture* motion = e.motion.get();
     const bool mv_ok = motion && gpu::tex_gpu(motion) && gpu::tex_vk_format(motion) == VK_FORMAT_R16G16_SFLOAT && rm.w > 0 && rm.h > 0;
@@ -589,9 +630,9 @@ void maybe_dump(Frame& f, NetGpu& n, const DlssEval& e, const Region& c, const R
         ok = device().create_buffer(static_cast<VkDeviceSize>(mv.width) * mv.height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, gfx::MemoryUse::Readback, &bm,
                                     "dlss dump") == VK_SUCCESS;
     if (!ok) {
-        for (gfx::Buffer* b : {&bi, &bo, &bm})
+        for (gfx::Buffer* b : {&bi, &bo, &bm, &bf})
             if (b->buffer) device().destroy_buffer(*b);
-        dump_release();
+        dump_release(second ? 1 : 2);   // a first frame gives back its pair (n.dump_pair stays false)
         return;
     }
     ++dumps;
@@ -659,33 +700,35 @@ void maybe_dump(Frame& f, NetGpu& n, const DlssEval& e, const Region& c, const R
         device().invalidate_buffer(bi);
         device().invalidate_buffer(bo);
         if (bm.buffer) device().invalidate_buffer(bm);
+        if (final_ok) device().invalidate_buffer(bf);
         auto take = [](const gfx::Buffer& b, size_t size) {
             const uint8_t* p = static_cast<const uint8_t*>(b.mapped);
             return b.buffer ? std::vector<uint8_t>(p, p + size) : std::vector<uint8_t>();
         };
-        std::vector<uint8_t> di = take(bi, static_cast<size_t>(in.width) * in.height * 8);
-        std::vector<uint8_t> dm = take(bm, static_cast<size_t>(mv.width) * mv.height * 4);
-        std::vector<uint8_t> dout = take(bo, static_cast<size_t>(out.width) * out.height * 8);
-        std::vector<uint8_t> dfin = final_ok ? take(bf, static_cast<size_t>(out.width) * out.height * 8) : std::vector<uint8_t>();
-        const bool has_mv = bm.buffer != nullptr;
-        for (gfx::Buffer* b : {&bi, &bo, &bm, &bf})
-            if (b->buffer) device().destroy_buffer(*b);
-        DumpJob j;
-        j.di = std::move(di);
-        j.dm = std::move(dm);
-        j.dout = std::move(dout);
-        j.dfin = std::move(dfin);
-        j.has_mv = has_mv;
-        j.in = in;
-        j.out = out;
-        j.mv = mv;
-        j.name = std::move(name);
-        j.text = std::move(text);
-        {
+        bool queued = false;
+        try {   // ~150 MB at 4K: a failed allocation drops this frame, never the render thread
+            DumpJob j;
+            j.di = take(bi, static_cast<size_t>(in.width) * in.height * 8);
+            j.dm = take(bm, static_cast<size_t>(mv.width) * mv.height * 4);
+            j.dout = take(bo, static_cast<size_t>(out.width) * out.height * 8);
+            if (final_ok) j.dfin = take(bf, static_cast<size_t>(out.width) * out.height * 8);
+            j.has_mv = bm.buffer != nullptr;
+            j.in = in;
+            j.out = out;
+            j.mv = mv;
+            j.name = name;
+            j.text = std::move(text);
             std::lock_guard<std::mutex> lk(g_dump_mu);
             g_dump_q.push_back(std::move(j));
+            gfx::png_job_begin();   // counted from here: wait_screenshot_writes waits for the worker to write it
+            queued = true;
+        } catch (const std::exception& ex) {
+            NXLOG_E(kTag, "dump %s dropped: %s", name.c_str(), ex.what());
         }
-        g_dump_cv.notify_one();
+        for (gfx::Buffer* b : {&bi, &bo, &bm, &bf})
+            if (b->buffer) device().destroy_buffer(*b);
+        if (queued) g_dump_cv.notify_one();
+        else dump_release(1);
     });
 }
 

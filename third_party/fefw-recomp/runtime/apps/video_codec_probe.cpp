@@ -30,6 +30,7 @@
 // still reference. No GPU work happens here, so "everything the GPU was asked to do is done" is the honest answer.
 namespace nxrt::gfx {
 void wait_screenshot_writes() {}
+bool png_jobs_pending() { return false; }
 }
 namespace nxrt::nvn::be::gpu {
 uint64_t last_serial() { return 0; }

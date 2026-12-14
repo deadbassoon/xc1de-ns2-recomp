@@ -1,10 +1,13 @@
-# Issue 0045: a DLSS dump pair at 4K must not freeze the render thread (the PNG encode runs on a worker).
-#   powershell -File tools\dev\agent-run.ps1 -DebugMode -Script tests\tt\dump_encode_0045.tt -Seconds 200 -Wait 1800 -Set dlss.dump_max=2
-# Check: every 'dumped dlss_' log line comes from a worker thread, not 'nvn-render' (the render thread; before the fix it is
-#   nvn-render and a slow machine freezes: run far-birds 20261214-013134), and the verdict is PASS. Also: verdict PASS (before the fix: freeze, exit 5, the default watchdog), and <run>\dumps\ holds dlss_*_in.png / _out.png / _final.png
-# for one pair, with the log's "dumped dlss_..." line.
+# Issue 0045: DLSS dumps are written by one worker thread ('dlss-dump'), never the render thread, one pair at a time.
+#   powershell -File tools\dev\agent-run.ps1 -DebugMode -Script tests\tt\dump_encode_0045.tt -Seconds 200 -Wait 1800 -Set dlss.dump_max=4
+# Check in nxrt.log (verdict PASS, no freeze, default watchdog):
+#   - every 'dumped dlss_' line is on thread 'dlss-dump' (before the fix: 'nvn-render', and the far-birds run 20261214-013134 froze);
+#   - 'dump pair dropped' while the first pair is written (dump_every 5 asks for far more pairs than the worker writes);
+#   - 4 'dumped' lines in two whole pairs (evaluations N, N+1 and M, M+1);
+#   - the second pair (~14 s at 4K) is still being written when the script ends: its 'dumped' lines come after 'run ended', the
+#     end waits for them without a freeze report.
 @timeout 0
 @sleep 75000
-@config dlss dump_every 37
-@sleep 30000
+@config dlss dump_every 5
+@sleep 20000
 @shot last

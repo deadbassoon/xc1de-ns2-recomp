@@ -35,6 +35,7 @@ void trace_sites_install();   // src/diag/trace_sites.cpp
 namespace {
 std::mutex g_lock;
 bool g_up = false;
+bool g_stopping = false;   // shutdown is waiting for the PNG writers (g_lock is not held then)
 }  // namespace
 
 bool init(const InitOptions& opt) {
@@ -157,20 +158,27 @@ std::string summary() {
 namespace gfx { void wait_screenshot_writes(); }
 
 void shutdown() {
+    {
+        std::lock_guard<std::mutex> lk(g_lock);
+        if (!g_up || g_stopping) return;
+        g_stopping = true;
+        NXLOG_I("runtime", "end-of-run summary:\n%s", summary().c_str());
+        timestep::shutdown();
+        tt::shutdown();
+        prof_sampler_stop();
+        soak_stop();
+        hitch_stop();
+        watchdog_stop();
+        kernel::starvation_guard_stop();
+    }
+    // Screenshots and DLSS dumps are written on workers (a 4K dump pair takes 14 s or more, issue 0045). Waited for after the watchdog and
+    // the starvation guard are stopped, so the still frames are not reported, and without g_lock, so initialised() does not block on it.
+    gfx::wait_screenshot_writes();
     std::lock_guard<std::mutex> lk(g_lock);
-    if (!g_up) return;
-    NXLOG_I("runtime", "end-of-run summary:\n%s", summary().c_str());
-    timestep::shutdown();
-    tt::shutdown();
-    gfx::wait_screenshot_writes();   // screenshots and DLSS dumps are written on workers
-    prof_sampler_stop();
-    soak_stop();
-    hitch_stop();
-    watchdog_stop();
-    kernel::starvation_guard_stop();
     memguard_stop();
     log_flush();
     g_up = false;
+    g_stopping = false;
 }
 
 bool initialised() {
