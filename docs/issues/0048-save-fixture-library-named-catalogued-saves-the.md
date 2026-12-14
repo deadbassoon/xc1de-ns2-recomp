@@ -66,7 +66,7 @@ the gaps list in the manifest says which places need the user to save there.
 Out of bounds: the user's save folder and save_backups (read only / untouched), the install outside work\, committing any save bytes.
 
 ## Regression check
-Phase 1 (tools): `fixture.ps1 check` fails when a `-Save <name>` has no manifest row (before: no manifest, no check; with film-0027's row removed: `FAIL -Save film-0027 is not in tests/fixtures.tsv`, exit 1; with the manifest: `OK (4 fixtures)`). Layout check in game: `tests/tt/fixture_slot1.tt` with a captured single-slot fixture, `agent-run -Save colony9-commercial-1022 -Script tests\tt\fixture_slot1.tt -Seconds 150` (dev DLL 55194a0, reference ini, no settings off default) PASS: `F:\Games\XB\work\sandbox\save-fixtures\runs\20261214-121359` (0 errors; log loads ma0101; shot `loaded` = Colony 9 commercial district 10:22). `compose` was exercised file-only (slots 00/01 written), not in game.
+Phase 1 (tools): `fixture.ps1 check` fails when a `-Save <name>` has no manifest row (before: no manifest, no check; with film-0027's row removed: `FAIL -Save film-0027 is not in tests/fixtures.tsv`, exit 1; with the manifest: `OK (4 fixtures)`). Layout check in game: `tests/tt/fixture_slot1.tt` with a captured single-slot fixture, `agent-run -Save colony9-commercial-1022 -Script tests\tt\fixture_slot1.tt -Seconds 150` (dev DLL 55194a0, reference ini, no settings off default) PASS: `F:\Games\XB\work\sandbox\save-fixtures\runs\20261214-121359` (0 errors; log loads ma0101; shot `loaded` = Colony 9 commercial district 10:22). `compose` was exercised file-only (slots 00/01 written), not in game. Safety (review rounds 1-2): `powershell -File tests\fixture_safety_test.ps1` (scratch tree, scratch -Manifest): 25 checks ok, one per finding (real-path confinement incl. a junction above -Install and a protected save that is a junction, inner junction, -Force rename with a held handle, mixed accounts, ambiguous account, committed manifest unwritten). Before: the previous script wrote through a junction above -Install into the fake save (History, round 2).
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
 
@@ -94,3 +94,19 @@ None.
   5. fixture.ps1:32 confinement is textual and stops at -Install (a junction above -Install or under another name escapes): compare real final paths (GetFinalPathNameByHandle) of install, fixtures root and every target with the real save / save_backups (default F:\Games\XB).
   6. fixture.ps1:85 capture picks the first account folder silently: throw on more than one unless `-Account <uid>`; record the uid.
   Safety test to get a case per finding (inner junction, junction above -Install, failed move during -Force replace with a held handle).
+- 2026-12-14 (xc1de-feature, review round 2 fixed): fixture.ps1 safety rebuilt around three rules. (a) Confinement by real path:
+  `Get-RealPath` = GetFinalPathNameByHandle (P/Invoke, links followed; a not-yet-existing tail is appended to the real path of its
+  nearest existing ancestor). Every folder written, renamed or deleted (`Get-Target`) must resolve to exactly
+  `<real Install>\work\fixtures\<leaf>` and neither lie inside nor contain the real `save` / `save_backups` of F:\Games\XB, -Install
+  and `-Protect <dir>` (new; the test names its fake install); a real Install path with a save / save_backups segment is refused.
+  (b) The only delete, `Remove-FixtureDir`: a confined folder, checked link-free, then deleted file by file with
+  `[IO.Directory]::Delete(dir, $false)` (never recursive); `-Force` on a fixture holding a link is refused before anything is built.
+  (c) `-Force` replace: dst -> `.old-<name>-<id>`, tmp -> dst (renames the old back on failure, else says where it is), then the
+  old is deleted. Also `-Manifest <tsv>` (the test's scratch copy; the committed file is only hashed), `-Account <uid>` (capture
+  throws on more than one account folder), `-MixAccounts` (compose refuses parts of different uids without it), a new manifest
+  column `account` (header-based reading; the 6 rows carry their folder's uid; `check` compares it with the folder).
+  Before (previous fixture.ps1 copied to a scratch repo, fake install): finding 5 reproduced, `capture -Install <junction to save>\x`
+  wrote `inst\save\x\work\fixtures\fx-c` into the fake save; finding 1 did not reproduce with a junction on this PS 5.1 (Remove-Item
+  -Recurse removed the link, fake save kept its 5 files); the new code refuses it regardless. After: `tests/fixture_safety_test.ps1`
+  25 checks ok, `fixture.ps1 check` OK (6 fixtures, real folders read only), check.ps1 ok. No game run: capture / compose output
+  bytes are unchanged (same files, same layout), only refusals and the manifest column are new.
