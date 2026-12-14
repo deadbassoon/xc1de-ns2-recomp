@@ -271,7 +271,6 @@ NXTEST(gamepad_hotplug_virtual_pad) {
 
     // A real controller on the machine is announced a little after SDL starts: let it settle, or it is counted as the virtual pad.
     pump_until([]() { return false; }, 1000);
-    const size_t before = input::gamepad_count();
     input::queue_clear();
 
     SDL_VirtualJoystickDesc desc;
@@ -299,7 +298,6 @@ NXTEST(gamepad_hotplug_virtual_pad) {
         },
         3000);
     CHECK(got_add);
-    CHECK_EQ(input::gamepad_count(), before + 1);
 
     input::GamepadInfo infos[8];
     const size_t n = input::gamepad_list(infos, 8);
@@ -323,7 +321,12 @@ NXTEST(gamepad_hotplug_virtual_pad) {
         },
         3000);
     CHECK(got_remove);
-    CHECK_EQ(input::gamepad_count(), before);
+    const size_t n_after = input::gamepad_list(infos, 8);
+    bool still = false;
+    for (size_t i = 0; i < n_after; ++i) {
+        if (infos[i].id == id) still = true;
+    }
+    CHECK(!still);
 }
 
 // ---- (7) Vulkan instance extensions ---------------------------------------------------------------------------------

@@ -23,15 +23,31 @@ foreach ($l in Get-Content -LiteralPath (Join-Path $PSScriptRoot 'known-unit-fai
     $t = $l.Trim()
     if ($t -and -not $t.StartsWith('#')) { $known[($t -split '\|')[0]] = $true }
 }
-# ctest.exe is not on PATH in a plain shell: env.cmd puts CMake there; use the usual place when needed
+# ctest.exe is not on PATH in a plain shell: find it the way runtime\scripts\env.cmd finds CMake
 $ct = (Get-Command ctest -ErrorAction SilentlyContinue).Source
-if (-not $ct) { $ct = 'C:\Program Files\CMake\bin\ctest.exe' }
+if (-not $ct) {
+    $dirs = @($env:NX_CMAKE_BIN)
+    if ($env:NX_TOOLCHAIN) { $dirs += (Join-Path $env:NX_TOOLCHAIN 'cmakepy\cmake\data\bin') }
+    $dirs += (Join-Path $root 'work\no-toolchain\cmakepy\cmake\data\bin'), 'C:\Program Files\CMake\bin'
+    foreach ($d in $dirs) { if ($d -and (Test-Path -LiteralPath (Join-Path $d 'ctest.exe'))) { $ct = Join-Path $d 'ctest.exe'; break } }
+}
+if (-not $ct) { Write-Host 'unit-tests: FAIL: ctest.exe not found (put CMake on PATH or set NX_CMAKE_BIN)'; exit 1 }
+if (-not (Test-Path -LiteralPath (Join-Path $bd 'CTestTestfile.cmake'))) { Write-Host "unit-tests: FAIL: no build in $bd (run without -NoBuild)"; exit 1 }
+$lastFailed = Join-Path $bd 'Testing\Temporary\LastTestsFailed.log'
+Remove-Item -LiteralPath $lastFailed -ErrorAction SilentlyContinue
 $ErrorActionPreference = 'Continue'
 $out = & $ct --test-dir $bd -j $Jobs 2>&1
+$ctestExit = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
+$summary = @($out | Where-Object { "$_" -match 'tests passed' })
+if (-not $summary) { Write-Host 'unit-tests: FAIL: ctest printed no "tests passed" line (did not run)'; $out | Select-Object -Last 8 | ForEach-Object { Write-Host $_ }; exit 1 }
+$summary | ForEach-Object { Write-Host $_ }
+# the failed groups come from ctest's own list (a crash or "Not Run" does not match a "***Failed" text pattern)
 $failed = @{}
-foreach ($l in $out) { if ("$l" -match 'Test\s+#\d+:\s+(\S+)\s+\.+\s*\*\*\*(Failed|Timeout|Exception)') { $failed[$Matches[1]] = $true } }
-$out | Where-Object { "$_" -match 'tests passed' } | ForEach-Object { Write-Host $_ }
+if (Test-Path -LiteralPath $lastFailed) {
+    foreach ($l in Get-Content -LiteralPath $lastFailed) { if ($l -match '^\d+:(\S+)') { $failed[$Matches[1]] = $true } }
+}
+if ($ctestExit -ne 0 -and $failed.Count -eq 0) { Write-Host "unit-tests: FAIL: ctest exited $ctestExit but listed no failed group"; exit 1 }
 $bad = 0
 foreach ($g in ($failed.Keys | Sort-Object)) { if (-not $known.ContainsKey($g)) { Write-Host "FAIL: $g fails and is not in known-unit-failures.txt"; $bad++ } }
 foreach ($g in ($known.Keys | Sort-Object)) { if (-not $failed.ContainsKey($g)) { Write-Host "FAIL: $g is listed as a known failure but passes: delete its line"; $bad++ } }
