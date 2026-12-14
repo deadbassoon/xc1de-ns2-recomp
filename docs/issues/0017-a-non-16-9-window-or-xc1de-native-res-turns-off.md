@@ -2,7 +2,7 @@
 id: 0017
 title: A non-16:9 window or [xc1de] native_res turns off [upscale] render_quality
 type: bug
-status: in-progress
+status: fix-ready
 severity: S3
 area: gfx
 found_in: dev@8f64d6b
@@ -72,19 +72,28 @@ Positions on dev@7d583f1 (`xc1de_boot.cpp` became `xc1de/src/boot.cpp` with the 
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+`xc1de/src/boot.cpp` `xc1de_render_mode_claimed()` set `gfx::tuning().game_handles_render_quality` when `[xc1de] native_res > 0` or the window aspect was outside 1.72..1.85 (`ultrawide` not off). That flag made `quality_scales()` return 1.0 ("handled in-engine") and `ladder_lock_active()` return off. The in-engine override it stood for (XC2 `arm_native_res`) never existed on XC1 DE NS2.
+What XC1 DE does on a non-16:9 window (2560x1080 windowed sandbox, runs below): it renders a 16:9 picture centred with black pillar bars (bars x 0..320 and 2240..2560 on the title screen; the load-screen monado icon sits at the 16:9 region's corner), 3D and 2D alike. Not stretched, no self-scaling, so applying render_quality is safe.
 
 ## Fix
+Deleted the claim and its store from `boot.cpp`; deleted the F1 "Ultrawide / non-16:9" card, the `[xc1de] ultrawide` read/write and the `native_res` / `res_class` reset (`play.cpp`, `play_ui.cpp`, `play_types.h`); removed keys `[xc1de] native_res` and `[xc1de] ultrawide` from `config/keys.tsv` + `key-docs.tsv` (install.ps1's stale-key warning is derived from keys.tsv, so it lists them for an nxrt.ini that still has them); `lock_render_size` text no longer names native_res. `game_handles_render_quality` stays as an unused generic field. RT changes in `third_party/fefw-recomp/MODIFICATIONS.md`. Tooling: `agent-run.ps1 -Windowed` (sandbox controls.ini `window_mode = windowed`; the install's borderless otherwise takes the desktop size and ignores `[gfx] window_width/height`) and it now creates the `shots` dir (shots failed with "path not found").
 
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+`tests/tt/aspect_quality_0017_check.py <run dir>` on `agent-run.ps1 -Wait 1800 -Seconds 60 -Windowed -Set gfx.window_width=2560,gfx.window_height=1080,upscale.render_quality=native`.
+- Before (build of e768d79): `F:\Games\XB\work\sandbox\aspect-render-quality\runs\20261214-021248`: agent-run PASS, check exit 1 (no `render quality` line, no lock line, 1 "handled in-engine").
+- After: `...\runs\20261214-021646`: agent-run PASS (7922 frames, 0 errors), check exit 0 (`render quality native at a 2160p output: scene scale 3.000, output scale 2.000`, `dynamic-resolution lock on`). Shot `shots\005500.png`: 16:9 picture centred, 320 px bars each side.
+- summary.json settings off defaults (reference.ini): gfx.window_width=2560 (-Set), gfx.window_height=1080 (-Set), upscale.render_quality=native (-Set), xc1de.fps=120 (agent-run), debug.enabled=1, nvn.shot_frames=1500,3500,5500; controls.ini window_mode windowed (-Windowed). Correctness only, no perf numbers.
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+None (`-Windowed` is a tool option of agent-run.ps1, in its param block).
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. With a 21:9 or 16:10 window (`[gfx] window_width=2560`, `window_height=1080`, windowed) and `[upscale] render_quality` native or higher: the log has `nvn.tex: render quality ...` and no "handled in-engine"; the picture is 16:9 with black side bars.
+2. The F1 Display page no longer has the "Ultrawide / non-16:9 adaptive" card. A 3840x2160 install is unchanged.
 
 ## History
 - 2026-12-11 11:18: new
@@ -92,3 +101,5 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-14 02:10: triaged (xc1de-triage): no duplicate (only 0001 mentions native_res/ultrawide, as the issue that found this). S3 gfx: anyone on a 16:10 / 21:9 window or monitor silently loses `[upscale] render_quality` and the dynamic-resolution lock; the user's 4K 16:9 install is not affected. Repro written (agent-run, log-only), not run tonight (game slot held); 16:9 control confirmed from two existing dev-based run logs. Entry points updated to boot.cpp / dynres.cpp / play.cpp / play_ui.cpp positions. Related: 0001.
 - next: fix (cause known: the XC2-era claim in boot.cpp:216-228 / :401-403; delete it and the F1/ini leftovers, then check a 2560x1080 run's log and shot).
 - 2026-12-14 02:08: status triaged -> in-progress; branch  -> feature/aspect-render-quality
+- 2026-12-14 02:20: fixed on feature/aspect-render-quality. XC1 DE on 2560x1080 confirmed first (pillarbox, no self-scaling). status -> fix-ready.
+- 2026-12-14 02:22: status in-progress -> fix-ready

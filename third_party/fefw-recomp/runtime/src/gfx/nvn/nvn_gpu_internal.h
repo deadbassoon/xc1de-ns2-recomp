@@ -268,7 +268,7 @@ float compute_attachment_scale(int width, int height, int target, int flags, boo
                                float scene, float out, int out_min, int min_w, bool quality_set, int quality_out_h,
                                bool lock_ladder = false, bool align_scene = false);
 // True when the dynamic-resolution ladder is held at its top rung: [upscale] render_quality set to anything but "console", else
-// [upscale] lock_render_size (default on). Off when the game module handles the render quality itself (native_res > 0).
+// [upscale] lock_render_size (default on). Off when the game module handles the render quality itself (a game module sets game_handles_render_quality).
 bool ladder_lock_active();
 bool scene_alignment_active();
 // Pure helper for [gfx] shadow_scale: the whole-number scale (factor 2 or 4) of a square power-of-two depth target (a shadow map),

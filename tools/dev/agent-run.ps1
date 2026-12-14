@@ -42,6 +42,7 @@ param(
     [string]$Exe = '',
     [switch]$Sound,
     [int]$Wait = 0,    # seconds to wait for another run's lock and for a sandbox game to end (0: refuse at once)
+    [switch]$Windowed,   # the sandbox controls.ini gets [display] window_mode = windowed, so [gfx] window_width/height size a real window (the install's borderless takes the desktop size)
     [switch]$UserIni   # run on the install's nxrt.ini instead of tests\ini\reference.ini
 )
 . "$PSScriptRoot\common.ps1"
@@ -186,6 +187,10 @@ try {
         Write-Host "agent-run: dropped from the sandbox nxrt.ini: $($drop -join ', ')"
     }
     foreach ($n in @('controls.ini')) { Copy-Item -LiteralPath (Join-Path $Install $n) -Destination (Join-Path $box $n) -Force -ErrorAction SilentlyContinue }
+    if ($Windowed) {
+        $ci = Join-Path $box 'controls.ini'
+        if (Test-Path -LiteralPath $ci) { (Get-Content -LiteralPath $ci) -replace '^(\s*window_mode\s*=).*$', '$1 windowed' | Set-Content -LiteralPath $ci }
+    }
     foreach ($n in @('pipeline_cache.bin', 'pipeline_keys.bin', 'shader_order.txt')) {
         $d = Join-Path $box $n
         if (-not (Test-Path -LiteralPath $d)) { Copy-Item -LiteralPath (Join-Path $Install $n) -Destination $d -ErrorAction SilentlyContinue }
@@ -244,7 +249,7 @@ try {
     $envs['NXRT_NVN_PRESENT_INTERVAL_HZ'] = $hz
     if ($lang) { $envs['NXRT_SYSTEM_LANGUAGE'] = $lang }
     if ($DebugMode -or $Shots) { $envs['NXRT_DEBUG_ENABLED'] = '1' }
-    if ($Shots) { $envs['NXRT_NVN_SHOT_FRAMES'] = $Shots; $envs['NXRT_NVN_SHOT_DIR'] = Join-Path $run 'shots' }
+    if ($Shots) { $envs['NXRT_NVN_SHOT_FRAMES'] = $Shots; $envs['NXRT_NVN_SHOT_DIR'] = Join-Path $run 'shots'; New-Item -ItemType Directory -Force -Path (Join-Path $run 'shots') | Out-Null }
     if ($Script) {
         $envs['NXRT_TEST_SCRIPT'] = (Resolve-Path $Script).Path
         $envs['NXRT_TEST_FRAME_SOURCE'] = 'tick'

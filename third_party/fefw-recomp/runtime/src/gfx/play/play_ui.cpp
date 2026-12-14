@@ -990,18 +990,6 @@ void tab_display(const LiveStatus& live, Page& p, float bottom_h) {
         }
     }
 
-    {
-        static constexpr const char* kUwZh[] = {"自动 (超宽 / 16:10 自适应)", "关闭 (锁定 16:9)"};
-        static constexpr const char* kUwEn[] = {"Auto (Ultrawide / 16:10 adaptive)", "Off (Lock 16:9)"};
-        int uwi = (p.edit.game3d.ultrawide == "off") ? 1 : 0;
-        if (card_choice("uw_mode", "超宽屏 / 非 16:9 自适应", "Ultrawide / non-16:9 adaptive",
-                        "当屏幕或窗口宽于/窄于 16:9（如 21:9、32:9 或 16:10）时，3D 场景按实际视野比例铺满，2D 界面、HUD、菜单与 CG 影片保持居中 16:9 并在两侧或上下留黑边。关闭则始终按 16:9 渲染。重启后生效。",
-                        "When the display or window is wider or taller than 16:9 (e.g. 21:9, 32:9 or 16:10), 3D scenes fill the active aspect ratio while 2D UI, HUD, menus and CG movies stay centered at 16:9 with black bars. Off forces 16:9. Takes effect after a restart.",
-                        &uwi, kUwZh, kUwEn, 2, true)) {
-            p.edit.game3d.ultrawide = (uwi == 1) ? "off" : "auto";
-            mark(p);
-        }
-    }
 
     int wmode = window_mode_index(d.window_mode);
     if (card_choice("wmode", "显示模式", "Window mode",
