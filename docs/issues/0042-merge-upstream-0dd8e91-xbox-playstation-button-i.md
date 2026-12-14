@@ -2,7 +2,7 @@
 id: 0042
 title: Merge upstream 0dd8e91 (Xbox/PlayStation button icons) into dev
 type: chore
-status: fix-ready
+status: verifying
 severity: S3
 area: input
 found_in: dev@ec43153
@@ -90,3 +90,5 @@ None.
 - 2026-12-14: review 3 leg (Opus) 0b84006: decisions 1-4 done (features/pad_select.h + xc1de_pad_select test pass, bc7 whole-chain check). build-dll ok, check.ps1 ok. Smoke NOT run yet: agent-run refused (another agent's sandbox game paused-shimmer running; this branch's agent-run.ps1 predates dev's -Wait). Next: agent-run.ps1 -Seconds 60 -UserIni, expect 'active prompt style -> PlayStation' with the attached pad.
 - 2026-12-14 (main session): review of 69ce218..0b84006: a pad's first sample counted its always-set bits as a press (a re-listed synthetic pad could take the icons). Fixed: a first sample only arms buttons as well as axes; tests updated (a first poll arms) plus first_sample_bits_are_not_a_press; pad_select: ok.
 - 2026-12-14 (main session): review of d8accb7: a pad first listed with a failed poll stored empty prev masks, so its next (first real) sample could still read as a press. Fixed with an armed flag set only after a polled sample; test extended; pad_select: ok.
+- 2026-12-14 (main session): smoke F:/Games/XB/work/sandbox/upstream-icons/runs/20261214-011214 PASS (0 errors, PlayStation style and icon patch logged); pad_select: ok. Merged into dev.
+- 2026-12-14 01:16: status fix-ready -> verifying
