@@ -376,3 +376,13 @@ golden compare), with both run results; or why it cannot be automated + its entr
   20261214-123936 FAIL (no bias on the dense line); after: 20261214-131344 PASS (settings: xc1de.fps=120 -Set; others ini). Boot check
   20261214-130537 PASS (settings: xc1de.fps=120, xc1de.grass_distance=4, xc1de.grass_probe=1, debug.enabled via -DebugMode).
   check.ps1 ok, build-dll ok. Diagnostics added: probe line "grass probe: level bias A -> B" in grass_probe (existing debug key, kept).
+- 2026-12-14 (review round 2 of a7a9abf, main session): five findings; rule for the fix: a dense group is converted only when the
+  factor can actually be applied, and a converted group always has its radius written by us. (1) gfx_ns2.cpp:1478: a dense group
+  converted while held (f = 1) draws at its raw data radius (10: cell select 1 makes fn 0x6a3ba0 read rec+8, foliage_write is not
+  called at f = 1) while the log says 50; write grass_dense_radius(f) at conversion (radius_now to match), also correct when want
+  drops back to 1 before the arena arrives. (2) :1374: conversion even when the arena will never be enlarged (fx_arena_kb = 0
+  promises console grass): convert only when the arena can be enlarged. (3) :1376: the bias re-level runs only on a factor change
+  (grass_apply skips factor == f): re-level converted chunks whenever the bias differs from bias0. (4) field_0037_boot_check.py:143:
+  a held load logs "x1:" and the x4 regex skips it; log want and f on the load line, check the held chunk's dense line and radius,
+  with a real held load (forced by a debug key if needed). (5) field_0032_check.py:74: the kept-dense check matches text never
+  logged and misses x1.5; match "dense ring: console (" on any load whose factor > 1.
