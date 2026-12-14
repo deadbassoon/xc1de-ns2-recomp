@@ -1,6 +1,7 @@
 # Issue 0045: a DLSS dump pair at 4K must not freeze the render thread (the PNG encode runs on a worker).
 #   powershell -File tools\dev\agent-run.ps1 -DebugMode -Script tests\tt\dump_encode_0045.tt -Seconds 200 -Wait 1800 -Set dlss.dump_max=2
-# Check: verdict PASS (before the fix: freeze, exit 5, the default watchdog), and <run>\dumps\ holds dlss_*_in.png / _out.png / _final.png
+# Check: every 'dumped dlss_' log line comes from a worker thread, not 'nvn-render' (the render thread; before the fix it is
+#   nvn-render and a slow machine freezes: run far-birds 20261214-013134), and the verdict is PASS. Also: verdict PASS (before the fix: freeze, exit 5, the default watchdog), and <run>\dumps\ holds dlss_*_in.png / _out.png / _final.png
 # for one pair, with the log's "dumped dlss_..." line.
 @timeout 0
 @sleep 75000

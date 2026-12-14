@@ -2,7 +2,7 @@
 id: 0045
 title: DLSS dump PNG encode on the render thread trips the watchdog at 4K
 type: bug
-status: in-progress
+status: fix-ready
 severity: S4
 area: tooling
 found_in: dev@ec43153
@@ -41,20 +41,27 @@ pause the watchdog while a dump encodes. Find the dump writer with `rg -n dump_m
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+`maybe_dump` (api_dlss_replay.cpp) ran in `f.defer` on the render thread: a pass over 8M pixels per image plus three `save_png_rgba` encodes (4K) took ~7 s here and >10 s on the far-birds run, so the watchdog saw no frame tick.
 
 ## Fix
+The deferred callback only copies the readbacks and frees the buffers; the .bin/.txt writes, luma mean and PNG encodes run on a detached worker (`gfx::png_job_begin/end` count it in `g_png_writes`, so `wait_screenshot_writes`, now up to 60 s, holds the test runner exit). File names and `dump_max` unchanged. MODIFICATIONS.md has the row.
 
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+`tests/tt/dump_encode_0045.tt` (`agent-run.ps1 -DebugMode -Script tests\tt\dump_encode_0045.tt -Seconds 200 -Wait 1800 -Set dlss.dump_max=2`). Check: the "dumped dlss_" log lines come from a worker thread, not `nvn-render`; verdict PASS.
+- Before: far-birds run 20261214-013134 FAIL (freeze). Unfixed DLL on the title screen, F:\Games\XB\work\sandbox\dump-encode\runs\20261214-020202: PASS by verdict (encode ~7 s, under the 10 s watchdog) but "dumped" lines on `nvn-render`.
+- After: ...\runs\20261214-020707 PASS, "dumped" lines on worker threads (t39692, t14380), 3840x2160 pairs written. Settings: reference.ini, xc1de.fps=120, dlss.dump_max=2, default watchdog.
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+None.
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Run a -DebugMode game at 4K with `[dlss] dump_every = 37`, `dump_max = 2`, default watchdog: no freeze report; dlss_*_in/out/final.png appear in the game folder a few seconds after each dump.
 
 ## History
 - 2026-12-14 01:57: new
 - 2026-12-14 01:59: status triaged -> in-progress; branch  -> feature/dump-encode
+- 2026-12-14 02:12: fix-ready
