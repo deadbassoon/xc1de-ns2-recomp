@@ -2,11 +2,11 @@
 id: 0038
 title: Tephra Cave: 50-75 ms frame stalls several times per 10 s (1% low 24-35 fps)
 type: bug
-status: triaged
+status: in-progress
 severity: S2
 area: fps
 found_in: dev@ec43153
-branch:
+branch: feature/tephra-stalls
 plan:
 reports: []
 soak:
@@ -67,3 +67,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-13 23:48: new
+- 2026-12-13 23:48: status triaged -> in-progress; branch  -> feature/tephra-stalls
