@@ -77,7 +77,12 @@ map and time are written by the person who captures.
   keys every time. `compose <name> <part>...` builds slots 00/01/02 from single-slot fixtures (a test that needs 3-4 entries).
   `add <name> -Whole` registers a legacy whole-folder copy (film-0027, field-0022, tephra-0038: slot choice is by menu position).
   `list` shows each row, its folder, and the files that name it (`-Save <name>` scan); `check` fails on a row without folder, or a `-Save` of a
-  name that is not in the manifest.
+  name that is not in the manifest. The `account` column is the uid folder; capture refuses a source with more than one account
+  unless `-Account <uid>`, compose refuses parts of different accounts unless `-MixAccounts`.
+- Safety: capture / compose write only when the real final path (every junction / symlink resolved) of each folder written, renamed
+  or deleted is `<real Install>\work\fixtures\<x>` and is outside the real `save` / `save_backups` of `F:\Games\XB`, `-Install` and
+  `-Protect`. `-Force` replaces by rename (old to `.old-*`, new in, old deleted; renamed back on failure); deletes go file by file
+  and refuse any link in the tree. `tests\fixture_safety_test.ps1` proves it in a scratch tree (scratch `-Manifest`).
 - To get a place the manifest lacks (the gaps list in its header), the user saves there; capture it by name afterwards.
 - `tests/tt/fixture_slot1.tt` loads slot 1 of any single-slot fixture: the layout check.
 - Phase 2 (not done): compile a save by editing map / position / time of day.
