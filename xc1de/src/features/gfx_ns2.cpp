@@ -1101,9 +1101,8 @@ inline void arm_live(uint64_t main_base) {
 // far scenery is terrain and map models they did not reach.)
 constexpr uint64_t kChunkInflate = 0x982c40, kChunkZstd = 0x982de0;
 constexpr uint64_t kGrassLevelObj = 0xc0fd10;   // fn 0x675bb0 returns [main+0xc0fd10]; fn 0x69fc60 adds its [+0x3b18] to each level
-constexpr uint64_t kMapVtable = 0xbbaef8;       // M's vtable
-constexpr uint64_t kLoadCbEntry = 0xbf55b0;     // entry 3 of the member-function table 0xbf5580 (16 bytes each: function, adjust)
-constexpr uint64_t kLoadCb = 0x6d0e50;
+constexpr uint64_t kMapVtable = 0xbbaef8;       // M's vtable (slots 0, 1, 2, 3, 8: 0x6c4450, 0x6c45e0, 0x6c5a00, 0x6c6520, 0x6c47e0)
+constexpr uint64_t kLoadCb = 0x6d0e50;          // at 0xbf55b0, entry 3 of the member-function table 0xbf5580 (16 bytes each)
 constexpr float kGrassGridMax = 300.f;
 constexpr float kGrassFineRadius = 40.f;
 inline nxrt::GuestFn g_chunk_orig[2] = {nullptr, nullptr};
@@ -1373,9 +1372,11 @@ inline void grass_check_owned(uint64_t m) {
 inline void grass_trace_once(int slot, uint64_t m) {
     static std::atomic<uint32_t> seen{0};
     if (!g_grass_trace || (seen.fetch_or(1u << slot) & (1u << slot))) return;
-    NXLOG_I("xc1de", "grass trace: %s called, map 0x%llx", slot == 9 ? "load callback 0x6d0e50" : slot == 2 ? "slot 2 (update)" :
+    const uint64_t vt = nxrt::mem::is_mapped(m, 8) ? guest_u64(m) : 0;
+    NXLOG_I("xc1de", "grass trace: %s called, map 0x%llx (vtable main+0x%llx%s)", slot == 9 ? "load callback 0x6d0e50" : slot == 2 ? "slot 2 (update)" :
             slot == 3 ? "slot 3" : slot == 8 ? "slot 8 (unload all)" : slot == 1 ? "slot 1 (deleting destructor)" : "slot 0 (destructor)",
-            static_cast<unsigned long long>(m));
+            static_cast<unsigned long long>(m), static_cast<unsigned long long>(vt - g_grass_main),
+            vt - g_grass_main == kMapVtable ? "" : ", not the map's");
 }
 
 inline void map_update(::Ctx *c) {   // slot 2
@@ -1592,26 +1593,31 @@ inline void grass_watch() {
     }).detach();
 }
 
-// Wraps M's vtable slots and the foliage load callback (live apply). Each is checked to be where the table points and a lifted
-// function of this build; else nothing is wrapped and the setting applies as each area loads only.
+// Wraps M's vtable slots and the foliage load callback (live apply). Each is checked to be the expected code and a lifted function of
+// this build (the tables themselves are relocated by the guest rtld after install, so they cannot be read here); else nothing is
+// wrapped and the setting applies as each area loads only.
 inline bool arm_grass_live(uint64_t main_base) {
-    struct Slot { int slot; uint64_t fn; nxrt::GuestFn wrap; };
+    struct Slot { int slot; uint64_t fn; uint32_t word; nxrt::GuestFn wrap; };   // word: the function's second instruction
     static constexpr Slot kSlots[] = {
-        {0, 0x6c4450, map_teardown<0>}, {1, 0x6c45e0, map_teardown<1>}, {2, 0x6c5a00, map_update},
-        {3, 0x6c6520, map_slot3},       {8, 0x6c47e0, map_teardown<8>},
+        {0, 0x6c4450, 0xa9be7bfd, map_teardown<0>},   // pacibsp; stp x29, x30, [sp, #-0x20]!
+        {1, 0x6c45e0, 0xa9be7bfd, map_teardown<1>},   // pacibsp; stp x29, x30, [sp, #-0x20]!
+        {2, 0x6c5a00, 0xd102c3ff, map_update},        // pacibsp; sub sp, sp, #0xb0
+        {3, 0x6c6520, 0xa9bc7bfd, map_slot3},         // pacibsp; stp x29, x30, [sp, #-0x40]!
+        {8, 0x6c47e0, 0x00000000, map_teardown<8>},   // b 0x6c44c0 (checked with the chunk words); udf #0
     };
     nxrt::GuestFn orig[9] = {};
     for (const Slot &s : kSlots) {
-        const uint64_t at = main_base + kMapVtable + 8ull * static_cast<uint64_t>(s.slot);
-        if (!nxrt::mem::is_mapped(at, 8) || guest_u64(at) != main_base + s.fn || !(orig[s.slot] = nxrt::fn_lookup(main_base + s.fn))) {
-            NXLOG_W("xc1de", "graphics: grass: map vtable slot %d is not main+0x%llx (another build?): applies at area loads only", s.slot,
-                    static_cast<unsigned long long>(s.fn));
+        uint32_t w[2] = {};
+        if (!nxrt::mem::is_mapped(main_base + s.fn, 8) || (std::memcpy(w, reinterpret_cast<const void *>(main_base + s.fn), 8), w[1] != s.word) ||
+            (s.slot != 8 && w[0] != 0xd503237f) || !(orig[s.slot] = nxrt::fn_lookup(main_base + s.fn))) {
+            NXLOG_W("xc1de", "graphics: grass: map vtable slot %d: main+0x%llx is not the expected function (another build?): applies at "
+                    "area loads only", s.slot, static_cast<unsigned long long>(s.fn));
             return false;
         }
     }
     const nxrt::GuestFn cb = nxrt::fn_lookup(main_base + kLoadCb);
-    if (!nxrt::mem::is_mapped(main_base + kLoadCbEntry, 8) || guest_u64(main_base + kLoadCbEntry) != main_base + kLoadCb || !cb) {
-        NXLOG_W("xc1de", "graphics: grass: the foliage load callback is not main+0x%llx (another build?): applies at area loads only",
+    if (!cb) {
+        NXLOG_W("xc1de", "graphics: grass: the foliage load callback main+0x%llx is not a lifted function: applies at area loads only",
                 static_cast<unsigned long long>(kLoadCb));
         return false;
     }
