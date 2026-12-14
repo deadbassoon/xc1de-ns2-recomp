@@ -1,0 +1,13 @@
+# Issue 0045: DLSS dumps are written by one worker thread ('dlss-dump'), never the render thread, one pair at a time.
+#   powershell -File tools\dev\agent-run.ps1 -DebugMode -Script tests\tt\dump_encode_0045.tt -Seconds 200 -Wait 1800 -Set dlss.dump_max=4
+# Check in nxrt.log (verdict PASS, no freeze, default watchdog):
+#   - every 'dumped dlss_' line is on thread 'dlss-dump' (before the fix: 'nvn-render', and the far-birds run 20261214-013134 froze);
+#   - 'dump pair dropped' while the first pair is written (dump_every 5 asks for far more pairs than the worker writes);
+#   - 4 'dumped' lines in two whole pairs (evaluations N, N+1 and M, M+1);
+#   - the second pair (~14 s at 4K) is still being written when the script ends: its 'dumped' lines come after 'run ended', the
+#     end waits for them without a freeze report.
+@timeout 0
+@sleep 75000
+@config dlss dump_every 5
+@sleep 20000
+@shot last

@@ -26,7 +26,10 @@
 #include "nxrt/tt.h"
 #include "tt_internal.h"
 
-namespace nxrt::gfx { void wait_screenshot_writes(); }
+namespace nxrt::gfx {
+void wait_screenshot_writes();
+bool png_jobs_pending();
+}
 
 namespace nxrt::tt {
 namespace detail {
@@ -674,8 +677,13 @@ void end_run(int code, const char* verdict, const std::string& message) {
         flush_files(s);
         if (s.trace) std::fflush(s.trace);
     }
-    log_flush();   // the verdict reads the log: on disk before the (up to 15 s) wait for the shot writers
-    nxrt::gfx::wait_screenshot_writes();   // shots are written on a worker
+    log_flush();   // the verdict reads the log: on disk before the (up to 30 s) wait for the shot and DLSS dump writers
+    // Shots and dumps are written on workers. Not after a freeze: the run is over and a stuck frame would hold a shot's count. The frames
+    // stop while the writers finish, which is not a freeze (issue 0045: a 4K dump pair takes longer than the watchdog's 10 s).
+    if (std::strcmp(verdict, "freeze") != 0 && nxrt::gfx::png_jobs_pending()) {
+        diag_set_exiting();
+        nxrt::gfx::wait_screenshot_writes();
+    }
     ExitFn fn = s.exit_fn ? s.exit_fn : default_exit;
     fn(code);
 }

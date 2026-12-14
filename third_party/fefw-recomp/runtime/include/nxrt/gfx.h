@@ -379,6 +379,9 @@ private:
 
 // ---- image helpers (PNG through SDL3, no extra dependency) --------------------------------------------------------------
 bool save_png_rgba(const std::string& path, const uint8_t* rgba, uint32_t w, uint32_t h);
+// A PNG written on a worker thread: bracket it so wait_screenshot_writes (test runner exit, runtime shutdown) waits for it.
+void png_job_begin();
+void png_job_end();
 bool load_png_rgba(const std::string& path, std::vector<uint8_t>* rgba, uint32_t* w, uint32_t* h);
 struct ImageDiff {
     uint32_t width = 0, height = 0;
