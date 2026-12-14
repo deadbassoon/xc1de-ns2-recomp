@@ -997,10 +997,10 @@ inline constexpr nxrt::play::GameOption kGfxOptions[] = {
      "themselves. Applies live.",
      kOffValues, kOffZh, kOffEn, 2, true},
     {"xc1_grass_distance", "xc1de", "grass_distance", "草地距离", "Grass distance",
-     "草、花与散落小石块延伸到离镜头更远处：身边茂密的高草从 2 倍起范围扩大一倍，远处的稀疏草丛最多延伸到 4 倍；6 倍与 8 倍让远处的草叶在更远处"
+     "草、花与散落小石块延伸到离镜头更远处：身边茂密的高草从 1.5 倍起范围扩大一半，远处的稀疏草丛最多延伸到 4 倍；6 倍与 8 倍让远处的草叶在更远处"
      "保持原大小。越高越占用 CPU 与 GPU，草多的地方尤甚。实时生效：移动或转动镜头后，草会铺到新的距离；若区域以 1 倍载入，身边的茂密草地在下次载入区域时才扩大。",
-     "Grass, flowers and small scattered rocks reach further from the camera: the dense, tall grass around you reaches twice as "
-     "far from 2x, the sparse tufts reach further up to 4x, and 6x / 8x keep far blades full-size further out. Higher costs CPU "
+     "Grass, flowers and small scattered rocks reach further from the camera: the dense, tall grass around you reaches half "
+     "again as far from 1.5x, the sparse tufts reach further up to 4x, and 6x / 8x keep far blades full-size further out. Higher costs CPU "
      "and GPU time, most in grassy areas. Applies live: move or turn the camera and the grass fills out to the new distance (the "
      "dense grass widens from the next area load if the area was loaded at 1x).",
      kDistValues, kDistZh, kDistEn, 7, true},
@@ -1116,12 +1116,14 @@ constexpr float kGrassFineRadius = 40.f;
 //    is converted to 10-unit cells (+5 = 1: fn 0x6a3ba0 then reads the data radius) with the level doubled (the same 0.71-unit sample
 //    spacing) and radius 50 x d. Live, only its radius changes (50 x d, 50 at x1): a live change of its cell size would leave the
 //    placed 5-unit cells outside the bitmap (finding 12). A chunk loaded with d = 1 keeps its 5-unit group until the next area load.
-//    d is capped by the cell pool (0x380000 bytes, sized for the console's ring; [xc1de] grass_probe shows its free bytes).
+//    d is capped by the cell pool (0x380000 bytes, sized for the console's ring; [xc1de] grass_probe shows its free bytes): walking
+//    in Colony 9 at x4 it used ~0.9 MiB at x1, ~1.6 MiB with d = 1.5 and all of it at moments with d = 2 (cells then fill in late),
+//    and d = 2 cost ~14 fps more on the game thread (issue 0037, walk_grass.tt runs).
 //  - The sparse groups' radii and the layer fade distances grow at most x4 (kGrassSparseMax): their per-frame instance lists
 //    (fn 0x6a00c0 -> 0x6a87e0, fn 0x742de0 -> 0x6a6ec0) follow what is placed, and past x4 they add game-thread time and only tiny far
 //    tufts. The material fade ends (a shader constant, no per-frame cost) keep the full factor.
 constexpr float kGrassSparseMax = 4.f;
-constexpr float kGrassDenseMax = 2.f;
+constexpr float kGrassDenseMax = 1.5f;
 constexpr float kGrassDenseRadius = 50.f;   // fn 0x6a3ba0's radius for 5-unit cells (0x6a3c6c: mov w13, #0x42480000)
 inline nxrt::GuestFn g_chunk_orig[2] = {nullptr, nullptr};
 inline thread_local bool t_in_chunk = false;
@@ -1262,7 +1264,7 @@ static_assert(kGrassGridMax < kGrassBitmapRadius, "the grid cap must fit the gam
 inline float grass_scaled(float v0, float f) { return v0 >= 2.f ? (std::min)(v0 * f, (std::max)(v0, kGrassGridMax)) : v0; }
 // A (sparse) group radius, at most x4 (issue 0037). Every write, at load and live, goes through here.
 inline float grass_radius(float r0, float f) { return grass_scaled(r0, (std::min)(f, kGrassSparseMax)); }
-// The dense ring's factor and radius (a converted kind-3 group, see kGrassDenseMax); 50 x d is at most 100, far below 300.
+// The dense ring's factor and radius (a converted kind-3 group, see kGrassDenseMax); 50 x d is at most 75, far below 300.
 inline float grass_dense(float f) { return (std::clamp)(f, 1.f, kGrassDenseMax); }
 inline float grass_dense_radius(float f) { return kGrassDenseRadius * grass_dense(f); }
 static_assert(kGrassDenseRadius * kGrassDenseMax <= kGrassGridMax, "the dense ring must fit the grid cap");

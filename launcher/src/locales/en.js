@@ -226,7 +226,7 @@ export const en = {
     'settings.shadowSize.x4': '4x (16 times the pixels)',
     'settings.shadowSize.hint': 'Draws the shadow maps larger for sharper, steadier shadow edges. 2x needs about 200 MB more video memory and costs little on a modern GPU; 4x needs about 800 MB more and noticeably more GPU time in busy areas. Applies at the next start.',
     'settings.grassDist.label': 'Grass distance',
-    'settings.grassDist.hint': 'Grass, flowers and small scattered rocks reach further from the camera: the dense, tall grass around you reaches twice as far from 2x, the sparse tufts reach further up to 4x, and 6x / 8x keep far blades full-size further out. Higher costs CPU and GPU time, most in grassy areas. Applies live in game as you move or turn the camera (the dense grass widens from the next area load if the area was loaded at 1x).',
+    'settings.grassDist.hint': 'Grass, flowers and small scattered rocks reach further from the camera: the dense, tall grass around you reaches half again as far from 1.5x, the sparse tufts reach further up to 4x, and 6x / 8x keep far blades full-size further out. Higher costs CPU and GPU time, most in grassy areas. Applies live in game as you move or turn the camera (the dense grass widens from the next area load if the area was loaded at 1x).',
     'settings.dist.x1_5': '1.5x',
     'settings.dist.x2': '2x',
     'settings.dist.x3': '3x',

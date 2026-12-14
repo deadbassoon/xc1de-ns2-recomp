@@ -6,7 +6,7 @@
 #   - the title map's chunk (ma0000) dropped by its map (teardown or stream-out) before it could be written stale: no line says a
 #     chunk was found changed, and ma0000 is not written live after Colony 9's chunk is loaded,
 #   - (issue 0037) the load line reports the six material fade ends of ma0101 raised and the live changes move them,
-#   - (issue 0037, reopened) the load line reports the dense grass group converted to 10-unit cells with radius 50 x min(F, 2), and
+#   - (issue 0037, reopened) the load line reports the dense grass group converted to 10-unit cells with radius 50 x min(F, 1.5), and
 #     the live changes move only its radius: x F -> x1 to 50 (the console's ring), x1 -> x F back,
 #   - every live write logged on the thread that bound the chunks (the map's update on the game thread: a guest thread), never on a
 #     host thread such as the old watcher (issue 0032 finding 6b; run 20261213-135647 crashed writing ma0000's freed buffer from it).
@@ -77,7 +77,7 @@ def main():
     print('bind thread(s): %s, live write thread(s): %s, ma0000 dropped: %s' % (sorted(bind_threads), sorted(live_threads), t0_dropped))
     print('material fade ends: raised at load %d, changed live %s' % (mat_load, mat_live))
     if mat_load < 6: fails.append('Colony 9 load line: %d material fade ends raised (want 6)' % mat_load)
-    dense_r = int(50 * min(float(F), 2.0))
+    dense_r = int(50 * min(float(F), 1.5))
     print('dense ring: load %s (radius, groups), live %s' % (dense_load, dense_live))
     if dense_load != (dense_r, 1): fails.append('Colony 9 load line: dense ring %s, want radius %d on 1 converted group' % (dense_load, dense_r))
     if dense_live.get(F + '->1') != (dense_r, 50): fails.append('live x%s->1: dense ring radius %s, want %d -> 50' % (F, dense_live.get(F + '->1'), dense_r))
