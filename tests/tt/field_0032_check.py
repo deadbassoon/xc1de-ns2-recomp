@@ -63,7 +63,8 @@ def main():
         if m: mat_load = int(m.group(1))
         m = re.search(r'level \d+ -> \d+ at bias (\d+)', line)
         if m: dense_bias = int(m.group(1))
-        if re.search(r'grass: /seamwork/mpfmap/\S+: x[2-8]\S*: .*dense ring: console \(loaded at x1', line): dense_loaded_x1 = line.strip()[:200]
+        m = re.search(r'grass: /seamwork/mpfmap/\S+: x([\d.]+): .*dense ring: console \(', line)   # kept on 5-unit cells at a raised factor
+        if m and float(m.group(1)) > 1: dense_loaded_x1 = line.strip()[:200]
         m = re.search(r'grass: /seamwork/mpfmap/ma0101/bin: x\S+: .*; dense ring: radius (\d+) \((\d+) group', line)
         if m: dense_load = (int(m.group(1)), int(m.group(2)))
         m = re.search(r'grass: /seamwork/mpfmap/(\w+)/bin: x(\S+) -> x(\S+) live: (\d+) grid radius', line)

@@ -1132,6 +1132,8 @@ inline uint64_t g_grass_main = 0;
 inline const nxrt::ConfigValue<std::string> g_grass_cfg{"xc1de", "grass_distance", "1"};
 inline const nxrt::DebugFlag g_grass_probe{"xc1de", "grass_probe"};   // issue 0032: the grass cell pool, once a second (debug mode)
 inline const nxrt::DebugFlag g_grass_trace{"xc1de", "grass_trace"};   // issue 0032: the thread and M of each wrapped slot, once
+// [xc1de] grass_hold_s (debug mode, issue 0037 review): the end of a forced hold, steady-clock ns (0: none). Set once at arm.
+inline int64_t g_grass_hold_end = 0;
 
 // The largest factor the effect arena covers (issue 0039). The grass of a frame takes one 8-byte list entry per drawn instance
 // (fn 0x6a70a8 / 0x6a73c8 append each to one list through main+0x6a8640 .. 0x6a8760, 64 to a block) plus a fixed 0x58 bytes per
@@ -1173,8 +1175,14 @@ inline float grass_setting() {
 // The factor grass may have now: more grass overflows the game's own effect arena (issue 0026: a crash in the effect renderer), so
 // above 1 it needs the enlarged one in place (fx_arena.cpp rule 5: its pool reserved, a block ready for the next renderer, none on the
 // game's arena). Until then the console's; the watcher posts a new pass once the arena holds.
+// The enlarged arena in place for grass: fx_arena's enlarged(), and past the forced hold of [xc1de] grass_hold_s (debug mode: the
+// path of an area loaded while grass is held, which a normal boot does not reach: the arena is in place before the first map loads).
+inline bool grass_arena_ready() {
+    if (!xc1de_fx_arena::enlarged()) return false;
+    return !g_grass_hold_end || std::chrono::steady_clock::now().time_since_epoch().count() >= g_grass_hold_end;
+}
 inline float grass_allowed(float want, bool *held = nullptr) {
-    const bool h = want != 1.f && !xc1de_fx_arena::enlarged();
+    const bool h = want != 1.f && !grass_arena_ready();
     if (held) *held = h;
     return h ? 1.f : want;
 }
@@ -1503,13 +1511,13 @@ inline void foliage_record(uint64_t dest, uint64_t size, const FoliageLayout &la
     GrassWrite w;
     if (f != 1.f) foliage_write(c, f, false, &w);
     char dense[160] = "none";
-    if (dn) std::snprintf(dense, sizeof dense, "radius %.0f (%d group(s) to 10-unit cells, level %d -> %d at bias %d, console 50%s)",
-                          static_cast<double>(grass_dense_radius(f)), dn, lv_from, lv_to, c.bias0,
-                          held ? "; held at the console's radius until the enlarged effect arena is in place" : "");
+    if (dn) std::snprintf(dense, sizeof dense, "radius %.0f (%d group(s) to 10-unit cells, level %d -> %d at bias %d, console 50)",
+                          static_cast<double>(grass_dense_radius(f)), dn, lv_from, lv_to, c.bias0);
     else if (kept) std::snprintf(dense, sizeof dense, "%s", kept);
     NXLOG_I("xc1de", "graphics: grass: %s: x%.2g: %d of %d grid radius(es), %d of %d fade distance(s) raised, %d of %d material fade end(s) raised; "
-            "dense ring: %s", name, static_cast<double>(f), w.groups, static_cast<int>(lay.groups), w.layers, static_cast<int>(lay.layers), w.mats,
-            static_cast<int>(lay.nmats), dense);
+            "dense ring: %s; setting x%.2g%s", name, static_cast<double>(f), w.groups, static_cast<int>(lay.groups), w.layers,
+            static_cast<int>(lay.layers), w.mats, static_cast<int>(lay.nmats), dense, static_cast<double>(want),
+            held ? ", held (the console's until the enlarged effect arena is in place)" : "");
     if (g_fol.size() >= 8) {   // the oldest one not bound to a map (bound ones go when their map drops them), else the oldest
         auto it = std::find_if(g_fol.begin(), g_fol.end(), [](const FoliageChunk &o) { return o.m == 0; });
         if (it == g_fol.end()) {
@@ -1527,7 +1535,7 @@ inline void foliage_record(uint64_t dest, uint64_t size, const FoliageLayout &la
 // waiting for the arena), so M can mark the generation done; other maps' chunks are their own updates'.
 inline void grass_apply(uint64_t m) {
     const float want = g_grass_want.load(std::memory_order_relaxed);
-    const bool enlarged = xc1de_fx_arena::enlarged();
+    const bool enlarged = grass_arena_ready();
     static float told_arena = 1.f;
     bool changed = false;
     for (auto it = g_fol.begin(); it != g_fol.end();) {
@@ -1788,7 +1796,10 @@ inline void grass_probe_tick(GrassProbe &p) {
         std::lock_guard<std::mutex> lk(g_fol_mu);
         for (const FoliageChunk &c : g_fol) {
             radii += " " + c.name.substr(17) + " x" + std::to_string(c.factor).substr(0, 4) + ":";
-            for (float r : c.radius_now) radii += " " + std::to_string(static_cast<int>(r));
+            for (uint64_t i = 0; i < c.lay.groups; ++i) {   // as the chunk holds them (what the game reads), not what was recorded
+                float r = 0.f;
+                radii += guest_read(c.dest + c.lay.recs + 12 * i + 8, &r, 4) ? " " + std::to_string(static_cast<int>(r)) : std::string(" ?");
+            }
         }
     }
     const bool counted = p.walks != 0;
@@ -1808,14 +1819,14 @@ inline void grass_probe_tick(GrassProbe &p) {
 inline void grass_watch() {
     std::thread([] {
         uint64_t gen = nxrt::config_generation();
-        bool arena = xc1de_fx_arena::enlarged();
+        bool arena = grass_arena_ready();
         GrassProbe probe;
         for (;;) {
             const bool probing = g_grass_probe;
             std::this_thread::sleep_for(std::chrono::milliseconds(probing ? 1 : 100));
             if (probing) grass_probe_tick(probe);
             const uint64_t g = nxrt::config_generation();
-            const bool a = xc1de_fx_arena::enlarged();
+            const bool a = grass_arena_ready();
             if (g == gen && a == arena) continue;
             gen = g, arena = a;
             grass_post();
@@ -1897,6 +1908,12 @@ inline void arm_map_distances(uint64_t main_base) {
     nxrt::hook_add_entry(main_base + kChunkInflate, chunk_hook<0>);
     nxrt::hook_add_entry(main_base + kChunkZstd, chunk_hook<1>);
     const bool live = arm_grass_live(main_base);
+    if (const int64_t hold = nxrt::config_get_int("xc1de", "grass_hold_s", 0); hold > 0) {
+        g_grass_hold_end = std::chrono::steady_clock::now().time_since_epoch().count() +
+                           std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::seconds(hold)).count();
+        NXLOG_W("xc1de", "graphics: grass: [xc1de] grass_hold_s = %lld (debug): grass is held at the console's for the first %lld s as if "
+                "the enlarged effect arena were not in place (issue 0037: the held path)", static_cast<long long>(hold), static_cast<long long>(hold));
+    }
     grass_watch();   // posts setting changes, and runs the probe
     NXLOG_I("xc1de", "graphics: grass: x%.2g (applied as each area loads%s; needs the entry hooks main+0x982c40/0x982de0 in sites-main.txt)",
             static_cast<double>(want), live ? " and live on a change, by the map's own update" : "");
