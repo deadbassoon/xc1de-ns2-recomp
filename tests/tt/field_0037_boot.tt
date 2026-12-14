@@ -1,7 +1,8 @@
-# Issue 0037 review (findings 1 and 2): the game boots with [xc1de] grass_distance = 4 (set by the run, no @config), so the title
-# map's foliage loads before the enlarged effect arena is in place (grass held at the console's, dense ring converted from `want`),
-# then the save loads Colony 9 (area change). Log only: tests\tt\field_0037_boot_check.py.
-#   powershell -File tools\dev\agent-run.ps1 -Save film-0027 -Script tests\tt\field_0037_boot.tt -Seconds 200 -Wait 1800 -DebugMode -Set xc1de.fps=120,xc1de.grass_distance=4,xc1de.grass_probe=1
+# Issue 0037 review (rounds 1 and 2): the game boots with [xc1de] grass_distance = 4 (set by the run, no @config) and grass held
+# for the first 120 s ([xc1de] grass_hold_s, debug: as if the enlarged effect arena came late), so the title map and Colony 9 (the
+# save, loaded at ~100 s) load held: the dense ring converted with the console's radius 50, raised live to 75 once the hold ends.
+# Log only: tests\tt\field_0037_boot_check.py.
+#   powershell -File tools\dev\agent-run.ps1 -Save film-0027 -Script tests\tt\field_0037_boot.tt -Seconds 200 -Wait 1800 -DebugMode -Set xc1de.fps=120,xc1de.grass_distance=4,xc1de.grass_probe=1,xc1de.grass_hold_s=120
 @timeout 0
 @sleep 75000
 press A for 12
@@ -14,5 +15,5 @@ press A for 12
 @sleep 3000
 @log f0037: load confirmed
 press A for 12
-@sleep 45000
+@sleep 60000
 @pass
