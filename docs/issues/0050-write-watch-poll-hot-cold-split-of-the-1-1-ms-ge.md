@@ -137,6 +137,13 @@ Unit tests for the page-set rules plus the poll time before/after and the render
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+- Log line `nvn.pool: mirror_capture poll, last 10 s: ...` (beside the existing `mirror_capture time` line, same 10 s cadence,
+  not behind a key): polls, GetWriteWatch queries and MiB spanned per poll, pages written per poll, armed pages, of them under a
+  GPU import, armed pages written in the last `ww_hot_polls` polls (the watched-set size), and with the split on: cold pages,
+  cold writes (faults), pages made cold, VirtualProtect calls. Promoted (it is the split's only health signal; cost: one
+  bitmap pass over the VAMM regions every 10 s). API `mem::ww::capture_diag`.
+- Keys `[memory] ww_hot_cold` (default 0) and `[memory] ww_hot_polls` (120): the feature itself, documented in
+  `config/key-docs.tsv`; not debug keys (they change what the player gets).
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
