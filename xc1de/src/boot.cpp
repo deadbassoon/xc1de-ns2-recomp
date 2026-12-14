@@ -213,21 +213,6 @@ bool file_exists(const std::string &p) {
 static int32_t g_boot_win_w = 0;
 static int32_t g_boot_win_h = 0;
 
-// [xc1de] native_res > 0, or a window outside 16:9 with [xc1de] ultrawide not off, used to select the XC2 port's in-engine
-// resolution override, so the runtime keeps the NVN attachments at 1.0x (game_handles_render_quality). That override hooked XC2's
-// main and never ran here; the claim is kept unchanged here (the F1 page still writes both keys).
-static bool xc1de_render_mode_claimed() {
-    static const bool claimed = [] {
-        if (nxrt::config_get_int("xc1de", "native_res", 0) > 0) return true;
-        const std::string uw = nxrt::config_get_str("xc1de", "ultrawide", "auto");
-        const bool uw_off = (uw == "off" || uw == "0" || uw == "false" || uw == "OFF" || uw == "FALSE");
-        if (uw_off || g_boot_win_w < 1280 || g_boot_win_h < 720) return false;
-        const double asp = static_cast<double>(g_boot_win_w) / static_cast<double>(g_boot_win_h);
-        return asp > 1.85 || asp < 1.72;
-    }();
-    return claimed;
-}
-
 // The release split (upstream's fefw_rt.dll / fefw_stub.cpp): the runtime and this boot code live in a DLL and
 // the player's exe only hands it the process. Built with XC1DE_RT_DLL the entry is exported under a C name so the
 // stub can find it; without the define this is still the exe entry it always was.
@@ -398,9 +383,6 @@ int main(int argc, char **argv) {
         // Use play mode's shared FrameLimiter so the F1 overlay, corner FPS counter, present-mode switches and
         // the frame-rate code all observe the same presented frames.
         nxrt::FrameLimiter *frame_limiter = nxrt::play::limiter();
-        if (xc1de_render_mode_claimed() && !nxrt::config_has("gfx", "render_scale") && !nxrt::config_has("gfx", "output_scale")) {
-            nxrt::gfx::tuning().game_handles_render_quality.store(true, std::memory_order_relaxed);
-        }
         nxrt::nvn::BackendDesc bd;
         bd.device = gfx_device.get();
         bd.renderer = gfx_renderer.get();
