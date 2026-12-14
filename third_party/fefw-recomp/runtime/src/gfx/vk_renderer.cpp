@@ -94,12 +94,15 @@ VkPresentModeKHR to_vk(PresentMode m) {
 }
 
 // ---- PNG helpers ------------------------------------------------------------------------------------------------------
-std::atomic<int> g_png_writes{0};   // screenshots requested and not yet written to disk
+std::atomic<int> g_png_writes{0};   // screenshots requested and DLSS dump frames queued, not yet written to disk
 
-// Waits (at most 60 s) for screenshot files still being written; called before the test runner exits.
+// Waits (at most 30 s) for screenshot and DLSS dump files still being written; called before the test runner exits and at runtime
+// shutdown. 30 s: one 4K dump pair took 14 s on the title screen and over 20 s in a busy field (issue 0045).
 void wait_screenshot_writes() {
-    for (int i = 0; i < 6000 && g_png_writes.load() > 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    for (int i = 0; i < 3000 && g_png_writes.load() > 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
 }
+
+bool png_jobs_pending() { return g_png_writes.load() > 0; }
 
 void png_job_begin() { g_png_writes.fetch_add(1); }
 void png_job_end() { g_png_writes.fetch_sub(1); }
