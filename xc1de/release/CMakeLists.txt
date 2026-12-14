@@ -68,6 +68,7 @@ add_library(xc1de_rt SHARED
     "${XC1DE_ROOT}/xc1de/src/features/fx_arena.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/gfx_ns2.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/input.cpp"
+    "${XC1DE_ROOT}/xc1de/src/features/prompts.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/shader_prepare.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/ui_lerp.cpp"
     "${XC1DE_ROOT}/xc1de/src/opus301.cpp"
