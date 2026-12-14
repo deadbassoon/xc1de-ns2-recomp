@@ -11,7 +11,7 @@ edit are the issue file (and its plan, if it has one), on the issue's branch in 
    which question, where evidence lands).
 2. Evidence: the issue's `reports:` folders (`F:\Games\XB\work\reports\<stamp>\`), session logs
    (`F:\Games\XB\work\logs\play-*.log`, newest first), crash / freeze reports beside `F:\Games\XB\xc1de_boot.exe`,
-   earlier agent runs (`F:\Games\XB\work\sandbox\*\runs\*\summary.json`).
+   earlier agent runs (`F:\Games\XB\work\sandbox\*\runs\*\summary.json`; quote its `settings` in findings: the keys off their defaults and where they came from).
 
 ## Method
 - Form hypotheses, and test each against evidence. Mark every finding [measured], [read in code] or [guess].
