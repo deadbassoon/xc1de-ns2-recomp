@@ -1110,6 +1110,19 @@ constexpr float kGrassGridMax = 300.f;
 constexpr float kGrassFactorMax = 8.f;
 constexpr float kGrassBitmapRadius = 570.f;    // the 0x2000-byte cell bitmap holds fn 0x6a46e0's grid below it (section 3, issue 0039)
 constexpr float kGrassFineRadius = 40.f;
+// Issue 0037 (reopened): the dense ring and the per-frame cost.
+//  - The dense ring is a kind-3 group on 5-unit cells (cell select +5 neither 1 nor 2), whose radius fn 0x6a3ba0 replaces by 50
+//    (0x6a3c6c): nothing in the data moves it. At chunk load, when the dense factor d = min(f, kGrassDenseMax) is above 1, the group
+//    is converted to 10-unit cells (+5 = 1: fn 0x6a3ba0 then reads the data radius) with the level doubled (the same 0.71-unit sample
+//    spacing) and radius 50 x d. Live, only its radius changes (50 x d, 50 at x1): a live change of its cell size would leave the
+//    placed 5-unit cells outside the bitmap (finding 12). A chunk loaded with d = 1 keeps its 5-unit group until the next area load.
+//    d is capped by the cell pool (0x380000 bytes, sized for the console's ring; [xc1de] grass_probe shows its free bytes).
+//  - The sparse groups' radii and the layer fade distances grow at most x4 (kGrassSparseMax): their per-frame instance lists
+//    (fn 0x6a00c0 -> 0x6a87e0, fn 0x742de0 -> 0x6a6ec0) follow what is placed, and past x4 they add game-thread time and only tiny far
+//    tufts. The material fade ends (a shader constant, no per-frame cost) keep the full factor.
+constexpr float kGrassSparseMax = 4.f;
+constexpr float kGrassDenseMax = 2.f;
+constexpr float kGrassDenseRadius = 50.f;   // fn 0x6a3ba0's radius for 5-unit cells (0x6a3c6c: mov w13, #0x42480000)
 inline nxrt::GuestFn g_chunk_orig[2] = {nullptr, nullptr};
 inline thread_local bool t_in_chunk = false;
 inline std::atomic<bool> g_chunk_seen{false};
@@ -1240,15 +1253,24 @@ inline bool foliage_layout(const uint8_t *d, uint64_t n, FoliageLayout *out) {
     *out = {t, cnt, gc ? gr : 0, gc, mr, mc};
     return true;
 }
-inline float grass_layer(float v0, float f) { return v0 >= 2.f ? v0 * f : v0; }
-// A group radius: scaled, at most 300 at every factor (issue 0039: past ~570 fn 0x6a46e0's bitmap runs into the cell pool), or the
-// console's own when it is larger. Every write, at load and live, goes through here.
+// A layer's fade distance: scaled, at most x4 (issue 0037).
+inline float grass_layer(float v0, float f) { return v0 >= 2.f ? v0 * (std::min)(f, kGrassSparseMax) : v0; }
+// Scaled, at most 300 at every factor (issue 0039: past ~570 fn 0x6a46e0's bitmap runs into the cell pool), or the console's own
+// when it is larger.
 static_assert(kGrassGridMax < kGrassBitmapRadius, "the grid cap must fit the game's cell bitmap (section 3)");
-inline float grass_radius(float r0, float f) { return r0 >= 2.f ? (std::min)(r0 * f, (std::max)(r0, kGrassGridMax)) : r0; }
+inline float grass_scaled(float v0, float f) { return v0 >= 2.f ? (std::min)(v0 * f, (std::max)(v0, kGrassGridMax)) : v0; }
+// A (sparse) group radius, at most x4 (issue 0037). Every write, at load and live, goes through here.
+inline float grass_radius(float r0, float f) { return grass_scaled(r0, (std::min)(f, kGrassSparseMax)); }
+// The dense ring's factor and radius (a converted kind-3 group, see kGrassDenseMax); 50 x d is at most 100, far below 300.
+inline float grass_dense(float f) { return (std::clamp)(f, 1.f, kGrassDenseMax); }
+inline float grass_dense_radius(float f) { return kGrassDenseRadius * grass_dense(f); }
+static_assert(kGrassDenseRadius * kGrassDenseMax <= kGrassGridMax, "the dense ring must fit the grid cap");
 
-// A material's fade end (issue 0037): scaled like a radius; a (0, 0) record means the game's 7000/8000 default and is left alone.
-inline float grass_mat_end(float s0, float e0, float f) { return (s0 > 0 || e0 > 0) ? grass_radius(e0, f) : e0; }
+// A material's fade end (issue 0037): scaled by the full factor (up to 300); a (0, 0) record means the game's 7000/8000 default and
+// is left alone.
+inline float grass_mat_end(float s0, float e0, float f) { return (s0 > 0 || e0 > 0) ? grass_scaled(e0, f) : e0; }
 
+enum : uint8_t { kDenseNone = 0, kDenseConverted = 1, kDenseKept = 2 };
 // A loaded foliage chunk: where it is, its owner once bound (M, F, B), the console values, and what is in it now.
 struct FoliageChunk {
     uint64_t dest = 0, size = 0;
@@ -1257,6 +1279,7 @@ struct FoliageChunk {
     std::vector<float> layer0, radius0, layer_now, radius_now, mstart, mend0, mend_now;
     std::vector<uint8_t> mok;
     std::vector<uint8_t> level, kind;
+    std::vector<uint8_t> dense;   // per group: kDenseNone, kDenseConverted (10-unit cells, radius 50 x d), kDenseKept (5-unit, 50)
     float factor = 1.f;
     std::string name;
 };
@@ -1312,12 +1335,18 @@ inline void grass_post() {
     g_grass_gen.fetch_add(1, std::memory_order_acq_rel);
 }
 
-// [[main+0xc0fd10]+0x3b18], or -1 when it cannot be read.
-inline int grass_level_bias() {
-    if (!g_grass_main) return -1;
+// [[main+0xc0fd10]+0x3b18]; false when it cannot be read.
+inline bool grass_level_bias_read(int *out) {
+    if (!g_grass_main) return false;
     const uint64_t o = fade_u64(g_grass_main + kGrassLevelObj);
-    if (!o || !nxrt::mem::is_mapped(o + 0x3b18, 4)) return -1;
-    return static_cast<int32_t>(fade_u32(o + 0x3b18));
+    if (!o || !nxrt::mem::is_mapped(o + 0x3b18, 4)) return false;
+    *out = static_cast<int32_t>(fade_u32(o + 0x3b18));
+    return true;
+}
+// The same, -1 when it cannot be read.
+inline int grass_level_bias() {
+    int b = -1;
+    return grass_level_bias_read(&b) ? b : -1;
 }
 inline bool grass_fine_cells(const FoliageChunk &c, uint64_t i, float r, int bias) {
     if (c.kind[i] != 2) return false;
@@ -1328,22 +1357,36 @@ inline bool grass_fine_cells(const FoliageChunk &c, uint64_t i, float r, int bia
 
 // Writes factor f into the chunk (plain stores: the caller owns the buffer, see section 3). live: a group whose cell function would
 // change stays on its side of the line (*held counts them).
-inline void foliage_write(FoliageChunk &c, float f, bool live, int *layers_changed, int *groups_changed, int *held, int *mats_changed) {
+struct GrassWrite {
+    int layers = 0, groups = 0, held = 0, mats = 0;
+    float dense_from = 0.f, dense_to = 0.f;   // a converted dense group's radius before / after (0: none changed)
+    bool dense_kept = false;                  // a dense group still on 5-unit cells (its ring is the console's)
+};
+inline void foliage_write(FoliageChunk &c, float f, bool live, GrassWrite *w) {
     auto *d = reinterpret_cast<uint8_t *>(c.dest);
     const int bias = live ? grass_level_bias() : 0;
     int nheld = 0;
     for (uint64_t i = 0; i < c.lay.layers; ++i) {
         const float v = grass_layer(c.layer0[i], f);
-        if (v != c.layer_now[i]) chunk_put(d, c.lay.t + 0x20 + 0x18 * i + 0xc, v), c.layer_now[i] = v, ++*layers_changed;
+        if (v != c.layer_now[i]) chunk_put(d, c.lay.t + 0x20 + 0x18 * i + 0xc, v), c.layer_now[i] = v, ++w->layers;
     }
     for (uint64_t i = 0; i < c.lay.groups; ++i) {
-        float r = grass_radius(c.radius0[i], f);
         const float cur = c.radius_now[i];
+        if (c.dense[i] == kDenseKept) {   // fn 0x6a3ba0 does not read its radius: left as it is
+            w->dense_kept = true;
+            continue;
+        }
+        if (c.dense[i] == kDenseConverted) {
+            const float r = grass_dense_radius(f);
+            if (r != cur) chunk_put(d, c.lay.recs + 12 * i + 8, r), c.radius_now[i] = r, ++w->groups, w->dense_from = cur, w->dense_to = r;
+            continue;
+        }
+        float r = grass_radius(c.radius0[i], f);
         if (live && grass_fine_cells(c, i, cur, bias) != grass_fine_cells(c, i, r, bias)) {
             r = cur >= kGrassFineRadius ? kGrassFineRadius : std::nextafter(kGrassFineRadius, 0.f);
-            ++*held, ++nheld;
+            ++w->held, ++nheld;
         }
-        if (r != cur) chunk_put(d, c.lay.recs + 12 * i + 8, r), c.radius_now[i] = r, ++*groups_changed;
+        if (r != cur) chunk_put(d, c.lay.recs + 12 * i + 8, r), c.radius_now[i] = r, ++w->groups;
     }
     // No line of its own: the shader re-reads the end every drawn frame. But a group held at radius 40 places no grass past it, so
     // while any group is held the ends are capped at the largest radius in effect (the material -> group link is not known).
@@ -1354,7 +1397,7 @@ inline void foliage_write(FoliageChunk &c, float f, bool live, int *layers_chang
         if (!c.mok[i]) continue;
         float v = grass_mat_end(c.mstart[i], c.mend0[i], f);
         if (nheld && v > c.mend0[i]) v = (std::max)(c.mend0[i], (std::min)(v, cap));
-        if (v != c.mend_now[i]) chunk_put(d, c.lay.mats + 0x34 * i + 0x1c, v), c.mend_now[i] = v, ++*mats_changed;
+        if (v != c.mend_now[i]) chunk_put(d, c.lay.mats + 0x34 * i + 0x1c, v), c.mend_now[i] = v, ++w->mats;
     }
     c.factor = f;
 }
@@ -1385,10 +1428,40 @@ inline void foliage_forget(uint64_t a, uint64_t n) {
     fol_counts();
 }
 
+// The dense groups (kind 3, cell select +5 neither 1 nor 2: 5-unit cells, radius forced to 50) of a chunk the game has not parsed yet:
+// converted to 10-unit cells when the dense factor at load is above 1 (see kGrassDenseMax), else kept. The record is {u8 level,
+// u8 kind, .., u8 cell select at +5, .., f32 radius at +8}; fn 0x69fc60 adds the level bias and caps the sum at 60, so the level is
+// set to 2 x (level + bias) - bias: twice the samples a side on twice the cell, the console's spacing. Returns the converted count;
+// *why says why none was (no dense group: nullptr).
+inline int foliage_dense(FoliageChunk &c, uint8_t *d, float f, const char **why) {
+    int bias = 0, n = 0;
+    const bool bias_ok = grass_level_bias_read(&bias);
+    *why = nullptr;
+    for (uint64_t i = 0; i < c.lay.groups; ++i) {
+        const uint64_t rec = c.lay.recs + 12 * i;
+        c.dense.push_back(kDenseNone);
+        if (d[rec + 1] != 3 || d[rec + 5] == 1 || d[rec + 5] == 2) continue;
+        c.dense[i] = kDenseKept;
+        const int lv = static_cast<int>(d[rec]) + bias, lv2 = 2 * lv - bias;
+        if (grass_dense(f) <= 1.f) *why = "console (loaded at x1: grows at the next area load)";
+        else if (!bias_ok) *why = "console (level bias not readable)";
+        else if (lv <= 0 || 2 * lv > 0x3c || lv2 > 255) *why = "console (level out of range)";
+        else {
+            d[rec] = static_cast<uint8_t>(lv2);
+            d[rec + 5] = 1;
+            c.dense[i] = kDenseConverted;
+            c.radius0[i] = kGrassDenseRadius;   // what the game used: the radius it has at x1
+            c.radius_now[i] = chunk_f32(d, rec + 8);
+            ++n;
+        }
+    }
+    return n;
+}
+
 inline void foliage_record(uint64_t dest, uint64_t size, const FoliageLayout &lay, const char *name, float f) {   // g_fol_mu held
     FoliageChunk c;
     c.dest = dest, c.size = size, c.lay = lay, c.name = name;
-    const auto *d = reinterpret_cast<const uint8_t *>(dest);
+    auto *d = reinterpret_cast<uint8_t *>(dest);
     for (uint64_t i = 0; i < lay.layers; ++i) c.layer0.push_back(chunk_f32(d, lay.t + 0x20 + 0x18 * i + 0xc));
     for (uint64_t i = 0; i < lay.groups; ++i) {
         c.radius0.push_back(chunk_f32(d, lay.recs + 12 * i + 8));
@@ -1406,10 +1479,16 @@ inline void foliage_record(uint64_t dest, uint64_t size, const FoliageLayout &la
     if (bad) NXLOG_W("xc1de", "graphics: grass: %s: %d of %d material record(s) rejected (fade start/end not sane): left as the game has them",
                      name, static_cast<int>(bad), static_cast<int>(lay.nmats));
     c.layer_now = c.layer0, c.radius_now = c.radius0, c.mend_now = c.mend0;
-    int lc = 0, gc = 0, held = 0, mc = 0;
-    if (f != 1.f) foliage_write(c, f, false, &lc, &gc, &held, &mc);
-    NXLOG_I("xc1de", "graphics: grass: %s: x%.2g: %d of %d grid radius(es), %d of %d fade distance(s) raised, %d of %d material fade end(s) raised", name, static_cast<double>(f),
-            gc, static_cast<int>(lay.groups), lc, static_cast<int>(lay.layers), mc, static_cast<int>(lay.nmats));
+    const char *kept = nullptr;
+    const int dn = foliage_dense(c, d, f, &kept);
+    GrassWrite w;
+    if (f != 1.f) foliage_write(c, f, false, &w);
+    char dense[160] = "none";
+    if (dn) std::snprintf(dense, sizeof dense, "radius %.0f (%d group(s) to 10-unit cells, console 50)", static_cast<double>(grass_dense_radius(f)), dn);
+    else if (kept) std::snprintf(dense, sizeof dense, "%s", kept);
+    NXLOG_I("xc1de", "graphics: grass: %s: x%.2g: %d of %d grid radius(es), %d of %d fade distance(s) raised, %d of %d material fade end(s) raised; "
+            "dense ring: %s", name, static_cast<double>(f), w.groups, static_cast<int>(lay.groups), w.layers, static_cast<int>(lay.layers), w.mats,
+            static_cast<int>(lay.nmats), dense);
     if (g_fol.size() >= 8) {   // the oldest one not bound to a map (bound ones go when their map drops them), else the oldest
         auto it = std::find_if(g_fol.begin(), g_fol.end(), [](const FoliageChunk &o) { return o.m == 0; });
         if (it == g_fol.end()) {
@@ -1447,11 +1526,14 @@ inline void grass_apply(uint64_t m) {
             continue;
         }
         const float from = it->factor;
-        int lc = 0, gc = 0, held = 0, mc = 0;
-        foliage_write(*it, f, true, &lc, &gc, &held, &mc);
-        NXLOG_I("xc1de", "graphics: grass: %s: x%.2g -> x%.2g live: %d grid radius(es), %d fade distance(s), %d material fade end(s) changed, level bias %d%s",
-                it->name.c_str(), static_cast<double>(from), static_cast<double>(f), gc, lc, mc, grass_level_bias(),
-                held ? " (some groups held at radius 40 until the next area load: their cell size would change; dense ring: full at next area load)" : "");
+        GrassWrite w;
+        foliage_write(*it, f, true, &w);
+        char dense[96] = "";
+        if (w.dense_to > 0) std::snprintf(dense, sizeof dense, ", dense ring radius %.0f -> %.0f", static_cast<double>(w.dense_from), static_cast<double>(w.dense_to));
+        else if (w.dense_kept && grass_dense(f) > 1.f) std::snprintf(dense, sizeof dense, ", dense ring: console until the next area load");
+        NXLOG_I("xc1de", "graphics: grass: %s: x%.2g -> x%.2g live: %d grid radius(es), %d fade distance(s), %d material fade end(s) changed, level bias %d%s%s",
+                it->name.c_str(), static_cast<double>(from), static_cast<double>(f), w.groups, w.layers, w.mats, grass_level_bias(), dense,
+                w.held ? " (some groups held at radius 40 until the next area load: their cell size would change; material ends: full at next area load)" : "");
         ++it;
     }
     if (changed) fol_counts();
@@ -1639,6 +1721,7 @@ inline bool probe_read8(uint64_t a, uint64_t *v) { return guest_read(a, v, 8); }
 struct GrassProbe {
     uint64_t x = 0, x0 = 0, samples = 0, empty = 0, walks = 0;
     int min_free = -1, max_free = -1;
+    uint64_t min_bytes = ~0ull, max_bytes = 0, min_largest = ~0ull;   // issue 0037: free bytes ([node+0x1c], u32) and the largest node
     std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
 };
 inline void grass_probe_tick(GrassProbe &p) {
@@ -1657,12 +1740,17 @@ inline void grass_probe_tick(GrassProbe &p) {
     if (!head) ++p.empty;
     if (p.samples % 100 == 1) {   // count the free nodes now and then
         int n = 0;
+        uint64_t bytes = 0, largest = 0;
         for (uint64_t b = head; b && n < 100000; ++n) {
-            if (b < p.x0 || b + 0x30 > p.x0 + kX0Size || !probe_read8(b + 0x28, &b)) { n = -1; break; }   // not the list it should be
+            uint32_t sz = 0;
+            if (b < p.x0 || b + 0x30 > p.x0 + kX0Size || !guest_read(b + 0x1c, &sz, 4) || !probe_read8(b + 0x28, &b)) { n = -1; break; }   // not the list it should be
+            bytes += sz, largest = (std::max)(largest, static_cast<uint64_t>(sz));
         }
         if (n >= 0) {
             p.min_free = p.min_free < 0 ? n : (std::min)(p.min_free, n);
             p.max_free = (std::max)(p.max_free, n);
+            p.min_bytes = (std::min)(p.min_bytes, bytes), p.max_bytes = (std::max)(p.max_bytes, bytes);
+            p.min_largest = (std::min)(p.min_largest, largest);
             ++p.walks;
         }
     }
@@ -1677,11 +1765,16 @@ inline void grass_probe_tick(GrassProbe &p) {
             for (float r : c.radius_now) radii += " " + std::to_string(static_cast<int>(r));
         }
     }
-    NXLOG_I("xc1de", "grass probe: X 0x%llx: pool empty in %llu of %llu samples, free nodes %d..%d (%llu counts); radii%s",
+    const bool counted = p.walks != 0;
+    NXLOG_I("xc1de", "grass probe: X 0x%llx: pool empty in %llu of %llu samples, free nodes %d..%d, free KiB %llu..%llu of 3584, "
+            "largest free node KiB >= %llu (%llu counts); radii%s",
             static_cast<unsigned long long>(p.x), static_cast<unsigned long long>(p.empty), static_cast<unsigned long long>(p.samples),
-            p.min_free, p.max_free, static_cast<unsigned long long>(p.walks), radii.empty() ? " (no chunk)" : radii.c_str());
+            p.min_free, p.max_free, static_cast<unsigned long long>(counted ? p.min_bytes >> 10 : 0),
+            static_cast<unsigned long long>(p.max_bytes >> 10), static_cast<unsigned long long>(counted ? p.min_largest >> 10 : 0),
+            static_cast<unsigned long long>(p.walks), radii.empty() ? " (no chunk)" : radii.c_str());
     p.samples = p.empty = p.walks = 0;
     p.min_free = p.max_free = -1;
+    p.min_bytes = p.min_largest = ~0ull, p.max_bytes = 0;
 }
 
 // Posts config changes for the game thread (the F1 page posts itself; this also catches config_set from the dev panel or a test
