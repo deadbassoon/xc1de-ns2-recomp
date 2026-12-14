@@ -2,7 +2,7 @@
 id: 0017
 title: A non-16:9 window or [xc1de] native_res turns off [upscale] render_quality
 type: bug
-status: fix-ready
+status: verifying
 severity: S3
 area: gfx
 found_in: dev@8f64d6b
@@ -103,3 +103,4 @@ None (`-Windowed` is a tool option of agent-run.ps1, in its param block).
 - 2026-12-14 02:08: status triaged -> in-progress; branch  -> feature/aspect-render-quality
 - 2026-12-14 02:20: fixed on feature/aspect-render-quality. XC1 DE on 2560x1080 confirmed first (pillarbox, no self-scaling). status -> fix-ready.
 - 2026-12-14 02:22: status in-progress -> fix-ready
+- 2026-12-14 02:24: status fix-ready -> verifying
