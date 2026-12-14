@@ -51,6 +51,87 @@ calls / span / hot-page count on the `mirror_capture time` line, a write-fault c
 Guards: poll <= 0.15 ms; save_pictures_0011 check; film_0027 + film_slots.py at present_ahead=1 render_scale=3; event_theater_0026
 at max multipliers; a 20-minute soak with 0 errors; unit tests for the hot/cold page set (fault moves a page, decay moves it back).
 
+### Design (xc1de-feature, 2026-12-14, before code)
+
+Scope: VAMM regions only (`Region::vamm`, the MapPhysicalMemory pools in the alias window, polled by `capture_poll`). Heap
+regions already work by protection and are not touched. Keys: `[memory] ww_hot_cold` (default 0, read once at start) and
+`[memory] ww_hot_polls` (default 120: polls without a write before a watched page is protected again; ~1 s at 120 fps).
+
+**A finding the brief did not name.** VAMM pages are write-*watched* rather than protected on purpose: "a protection change
+under a live GPU import of these pages hung the NVIDIA GPU once the CPU and GPU overlapped" (`kernel/svc_memory.cpp:812`).
+Heap pools are imported through a private view (another VA), so their protection changes never touch the imported PTEs;
+a VAMM pool is imported at its own address (`import_pool`, `viewed == false`). Rule of this design: **no page under a
+live host-pointer import ever changes protection.** Under `mirror_capture` most binds do not import (`need_import =
+false`), but write-backs (`mirror_capture_end` -> `pool_chunk`), first-use copies (`mirror_src`) and LIVE escapes do,
+chunk by chunk (32 MiB). How many armed pages lie under imports decides what the split can win on NVIDIA: that is the
+first diagnostic, measured before the split itself is written. If (nearly) every armed page is under an import, stop and
+report (the split cannot help without changing the import scheme).
+
+**Page states** (per page of a VAMM region; new bitmaps `cold`, `faulted`, `pin`; new `last_wr[page]` = the region's poll
+number when a write was last seen, and a per-region poll counter):
+| State | bits | protection | in the poll's spans |
+|---|---|---|---|
+| U unarmed | prot 0 | RW (or the guest's own) | no |
+| H watched (hot) | prot 1, cold 0 | RW, write-watched | yes |
+| C cold | prot 1, cold 1 | PAGE_READONLY (ours) | no |
+| pinned | pin 1 (with U or H, never C) | as U/H | as U/H |
+Invariants: cold implies prot; cold and pin never together; ww makes no VAMM page read-only except a C page; a write
+completed before a poll's query is reported by that poll.
+
+**Transitions**
+- arm (owner, exclusive lock): U -> H, ResetWriteWatch, `last_wr = now`. H, C stay (arm of a C page keeps it C).
+- poll (`capture_poll`, owner, exclusive): GetWriteWatch(RESET) over the coalesced spans of H pages only (today: of every
+  armed page); reported pages and `faulted` pages go to `out`, `faulted` cleared, `last_wr = now`.
+- decay (inside the poll, key on, every 8th poll, at most 64 runs per poll): H pages with `now - last_wr >= ww_hot_polls`,
+  not pinned, not under an OsWriteScope (`os_write_overlaps`, as `arm` does) -> VirtualProtect(READONLY) per run, **then**
+  GetWriteWatch(RESET) over the run (a write between the last query and the protect is reported in this poll), set `cold`.
+- write fault (VEH, any thread, shared lock): C -> H: clear `cold`, VirtualProtect(RW) (the previous protection must be
+  READONLY, else it is given back and the fault passes on, as `release_page` does), set `faulted`, `last_wr = now`. The page
+  stays armed and valid, as a write-watched write leaves it. Two threads faulting on one page: the existing `releasing`
+  count protocol of `release_page` (count up before the bit goes, wait while a release is in progress).
+- release (`before_os_write`, `forget`, `release_written`, the failed-query drop in `capture_poll` / `poll_write_watch`,
+  `region_destroy`): H or C -> U (prot, valid cleared, written set, as today); a C page is made RW first under the same
+  protocol, and a caller that finds another thread mid-unprotect waits for it (so a ReadFile never meets a read-only page).
+- import pin (render thread, `import_range` before vkGetMemoryHostPointerPropertiesEXT, only for imports of the pool's own
+  VA): every C page in the range -> H, `pin` set; a registry of pinned ranges (address, size) with one entry per import, so
+  overlapping chunk and span imports are counted. Unpin in `destroy_chunk` after vkFreeMemory: the range leaves the
+  registry and `pin` bits are recomputed from what is left. A region created later takes its pins from the registry.
+
+**Host write paths into VAMM pages** (each must leave no C page in the way)
+1. Guest code and host user-mode stores (HLE services' memcpy, testtools, driver user-mode code): fault -> VEH -> C -> H.
+   The VEH is registered first (`AddVectoredExceptionHandler(1, ...)`), as for heap pages today.
+2. Kernel-mode writes (they fail with ERROR_NOACCESS instead of faulting): `ReadFile` into guest buffers in
+   `fs_romfs.cpp:1340` and `fs_volume.cpp:55` hold an OsWriteScope already. **Gap found:** `fs_romfs.cpp:1465` (`read_rec`,
+   reached from the mods tail `read_tail` at :1590 and the ard record reads at :1487/:1498) ReadFiles into the guest's
+   buffer with no scope (also a gap for armed heap pages today): gets an OsWriteScope. Other ReadFile/ReadProcessMemory
+   calls (`amiibo.cpp`, `nvn_shaders.cpp`, `gfx_ns2.cpp:1171`, `tt_game.cpp:34`, `sampler.cpp`) write host buffers or only
+   read guest memory (reading a read-only page is fine). No recv/WSARecv/WriteProcessMemory into guest memory (grep).
+3. Mapping and protection changes: `memory.cpp` commit/decommit/protect hold OsWriteScope; `svc_memory.cpp` Map/Unmap-
+   PhysicalMemory call `forget` first (:821, :877): release -> U before the change.
+4. Writers that check the protection first: `core/cheats.cpp` `safe_write` (VirtualQuery, refuses a read-only page; the
+   same gap for heap pages today): calls `before_os_write` on the target first.
+5. GPU writes (write-back copies into the pool import, query results): DMA through the import, no fault; those pages are
+   pinned, so never C and never re-protected under the import.
+
+**mirror_capture ordering (0011, `gfx/nvn/nvn_capture_order.h`)** The rules assume (a) `capture_poll` at the submit returns
+every armed page whose CPU write completed before the poll, (b) reported pages stay armed and valid, (c) `cap->done`
+is read before the poll. The split keeps all three: H pages get the same GetWriteWatch(RESET); a C page cannot be written
+without a fault, the faulting thread holds the shared lock (a running poll holds it exclusive) and sets `faulted` before
+the write retries, so a write completed before the poll is in `faulted` and reported; decay protects before its last
+query of the run. A page reported through `faulted` whose retried store lands just after the poll is copied with its old
+bytes and reported again by the next poll (its watch bit is set by the store): the same as a write that races a poll
+today. The fault does not invalidate or disarm, so `copied_at`/`cpu_wr_at` stamps, the in-flight exclusions and the
+write-back list see exactly what they see now. The take/begin split (`mirror_capture_take` on the game thread,
+`mirror_capture_begin` on the render thread) is unchanged.
+
+**Steps**: (1) diagnostics on the `mirror_capture time` line, key off: GetWriteWatch calls and MiB scanned per poll,
+armed pages, pages returned per poll, distinct pages written in the last `ww_hot_polls` polls (the would-be hot set),
+armed pages under imports; with the key on also H/C counts, cold write faults/s, pages decayed/s, protect calls/s;
+one perf_rotate run, decide. (2) the states above behind the key + unit tests (real write-watched reservation in the
+alias window: decay protects after the window; a write faults, the page is H and reported; ReadFile into a C page with
+OsWriteScope works; a pin unprotects and blocks decay; destroy unprotects; a write between the last poll and the decay is
+reported). (3) perf_rotate key on vs off, then the rendering guards above.
+
 ## Regression check
 Unit tests for the page-set rules plus the poll time before/after and the rendering checks above, all with the key on.
 
