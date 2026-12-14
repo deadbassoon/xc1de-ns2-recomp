@@ -1559,6 +1559,19 @@ void gate_watch_poll() {   // game thread, mirror_capture_take
         w.have = true;
     }
 }
+// mirror_destroy, under g_cap_mu (gate_watch_poll runs under it too): stop watching gates in a pool that is going away, so the
+// poll never reads freed or unmapped guest memory.
+void gate_watch_forget(const uint8_t* base, uint64_t size) {
+    if (!base || !size) return;
+    for (GateWatch& w : g_gate_watch) {
+        const uint8_t* h = w.host.load(std::memory_order_acquire);
+        if (!h || h < base || h >= base + size) continue;
+        w.host.store(nullptr, std::memory_order_release);
+        w.addr.store(0, std::memory_order_relaxed);
+        w.last_ser.store(0, std::memory_order_relaxed);
+        w.have = false;
+    }
+}
 }  // namespace
 
 void mirror_gfx_write_probe(uint64_t gpu_address, uint64_t size, const char* hash, bool written_back, const uint8_t* host) {
@@ -2294,6 +2307,7 @@ void mirror_destroy(PoolGpu* p) {
     out_unregister(m);
     std::unique_lock<std::mutex> cap_lk(g_cap_mu);
     g_mirrors.erase(std::remove(g_mirrors.begin(), g_mirrors.end(), m), g_mirrors.end());
+    gate_watch_forget(p->base, p->size);   // [nvn] trace_gfx_wb
     if (m->ww) mem::ww::region_destroy(m->ww);
     m->ww = nullptr;
     cap_lk.unlock();
