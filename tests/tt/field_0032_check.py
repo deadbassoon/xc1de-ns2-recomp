@@ -1,0 +1,70 @@
+# Issue 0032 regression check for tests/tt/field_0032.tt: grass distance applied live, by the game thread, safe across an area change.
+#   py -3 tests/tt/field_0032_check.py <run dir>      (the agent-run folder: nxrt.log, shots\)
+# PASS when the log shows:
+#   - the Colony 9 foliage chunk (/seamwork/mpfmap/ma0101/bin) loaded at x4 (the setting was raised on the title screen),
+#   - it rewritten live at both later changes (`x4 -> x1 live`, `x1 -> x4 live`, N grid radius(es) > 0),
+#   - the title map's chunk (ma0000) dropped by its map (teardown or stream-out) before it could be written stale: no line says a
+#     chunk was found changed, and ma0000 is not written live after Colony 9's chunk is loaded,
+#   - every live write logged on the thread that bound the chunks (the map's update on the game thread: a guest thread), never on a
+#     host thread such as the old watcher (issue 0032 finding 6b; run 20261213-135647 crashed writing ma0000's freed buffer from it).
+# The shots are reported, not judged: the camera does not come back to exactly the same view after the turn.
+# Exit code 0 pass, 1 fail, 2 no log.
+import os, re, sys
+import numpy as np
+from PIL import Image
+
+BANDS = (520, 560, 600, 640)
+PREFIX = re.compile(r'^\[\s*[\d.]+ \w t\d+ (\S+)\]')
+
+def density(path):
+    im = Image.open(path).convert('L')
+    if im.size != (1920, 1080): im = im.resize((1920, 1080), Image.BILINEAR)
+    a = np.asarray(im, dtype=np.float32)
+    dx = np.abs(np.diff(a[:, 560:1580], axis=1))
+    return {y: float(dx[y:y + 40].mean()) for y in BANDS}
+
+def main():
+    run = sys.argv[1] if len(sys.argv) > 1 else '.'
+    for n in ('x4_load', 'x1_live', 'x4_live'):
+        p = os.path.join(run, 'shots', n + '.png')
+        if os.path.exists(p):
+            v = density(p)
+            print('%-10s ' % n + '  '.join('y%d %.2f' % (y, v[y]) for y in BANDS))
+    log = os.path.join(run, 'nxrt.log')
+    if not os.path.exists(log):
+        print('field_0032: no nxrt.log'); return 2
+    want, seen, fails = None, {}, []
+    bind_threads, live_threads = set(), set()
+    c9_loaded = None
+    t0_dropped = False
+    for line in open(log, encoding='utf-8', errors='replace'):
+        m = PREFIX.match(line)
+        thread = m.group(1) if m else '?'
+        m = re.search(r'script: config \[xc1de\] grass_distance = (\S+)', line)
+        if m: want = m.group(1)
+        if re.search(r'grass: /seamwork/mpfmap/\S+ at 0x\w+ loaded by map', line): bind_threads.add(thread)
+        if re.search(r'grass: /seamwork/mpfmap/ma0000/bin at 0x\w+ (dropped at teardown|streamed out)', line): t0_dropped = True
+        if 'is no longer loaded' in line or 'its values changed' in line: fails.append('stale chunk seen: ' + line.strip()[:160])
+        m = re.search(r'grass: /seamwork/mpfmap/ma0101/bin: x(\S+): (\d+) of', line)
+        if m: c9_loaded = m.group(1)
+        m = re.search(r'grass: /seamwork/mpfmap/(\w+)/bin: x(\S+) -> x(\S+) live: (\d+) grid radius', line)
+        if m:
+            live_threads.add(thread)
+            if m.group(1) == 'ma0000' and c9_loaded is not None: fails.append('ma0000 written after Colony 9 loaded: ' + line.strip()[:160])
+            if m.group(1) == 'ma0101' and want and m.group(3) == want and int(m.group(4)) > 0: seen[m.group(2) + '->' + want] = line.strip()[:160]
+            if m.group(1) == 'ma0000': print('title live: ' + line.strip()[:160])
+    print('Colony 9 loaded at: x%s' % c9_loaded)
+    for k in ('4->1', '1->4'): print('live x%s: %s' % (k, seen.get(k, 'not seen')))
+    print('bind thread(s): %s, live write thread(s): %s, ma0000 dropped: %s' % (sorted(bind_threads), sorted(live_threads), t0_dropped))
+    if c9_loaded != '4': fails.append('Colony 9 not loaded at x4')
+    for k in ('4->1', '1->4'):
+        if k not in seen: fails.append('live x%s not seen' % k)
+    if not t0_dropped: fails.append('ma0000 record not dropped by its map')
+    if not bind_threads or not live_threads <= bind_threads or not all(t.startswith('guest-') for t in live_threads):
+        fails.append('live writes not (only) on the game thread that bound the chunks')
+    for f in fails: print('  ' + f)
+    print('field_0032: %s' % ('PASS' if not fails else 'FAIL'))
+    return 0 if not fails else 1
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -655,6 +655,14 @@ bool parse_stmt(const std::string& body, const std::vector<std::string>& t, cons
         return true;
     }
 
+    if (kw == "@config") {
+        if (n < 3) return usage(msg, "@config <section> <key> [<value...>]");
+        Step s = make(StepKind::Config);
+        s.text = rest_after_first_word(body);
+        out.push_back(s);
+        return true;
+    }
+
     if (kw == "@timeout") {
         if (n != 2) return usage(msg, "@timeout <n>");
         Step s = make(StepKind::Timeout);
