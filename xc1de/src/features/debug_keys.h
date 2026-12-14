@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The hotkeys of XC1 DE NS2 (features/debug_keys.cpp): F12, F4, F9 / Ctrl+F11.
+// The hotkeys of XC1 DE NS2 (features/debug_keys.cpp): F12, F9 / Ctrl+F11.
 #pragma once
 
 namespace nxrt::gfx { class Renderer; }
