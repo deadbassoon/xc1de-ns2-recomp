@@ -26,7 +26,8 @@ def density(path):
 
 def main():
     run = sys.argv[1] if len(sys.argv) > 1 else '.'
-    for n in ('x4_load', 'x1_live', 'x4_live'):
+    F = sys.argv[2] if len(sys.argv) > 2 else '4'   # the raised factor (issue 0039: field_0039.tt uses 8)
+    for n in ('x%s_load' % F, 'x1_live', 'x%s_live' % F):
         p = os.path.join(run, 'shots', n + '.png')
         if os.path.exists(p):
             v = density(p)
@@ -60,14 +61,14 @@ def main():
             if m.group(1) == 'ma0101' and mm: mat_live[m.group(2) + '->' + m.group(3)] = int(mm.group(1))
             if m.group(1) == 'ma0000': print('title live: ' + line.strip()[:160])
     print('Colony 9 loaded at: x%s' % c9_loaded)
-    for k in ('4->1', '1->4'): print('live x%s: %s' % (k, seen.get(k, 'not seen')))
+    for k in (F + '->1', '1->' + F): print('live x%s: %s' % (k, seen.get(k, 'not seen')))
     print('bind thread(s): %s, live write thread(s): %s, ma0000 dropped: %s' % (sorted(bind_threads), sorted(live_threads), t0_dropped))
     print('material fade ends: raised at load %d, changed live %s' % (mat_load, mat_live))
     if mat_load < 6: fails.append('Colony 9 load line: %d material fade ends raised (want 6)' % mat_load)
-    for k in ('4->1', '1->4'):
+    for k in (F + '->1', '1->' + F):
         if mat_live.get(k, 0) < 1: fails.append('live x%s moved no material fade end' % k)
-    if c9_loaded != '4': fails.append('Colony 9 not loaded at x4')
-    for k in ('4->1', '1->4'):
+    if c9_loaded != F: fails.append('Colony 9 not loaded at x' + F)
+    for k in (F + '->1', '1->' + F):
         if k not in seen: fails.append('live x%s not seen' % k)
     if not t0_dropped: fails.append('ma0000 record not dropped by its map')
     if not bind_threads or not live_threads <= bind_threads or not all(t.startswith('guest-') for t in live_threads):
