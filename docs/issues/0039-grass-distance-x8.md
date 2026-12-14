@@ -2,7 +2,7 @@
 id: 0039
 title: Grass distance x8
 type: feature
-status: in-progress
+status: fix-ready
 severity: S4
 area: gfx
 found_in: dev@ec43153
@@ -37,26 +37,21 @@ radii cap at kGrassGridMax (300) and material ends at max(end, 300) in gfx_ns2.c
 ## Evidence
 
 ## Root cause
-<!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+x8 was only blocked by policy: grass_setting clamped to 4 and grass_radius capped group radii at 300 (the largest radius the game itself draws; cell work grows with radius^2). Nothing structural stops x8: the fade distances and material ends scale freely, the 2 MiB effect arena (16x the game's) holds x8 on Colony 9 (no "fx arena full"), 0 errors.
 
 ## Fix
-Next: fix (xc1de-feature), feasibility first. Find what x8 hits: the grid/material caps (why 300), the grass cell pool
-(grass_probe: free nodes 2 at x1, 8..66 at x4 live), the effect arena (issue 0026 rule: raises wait for enlarged()), the
-radius-40 cell switch, GPU and CPU cost. Measure x4 vs x8 with tests/tt/perf_rotate_grass.tt (and, once 0038 has a Tephra Cave
-fixture, there too). If x8 is safe: add it (F1/dev panel value list, keys docs, launcher if listed) with the caps raised only as
-far as needed; if not, write down what limits it and stop. Coordinate: 0038 investigates Tephra Cave stalls in parallel; do not
-investigate those here.
+gfx_ns2.cpp: setting clamp 1..8; new grass_grid_cap(f) = 300 * max(1, f/4) (x8: 600) used by grass_radius; F1/dev option list gains 6x and 8x (kDistValues); keys.tsv/key-docs.tsv updated. Not touched: kGfxVerified and the launcher list (main session). Launcher select values (launcher/src/pages/settings.js) not extended here: main session handles the listing.
 
 ## Regression check
-<!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
-golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+tests/tt/grass_x8_check.py <run dir>: PASS when ma0101 loads at x8 with all radii raised and no arena overflow. Before (clamp to 4, the log says x4): run 20261213-235115 (settings xc1de.fps=120 (-Set), xc1de.grass_distance=4 (-Set), rest ini) exits 1. After: run 20261213-235417 (xc1de.grass_distance=8 (-Set)) exits 0, agent-run PASS, 18666 frames, 0 errors. Both: F:\Games\XB\work\sandbox\grass-x8\runs\. Script perf_rotate_grass.tt, save film-0027.
+Perf (reference.ini + fps=120, Colony 9 grass field turn): x4 measured turns 111.0 / 111.8 fps (1% low 57 / 33, warm-up 109); x8 98.1 / 102.0 fps (1% low 23-26, warm-up 101.8): about 8-10% lower mean, lows similar to the long hitches (~70 ms present stalls) seen in both. Single runs each. Not measured: x8 in Gaur Plain (r0 120 -> 600, 4x the cells of x4), Tephra Cave.
 
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+None (grass_probe pre-exists).
 
 ## Verify steps
-<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. F1 > Grass distance: pick 8x (also 6x); look across a grass field (Colony 9 outskirts / Gaur Plain).
+2. Grass reaches visibly farther than 4x; frame rate drops only slightly; no crash. In big grass fields (Gaur Plain) check for slowdown and say so if it is bad.
 
 ## History
 - 2026-12-13 23:48: new

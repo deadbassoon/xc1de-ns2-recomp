@@ -964,9 +964,9 @@ inline constexpr const char *kFullValues[] = {"console", "full"};
 inline constexpr const char *kFullZh[] = {"主机原版 (半分辨率)", "全分辨率"};
 inline constexpr const char *kFullEn[] = {"Console (half resolution)", "Full resolution"};
 inline constexpr const char *kOffValues[] = {"console", "off"};
-inline constexpr const char *kDistValues[] = {"1", "1.5", "2", "3", "4"};
-inline constexpr const char *kDistZh[] = {"主机原版", "1.5 倍", "2 倍", "3 倍", "4 倍"};
-inline constexpr const char *kDistEn[] = {"Console", "1.5x", "2x", "3x", "4x"};
+inline constexpr const char *kDistValues[] = {"1", "1.5", "2", "3", "4", "6", "8"};
+inline constexpr const char *kDistZh[] = {"主机原版", "1.5 倍", "2 倍", "3 倍", "4 倍", "6 倍", "8 倍"};
+inline constexpr const char *kDistEn[] = {"Console", "1.5x", "2x", "3x", "4x", "6x", "8x"};
 inline constexpr const char *kOffZh[] = {"开启 (主机原版)", "关闭"};
 inline constexpr const char *kOffEn[] = {"On (console)", "Off"};
 
@@ -1002,7 +1002,7 @@ inline constexpr nxrt::play::GameOption kGfxOptions[] = {
      "Grass tufts, flowers and small scattered rocks are placed further from the camera. The difference is in the sparse tufts in "
      "the middle distance; the grass near you stays the same, and 4x shows it most. Higher costs GPU time, most in grassy areas. "
      "Applies live: move or turn the camera and the grass fills out to the new distance.",
-     kDistValues, kDistZh, kDistEn, 5, true},
+     kDistValues, kDistZh, kDistEn, 7, true},
     {"xc1_cloud_shadows", "xc1de", "cloud_shadows", "云影", "Cloud shadows", "地面上移动的云影。重启后生效。",
      "Moving cloud shadows on the ground. Takes effect after a restart.", kOffValues, kOffZh, kOffEn, 2, false},
 };
@@ -1098,7 +1098,7 @@ inline void arm_live(uint64_t main_base) {
 //   Every way into an unload goes through those five slots (no direct calls to them, but the deleting destructor's to slot 0), and
 //   the callback is reached through its table only: fn_register wraps them like fx_arena.cpp's draw thunk (no hook site, no re-lift).
 //   The F1 page and the watcher only post the wanted factor (g_grass_want + g_grass_gen); g_fol_mu is never held across game code.
-//   [xc1de] grass_distance = 1 .. 4  how far grass, flowers and scattered rocks are drawn
+//   [xc1de] grass_distance = 1 .. 8  how far grass, flowers and scattered rocks are drawn
 // (draw_distance and lod_distance, the prop LOD tables of /seamwork/inst/out/*.te, were removed in issue 0032: no visible effect, the
 // far scenery is terrain and map models they did not reach.)
 constexpr uint64_t kChunkInflate = 0x982c40, kChunkZstd = 0x982de0;
@@ -1115,7 +1115,7 @@ inline const nxrt::ConfigValue<std::string> g_grass_cfg{"xc1de", "grass_distance
 inline const nxrt::DebugFlag g_grass_probe{"xc1de", "grass_probe"};   // issue 0032: the grass cell pool, once a second (debug mode)
 inline const nxrt::DebugFlag g_grass_trace{"xc1de", "grass_trace"};   // issue 0032: the thread and M of each wrapped slot, once
 
-// [xc1de] grass_distance as a factor, 1 .. 4 (1 also for empty / console / not a number).
+// [xc1de] grass_distance as a factor, 1 .. 8 (1 also for empty / console / not a number).
 inline float grass_setting() {
     const std::string v = trim_copy(g_grass_cfg.get());
     if (v.empty() || iequal(v, "console")) return 1.f;
@@ -1128,7 +1128,7 @@ inline float grass_setting() {
         }
         return 1.f;
     }
-    return static_cast<float>(std::clamp(d, 1.0, 4.0));
+    return static_cast<float>(std::clamp(d, 1.0, 8.0));
 }
 
 // The factor grass may have now: more grass overflows the game's own effect arena (issue 0026: a crash in the effect renderer), so
@@ -1208,7 +1208,9 @@ inline bool foliage_layout(const uint8_t *d, uint64_t n, FoliageLayout *out) {
     return true;
 }
 inline float grass_layer(float v0, float f) { return v0 >= 2.f ? v0 * f : v0; }
-inline float grass_radius(float r0, float f) { return r0 >= 2.f ? (std::min)(r0 * f, (std::max)(r0, kGrassGridMax)) : r0; }
+// The grid cap (issue 0039): 300 up to x4 (the largest the game draws), then in proportion to the factor (x8: 600).
+inline float grass_grid_cap(float f) { return kGrassGridMax * (std::max)(1.f, f * 0.25f); }
+inline float grass_radius(float r0, float f) { return r0 >= 2.f ? (std::min)(r0 * f, (std::max)(r0, grass_grid_cap(f))) : r0; }
 
 // A material's fade end (issue 0037): scaled like a radius; a (0, 0) record means the game's 7000/8000 default and is left alone.
 inline float grass_mat_end(float s0, float e0, float f) { return (s0 > 0 || e0 > 0) ? grass_radius(e0, f) : e0; }
