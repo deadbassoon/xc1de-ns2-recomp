@@ -28,7 +28,9 @@ namespace xc1de::prompts {
 
 namespace detail {
 
-inline std::thread g_thread;   // the watcher; joined by shutdown()
+// The watcher; joined by shutdown(). Never destroyed: ExitProcess can skip shutdown, and a joinable thread must not be destroyed in DLL detach.
+inline std::thread &g_thread = *new std::thread;
+inline std::atomic<int> g_pad_kind{-1};   // nxrt::input::PadKind of the pad in use (note_pad_kind), -1 none
 inline std::atomic<bool> g_stop{false};   // set by xc1de::prompts::shutdown(): the watcher thread leaves its loop
 
 constexpr const char *kTag = "xc1de.prompts";
@@ -372,14 +374,12 @@ inline Style resolve_style(const nxrt::play::LivePadConfig &pcfg) {
         case 3: return kStyleSwitch;  // Keyboard: keep Switch face icons on atlas
         default: break;               // Auto (4)
     }
-    // Auto: match the first connected gamepad (PlayStation -> PlayStation, Switch -> Switch, Xbox/Other -> Xbox).
-    nxrt::input::GamepadInfo info[8];
-    const size_t n = nxrt::input::gamepad_list(info, 8);
-    for (size_t i = 0; i < n; ++i) {
-        const nxrt::input::PadKind k = info[i].kind;
-        if (k == nxrt::input::PadKind::PlayStation) return kStylePlayStation;
-        if (k == nxrt::input::PadKind::Switch) return kStyleSwitch;
-        if (k == nxrt::input::PadKind::Xbox || k == nxrt::input::PadKind::Other) return kStyleXbox;
+    // Auto: match the pad in use (PlayStation -> PlayStation, Switch -> Switch, Xbox/Other -> Xbox); no pad -> Switch.
+    switch (g_pad_kind.load(std::memory_order_relaxed)) {
+        case static_cast<int>(nxrt::input::PadKind::PlayStation): return kStylePlayStation;
+        case static_cast<int>(nxrt::input::PadKind::Switch): return kStyleSwitch;
+        case -1: break;
+        default: return kStyleXbox;
     }
     return kStyleSwitch;
 }
@@ -391,14 +391,6 @@ inline bool confirm_swap(const nxrt::play::LivePadConfig &pcfg) {
     if (pcfg.prompt_style == 0) return false;
     if (pcfg.prompt_style == 1 || pcfg.prompt_style == 2 || pcfg.prompt_style == 3) return true;
     return resolve_style(pcfg) != kStyleSwitch;
-}
-
-// The same for one pad (features/input.cpp decides per pad): in Auto the pad's own kind says, a Switch pad keeps the console's diamond.
-inline bool confirm_swap_for(const nxrt::play::LivePadConfig &pcfg, nxrt::input::PadKind kind) {
-    if (pcfg.prompt_confirm != 0) return false;
-    if (pcfg.prompt_style == 0) return false;
-    if (pcfg.prompt_style == 1 || pcfg.prompt_style == 2 || pcfg.prompt_style == 3) return true;
-    return kind != nxrt::input::PadKind::Switch;
 }
 
 inline const char *style_name(Style s) {

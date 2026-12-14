@@ -54,13 +54,13 @@ tt or log check that the icon patch arms (log lines from upstream's code). Verif
 menus and prompts, confirm button follows [prompts] confirm.
 
 ## Upstream bugs found
-Found in review of the port; all are in origin/main 0dd8e91 (not reported yet). Fixed here (commit after 13a408c):
-1. `xc1de/src/xc1de_prompts_live.h:377` resolve_style passes the loop index to `gamepad_kind_of()`, which takes an SDL instance id: Auto always resolved to Xbox. Now `gamepad_list()` and `info[i].kind`.
-2. `xc1de/src/xc1de_boot.cpp:800` swap_confirm_active() is decided once (first pad) and applied to every pad. Now per pad from its own kind (`prompts::swap_confirm_for`, features/input.cpp).
-3. (port, not upstream) boot.cpp: the detached watcher was never stopped. Now joinable, `prompts::shutdown()` joins it before the runtime shuts down.
-4. `xc1de/src/xc1de_prompts_live.h:673` (tracked list, only `fails >= 3` drops a copy): copies stay tracked after the game frees them. Now `nxrt::gfx::texture_exists()` is checked on each scan, before any write.
-5. `third_party/fefw-recomp/runtime/src/gfx/nvn/nvn_tex_patch.cpp:525` texture_write_bc7_mip_blocks `break`s on a short buffer and returns true. Now ok = false (MODIFICATIONS.md).
-Proof: build-dll ok, check.ps1 ok, smoke -UserIni PASS 0 errors (F:\Games\XB\work\sandbox\upstream-icons\runs\20261214-004705), icons still patched. tex_patch unit tests not run (test file untouched).
+Found in review of the port; 1, 2, 4, 5 are in origin/main 0dd8e91 (not reported yet). All fixed here:
+1. `xc1de/src/xc1de_prompts_live.h:377` resolve_style passes the loop index to `gamepad_kind_of()`, which takes an SDL instance id: Auto always resolved to Xbox. Now Auto follows the pad in use (`prompts::note_pad_kind`, fed by features/input.cpp).
+2. `xc1de/src/xc1de_boot.cpp:800` swap_confirm_active() looked at the first listed pad only. Now icons and face mapping share one answer: the pad that last sent input, else the first listed non-synthetic/virtual pad, else Xbox (features/input.cpp; the per-pad latches of 51d81ae are gone).
+3. (port) the detached watcher was never stopped. Now `prompts::shutdown()` joins it; the thread object is a never-destroyed `*new std::thread` (runtime pattern, nvn_pipeline.cpp) so a missed shutdown cannot terminate in DLL detach.
+4. `xc1de/src/xc1de_prompts_live.h:673`: freed copies stayed tracked. Now `nxrt::gfx::texture_exists()` on each scan.
+5. `third_party/fefw-recomp/runtime/src/gfx/nvn/nvn_tex_patch.cpp:525` texture_write_bc7_mip_blocks `break`s on a short buffer and returned true; now false (MODIFICATIONS.md). `texture_put_bc7_blocks` (:178) is left as it was.
+Proof: build-dll ok, check.ps1 ok, smoke -UserIni PASS (see History).
 
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
@@ -81,3 +81,4 @@ None.
 - 2026-12-14 00:38: new
 - 2026-12-14 00:38: status triaged -> in-progress; branch  -> feature/upstream-icons
 - 2026-12-14 00:42: status in-progress -> fix-ready
+- 2026-12-14: review round 2 (51d81ae..): one pad answer for icons and mapping, put_bc7 revert, never-destroyed thread; smoke PASS runs\20261214-005333 (-UserIni, Auto -> PlayStation on the attached pad)

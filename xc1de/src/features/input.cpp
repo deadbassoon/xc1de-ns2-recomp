@@ -431,6 +431,7 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
     uint64_t pb = 0;
     uint32_t raw_buttons = 0;   // the SDL button mask as the pads report it (XC1DE_PAD_DEBUG)
     uint32_t raw_unmapped = 0;  // the device's own mask, before SDL's gamepad mapping
+    if (!nxrt::input::gamepad_count()) xc1de::prompts::note_pad_kind(-1);
     if (nxrt::input::gamepad_count()) {
         // SDL hands a pad that went away and came back a NEW instance id (a power-save drop, a Bluetooth hiccup, the
         // window losing the foreground and getting it again: the log shows "gamepad 3 added ... removed ... gamepad 4
@@ -444,8 +445,15 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
         // (HANDOVER 40.43). Merging also survives SDL handing a re-attached pad a new instance id.
         static bool prev_south = false, prev_east = false;
         static bool south_swap_latch = false, east_swap_latch = false;
+        // The one pad the icons and the face mapping follow: the pad that last sent input (a button or a stick well off centre; the
+        // silent "XBOX Synthetic Gamepad" never does), else the first listed pad that is not a synthetic or virtual one, else Xbox.
+        static int last_active_kind = -1;
+        int pad_kind = last_active_kind;
+        for (size_t i = 0; pad_kind < 0 && i < n; ++i)
+            if (!std::strstr(list[i].name, "ynthetic") && !std::strstr(list[i].name, "irtual")) pad_kind = static_cast<int>(list[i].kind);
+        xc1de::prompts::note_pad_kind(pad_kind < 0 ? static_cast<int>(nxrt::input::PadKind::Xbox) : pad_kind);
+        const bool confirm_swap = xc1de::prompts::swap_confirm_active();
         bool any_south = false, any_east = false;
-        bool south_want_swap = false, east_want_swap = false;   // per pad: a Switch pad keeps the diamond next to an Xbox one
         for (size_t i = 0; i < n; ++i) {
             nxrt::platform::GamepadRaw raw;
             if (!nxrt::platform::gamepad_poll(list[i].id, &raw)) continue;
@@ -457,16 +465,18 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
             const bool raw_mode = (m == 0 && raw.raw_buttons != 0);
             raw_buttons |= raw_mode ? raw.raw_buttons : m;
             raw_unmapped |= raw.raw_buttons;
+            if (m || raw.raw_buttons || std::abs(raw.axes[0]) > 12000 || std::abs(raw.axes[1]) > 12000 || std::abs(raw.axes[2]) > 12000 || std::abs(raw.axes[3]) > 12000)
+                last_active_kind = static_cast<int>(list[i].kind);
             auto has = [&](int bit) { return (m >> bit) & 1u; };
             auto hasr = [&](int bit) { return (raw.raw_buttons >> bit) & 1u; };
-            // Face mapping, the same answer the button icons use (xc1de::prompts::swap_confirm_for, per pad):
+            // Face mapping, the same answer the button icons use (xc1de::prompts::swap_confirm_active):
             // - Xbox/PlayStation with [prompts] confirm = south (the default): South=A (confirm), East=B (cancel), West=X, North=Y.
             // - [prompts] confirm = east, or a Switch pad / Switch style: the console's diamond (East=A, South=B, North=X, West=Y).
             // Per-button rising-edge latch prevents accidental misfire while the setting changes with a button held.
-            const bool legacy_label_fallback = xc1de::prompts::swap_confirm_for(list[i].kind);
+            const bool legacy_label_fallback = confirm_swap;
             auto map_face = [&](bool south, bool east, bool west, bool north) {
-                if (south) { any_south = true; south_want_swap = legacy_label_fallback; }
-                if (east)  { any_east = true; east_want_swap = legacy_label_fallback; }
+                if (south) any_south = true;
+                if (east)  any_east = true;
                 if (west)  pb |= btn(legacy_label_fallback ? kBtnX : kBtnY);
                 if (north) pb |= btn(legacy_label_fallback ? kBtnY : kBtnX);
             };
@@ -504,11 +514,11 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
             { const int v = -raw.axes[3]; if (v * v > pry * pry) pry = v; }
         }
         if (any_south) {
-            if (!prev_south) south_swap_latch = south_want_swap;
+            if (!prev_south) south_swap_latch = confirm_swap;
             pb |= btn(south_swap_latch ? kBtnA : kBtnB);
         }
         if (any_east) {
-            if (!prev_east) east_swap_latch = east_want_swap;
+            if (!prev_east) east_swap_latch = confirm_swap;
             pb |= btn(east_swap_latch ? kBtnB : kBtnA);
         }
         prev_south = any_south;
