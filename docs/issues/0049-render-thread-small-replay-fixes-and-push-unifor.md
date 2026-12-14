@@ -2,11 +2,11 @@
 id: 0049
 title: Render thread: small replay fixes and push_uniforms / ubo_only_rebind by default (0047 items 2, 3)
 type: feature
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@55194a0
-branch:
+branch: feature/replay-small-fixes
 plan:
 reports: []
 soak:
@@ -65,3 +65,4 @@ The unit test above (before: fails to build / differs; after: equal) plus the rs
 - 2026-12-14 14:18: new
 - 2026-12-14 (main session): filed from 0047 at the user's request (items 2 + 3); next: fix (xc1de-feature, Sonnet).
 - 2026-12-14 14:18: status new -> triaged
+- 2026-12-14 14:19: status triaged -> in-progress; branch  -> feature/replay-small-fixes
