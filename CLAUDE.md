@@ -38,6 +38,9 @@ Read this first, then the doc for the task at hand. Keep this file short; detail
 | `issue.ps1 new/list/show/set/index/queue/ingest` | the issue tracker |
 | `tools/ci/check.ps1` | conventions check: run before every merge into dev |
 
+Python is `py -3`: `python` here is the Microsoft Store stub, which prints a line and changes nothing (an edit script
+run through it silently does not apply; issues 0036, 0045). Check that an edit landed (`git diff --stat`) before building.
+
 Launcher: `cd launcher; $env:RUSTUP_TOOLCHAIN='1.100.1'; npm ci; npm run tauri build -- --no-bundle` (the default
 1.69 toolchain cannot read the lockfile). Replace `F:\Games\XB\xc1de-launcher.exe` only while the launcher is closed.
 Runtime unit tests: `third_party/fefw-recomp/runtime/README.md`.
