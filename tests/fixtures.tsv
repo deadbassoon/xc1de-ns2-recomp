@@ -4,7 +4,9 @@
 # Which tests use a fixture is not stored here: `fixture.ps1 list` finds the `-Save <name>` references.
 # Gaps (places no fixture reaches yet, the user has to save there): Gaur Plain, a waterfall (0011 mist), a daytime Colony 9 plaza.
 name	kind	source	map	area	time	progress	purpose	captured
+colony9-commercial-1022	slot	bfsgame01 (saved 2026-12-09 23:17)	ma0101	商業区 (Colony 9 commercial district)	10:22 day	chapter 3, Lv 12-20 party	slot-1 layout check (fixture_slot1.tt); Colony 9 commercial district (ma0101) 10:22, party Shulk+Reyn+Dunban in an encounter-ready scene; daytime perf_rotate candidate	2026-12-14
+colony9-slot02	slot	bfsgame02 (saved 2026-12-14 09:41)				chapter 4, Lv 16 Shulk+Reyn, playtime 17:54	second single slot for compose; contents not catalogued (user's slot 02 of 2026-12-14)	2026-12-14
+compose-2slots	composed	colony9-commercial-1022 + colony9-slot02					compose test: 2 load-menu entries	2026-12-14
 field-0022	whole	copy of the user save folder	ma0101	Colony 9			0022 / 0035 / 0024 field checks (copy of the saves of 2026-12-13)	2026-12-14
 film-0027	whole	copy of the user save folder	ma0101	Colony 9, commercial district; slot 2 = Colony 9 outskirts	night (slot 1), 13:01 (slot 2)	chapter 3	perf_rotate, film 0027, field 0032/0039 (load menu: newest slot first)	2026-12-14
-colony9-commercial-1022	slot	bfsgame01 (saved 2026-12-09 23:17)	ma0101	商業区 (Colony 9 commercial district)	10:22 day	chapter 3, Lv 12-20 party	slot-1 layout check (fixture_slot1.tt); Colony 9 commercial district (ma0101) 10:22, party Shulk+Reyn+Dunban in an encounter-ready scene; daytime perf_rotate candidate	2026-12-14
 tephra-0038	whole	copy of the user save folder	ma0101	Colony 9 (newest slot loads Colony 9; Tephra cave is not in it)			0038 perf_rotate	2026-12-14
