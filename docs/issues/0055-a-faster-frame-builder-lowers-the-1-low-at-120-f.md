@@ -2,11 +2,11 @@
 id: 0055
 title: A faster frame builder lowers the 1% low at 120 fps (guest waits rise)
 type: bug
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@55194a0
-branch:
+branch: feature/render-pacing
 plan:
 reports: []
 soak:
@@ -198,3 +198,4 @@ intervals, zones per frame, present.end sequences).
 - 2026-12-14 15:58 (xc1de-investigator): cause found. 8 runs in sandbox builder-pacing (off/on at fps 120 traced, present_ahead 0, fps 100, render_place 3): the unplaced render thread (frequency CCD) slows when the builder leads, and a 116 cap on 120 Hz fifo turns each miss into a cascade; render_place=3 gives on 116/98 with no frame over 11 ms. Fix proposed (default placement, then limiter floor at the refresh period); next: xc1de-feature.
 - 2026-12-14 15:57: status in-progress -> triaged; branch feature/builder-pacing -> 
 - 2026-12-14 (main session): findings taken to dev from feature/builder-pacing (an investigation branch carrying the unreviewed 0050 code; not merged). Fix goes on feature/render-pacing from dev; reproducer on dev: sched.host_cpus=fff (0047 hcfff) or present_ahead/fps 120 perf_rotate; 0050 reruns its key on/off after this lands.
+- 2026-12-14 15:57: status triaged -> in-progress; branch  -> feature/render-pacing
