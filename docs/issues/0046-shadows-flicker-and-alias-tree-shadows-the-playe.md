@@ -180,3 +180,4 @@ After the fix:
   user A/B in Verify steps confirms. Fix proposed (per-draw constant rewrite by the maps' scale, table next to `ufs_scale_for`).
   Perf: shadows cost 0.63 ms GPU at s4; 120 fps is bound by the render thread, no cheap shadow-side win. Next: user A/B, then
   xc1de-feature.
+- 2026-12-14 15:04: status in-progress -> in-progress; branch feature/shadow-flicker -> feature/shadow-flicker
