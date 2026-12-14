@@ -194,3 +194,21 @@ xc1de.fps=120 / language Japanese from agent-run.
 - 2026-12-14 12:09: status in-progress -> fix-ready
 - 2026-12-14 (xc1de-feature, review fixes): threshold 4096 -> 64 and the small write-back no longer enters the in-flight exclusion (see Fix). Regression check with the new code: `...\runs\20261214-121518` (default 64): corr 0.959 / 0.906 / 0.844, PASS (4733 ranges written back in the last 10 s, 1386 KiB: as before). Before = run 120729 (`-Set nvn.mirror_gfx_wb_small_bytes=0`), FAIL. present_ahead + render_scale 3 runs: see below.
 - 2026-12-14 (xc1de-feature, review check): present_ahead=1 + gfx.render_scale=3, `tests/tt/perf_rotate.tt` (film-0027 Colony 9 field, particles on screen; there is no waterfall fixture), `-Seconds 160 -DebugMode`, settings from summary: reference.ini + `gfx.render_scale=3`, `nvn.present_ahead=1`, `nvn.mirror_gfx_wb_small_bytes` 64 vs 0 (all -Set). Both verdicts FAIL only with "no testtools result.json" (160 s cut the script short; 0 errors, 266 vs 265 warnings): runs `...\runs\20261214-121909` (64) and `...\runs\20261214-122908` (0). The statistics line "mirror_capture, last 10 s" in the last three windows: written back 18359 / 13727 / 17171 KiB (64) vs 17353 / 15515 / 16172 KiB (0); in-flight GPU bytes left out 288 / 233 / 283 vs 286 / 239 / 283 KiB: no change beyond noise (the ~300 KiB ranges are not written back, so no ~65 MB/s). No blink log lines exist; the blink itself is visual, so it stays a user check. Not a mist proof, no waterfall fixture.
+- 2026-12-14 (review round 2 of the size-threshold write-back, all important; recorded by xc1de-feature before the redesign):
+  1. `nvn_gpu_pool.cpp:1525`: the present_ahead race is still open in the pool: submission N's end-of-submission
+     write-back of the gate (100000.0f) can land after the CPU already wrote 0.0f for N+1, and N+1's capture then copies
+     the clobbered value -> gate stuck (black slot pictures, frozen DLC movie).
+  2. Same line, other direction: the small range is not in `g_cap_wr`, so a CPU write elsewhere on the same 4 KiB page
+     while N is in flight makes N+1's capture copy the pre-N gate bytes back into the mirror, undoing the GPU's set ->
+     draw-once becomes draw-always.
+  3. `nvn_gpu_pool.cpp:1347`: wb_small entries in `g_cap_wb` make `cap_note_write`'s dedup skip a later real write binding
+     inside them, which then loses its in-flight exclusion. Keep them separate or tagged.
+  4. `nvn_replay.cpp:3347`: a size bound (64 B) is not a gate identity; any small CPU-and-GPU-written binding gets the
+     clobber class back. Restrict to the known gate (vs `1c5c6103b8077dba` / its binding) or prove otherwise; at least log
+     distinct small bindings once (debug key).
+  5. The same 16 B gate is the DLC movie gate (MODIFICATIONS.md:414; keys.tsv `mirror_gfx_subpage` says it is left
+     untouched); no movie regression check was run.
+  Requirement restated: gate semantics (GPU set, CPU reset, ordered per submission) with present_ahead on, not write-back
+  as such. Next: redesign (per-submission ordered merge with write stamps, or the identified gate specially), race
+  argument in the issue, runtime unit tests for both race directions and the dedup case, save_pictures_0011 before/after,
+  film_0027 movie check (present_ahead=1, render_scale=3), a particle run, check.ps1.
