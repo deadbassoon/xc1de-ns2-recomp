@@ -2,11 +2,11 @@
 id: 0050
 title: Write-watch poll: hot/cold split of the 1.1 ms GetWriteWatch on the frame builder (0047 item 5)
 type: feature
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@55194a0
-branch:
+branch: feature/write-watch-split
 plan:
 reports: []
 soak:
@@ -65,3 +65,4 @@ Unit tests for the page-set rules plus the poll time before/after and the render
 - 2026-12-14 14:18: new
 - 2026-12-14 (main session): filed from 0047 at the user's request (item 5); next: fix (xc1de-feature, Opus), design first.
 - 2026-12-14 14:18: status new -> triaged
+- 2026-12-14 14:19: status triaged -> in-progress; branch  -> feature/write-watch-split
