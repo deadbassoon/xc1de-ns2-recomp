@@ -66,7 +66,7 @@ const ImageState kPresent = {VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_
 // submission's fence, or a frame dropped before it was copied, whose draws may still run): discard it after everything
 // earlier on the queue, its writes included.
 const ImageState kStageUndefined = {VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT};
-// the present thread's copy: its acquire semaphore wait is at TRANSFER, so the swapchain image's transition starts there
+// the present thread's copy: the image was acquired with a fence the thread waited for, so nothing earlier to wait for
 const ImageState kCopyUndefined = {VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_TRANSFER_BIT, 0};
 const ImageState kTransferDst = {VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT};
 
@@ -244,7 +244,9 @@ struct Renderer::Impl {
     VkCommandPool ppool = VK_NULL_HANDLE;      // present thread: one copy command buffer, its fence, its acquire semaphore
     VkCommandBuffer pcmd = VK_NULL_HANDLE;
     VkFence pfence = VK_NULL_HANDLE;
-    VkSemaphore pacquire = VK_NULL_HANDLE;
+    // The acquire signals a fence the present thread waits for on the CPU, not a semaphore its copy waits for on the GPU:
+    // measured (issue 0038), a GPU-side wait for the compositor on queue 1 still held the game's queue 0 back 45-56 ms.
+    VkFence pacquire = VK_NULL_HANDLE;
     std::thread pth;
     std::mutex pmu;
     std::condition_variable pcv;
@@ -286,7 +288,8 @@ struct Renderer::Impl {
         VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         if (vkCreateFence(vk(), &fi, nullptr, &pfence) != VK_SUCCESS) return false;
         vk_gauge_fences().add(1);
-        if (!create_semaphore(&pacquire)) return false;
+        if (vkCreateFence(vk(), &fi, nullptr, &pacquire) != VK_SUCCESS) return false;
+        vk_gauge_fences().add(1);
         VkSemaphoreTypeCreateInfo tci = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
         tci.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
         VkSemaphoreCreateInfo ci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &tci};
@@ -335,7 +338,7 @@ struct Renderer::Impl {
             NXFT("present.thread.acquire");
             while (r == VK_TIMEOUT) {
                 if (pstop.load() || dev->device_lost()) return;
-                r = vkAcquireNextImageKHR(vk(), swapchain, 2000000000ull, pacquire, VK_NULL_HANDLE, &idx);
+                r = vkAcquireNextImageKHR(vk(), swapchain, 2000000000ull, VK_NULL_HANDLE, pacquire, &idx);
             }
         }
         if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) {   // the frame is dropped; begin_frame rebuilds
@@ -349,6 +352,17 @@ struct Renderer::Impl {
             static std::atomic<bool> told{false};
             if (!told.exchange(true)) NXLOG_E(kTag, "present thread: vkAcquireNextImageKHR failed (%d)", static_cast<int>(r));
             return;
+        }
+        {   // the compositor lets go of the image: wait here, on this thread, so no queue waits for it
+            NXFT("present.thread.acquire_wait");
+            for (;;) {
+                const VkResult fr = vkWaitForFences(vk(), 1, &pacquire, VK_TRUE, 2000000000ull);
+                if (fr == VK_SUCCESS) break;
+                if (fr == VK_TIMEOUT && !pstop.load() && !dev->device_lost()) continue;
+                dev->note_device_lost(fr, "Renderer present thread(acquire vkWaitForFences)");
+                return;
+            }
+            vkResetFences(vk(), 1, &pacquire);
         }
         Target& t = targets[idx];
         vkResetCommandPool(vk(), ppool, 0);
@@ -370,19 +384,17 @@ struct Renderer::Impl {
         vkCmdCopyImage2(pcmd, &ci);
         barrier(pcmd, t.image, kTransferDst, kPresent);
         vkEndCommandBuffer(pcmd);
-        VkSemaphoreSubmitInfo waits[2] = {{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}, {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}};
-        waits[0].semaphore = pacquire;                    // the compositor let go of the image
+        VkSemaphoreSubmitInfo waits[1] = {{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}};
+        waits[0].semaphore = stage_ready;                 // the game queue finished drawing the staged frame
+        waits[0].value = ready;
         waits[0].stageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-        waits[1].semaphore = stage_ready;                 // the game queue finished drawing the staged frame
-        waits[1].value = ready;
-        waits[1].stageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
         VkSemaphoreSubmitInfo sig = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
         sig.semaphore = t.render_done;
         sig.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
         VkCommandBufferSubmitInfo cbi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
         cbi.commandBuffer = pcmd;
         VkSubmitInfo2 si = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
-        si.waitSemaphoreInfoCount = 2;
+        si.waitSemaphoreInfoCount = 1;
         si.pWaitSemaphoreInfos = waits;
         si.commandBufferInfoCount = 1;
         si.pCommandBufferInfos = &cbi;
@@ -420,7 +432,7 @@ struct Renderer::Impl {
             if (!told.exchange(true)) NXLOG_E(kTag, "present thread: vkQueuePresentKHR failed (%d)", static_cast<int>(pr));
         }
         NXFT("present.thread.copy_wait");
-        for (;;) {   // the stage (and pcmd, pacquire) are free when the copy is done
+        for (;;) {   // the stage (and pcmd) are free when the copy is done
             const VkResult fr = vkWaitForFences(vk(), 1, &pfence, VK_TRUE, 2000000000ull);
             if (fr == VK_SUCCESS) break;
             if (fr == VK_TIMEOUT && !dev->device_lost()) continue;
@@ -488,7 +500,7 @@ struct Renderer::Impl {
     void decouple_destroy() {   // device idle, thread stopped
         destroy_stages();
         if (stage_ready) { vkDestroySemaphore(vk(), stage_ready, nullptr); vk_gauge_semaphores().sub(1); stage_ready = VK_NULL_HANDLE; }
-        if (pacquire) { vkDestroySemaphore(vk(), pacquire, nullptr); vk_gauge_semaphores().sub(1); pacquire = VK_NULL_HANDLE; }
+        if (pacquire) { vkDestroyFence(vk(), pacquire, nullptr); vk_gauge_fences().sub(1); pacquire = VK_NULL_HANDLE; }
         if (pfence) { vkDestroyFence(vk(), pfence, nullptr); vk_gauge_fences().sub(1); pfence = VK_NULL_HANDLE; }
         if (ppool) {
             vkDestroyCommandPool(vk(), ppool, nullptr);
