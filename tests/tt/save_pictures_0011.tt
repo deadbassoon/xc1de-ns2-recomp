@@ -1,0 +1,14 @@
+# Issue 0011: the load list's slot pictures must show their .tmb files (black with the small write-back off).
+#   powershell -File tools\dev\agent-run.ps1 -Save film-0027 -Script tests\tt\save_pictures_0011.tt -Seconds 110 -DebugMode -Wait 1800
+#   py -3 tests\tt\save_pictures_0011_check.py <run dir> <fixture save dir>
+# Variant that fails: -Set nvn.mirror_gfx_wb_small_bytes=0
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@log P0011: load list opened (1)
+@sleep 6000
+@shot list1
+@sleep 1000
+@pass

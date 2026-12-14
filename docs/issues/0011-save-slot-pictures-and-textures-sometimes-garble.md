@@ -2,7 +2,7 @@
 id: 0011
 title: Save-slot pictures and textures sometimes garble
 type: bug
-status: in-progress
+status: fix-ready
 severity: S2
 area: gfx
 found_in: dev@2b8dbda
@@ -141,10 +141,26 @@ press A for 12
 ```
 
 ## Fix
+Runtime `nvn_replay.cpp` (StorageBuffer bind): new key `[nvn] mirror_gfx_wb_small_bytes` (default 0 = off in the runtime;
+XC1DE NS2 sets 4096 in `xc1de/src/boot.cpp`). A graphics-stage storage binding of at most that many bytes takes the `wr`
+path (written back at the end of the submission, in-flight exclusion) even with `mirror_gfx_storage_writeback = 0`, so the
+16 B draw-once flag reaches the pool. The ~300 KiB particle ranges stay unwritten. Documented in `config/key-docs.tsv`,
+`config/keys.tsv` regenerated.
 
 ## Regression check
-To decide with the cause: a unit test of the write-tracking path, and/or a testtools scenario opening the load screen
-N times with a pixel check of the slot pictures.
+`tests/tt/save_pictures_0011.tt` + `tests/tt/save_pictures_0011_check.py <run>` (crops the three picture boxes of
+`shots\list1.png`, correlates each with its `.tmb`, > 0.7 passes; right pictures score 0.84-0.96, black 0).
+Both runs are the same DLL (this branch @ 1425781+), fixture film-0027, `-DebugMode -Wait 1800`; settings off defaults per
+summary: reference.ini (mirror_capture=auto, present_ahead=auto, mirror_gfx_storage_writeback=0, DLSS K, 3840x2160),
+xc1de.fps=120 / language Japanese from agent-run.
+- After (new default 4096): `F:\Games\XB\work\sandbox\save-pictures\runs\20261214-120515`: corr 0.959 / 0.906 / 0.844, PASS.
+- Before (`-Set nvn.mirror_gfx_wb_small_bytes=0` = the old behaviour): `...\runs\20261214-120729`: corr 0.015 / -0.040 / 0.844 (slots 1-2
+  black), FAIL.
+- Waterfall mist [measured only as a proxy; no recorded repro location/fixture for the blink exists]: the mist's cause was
+  ~300 KiB particle ranges written back. The runtime's own stats line (`mirror_capture, last 10 s: written back`) in steady
+  state: 1386 KiB / 4724 ranges (fix on) vs 1346 KiB / 2715 ranges (old, run 120729): +40 KiB per 10 s, ~2000 more
+  ranges, i.e. only small bindings; the old ~65 MB/s of the all-write-back variant is not back. So the large buffers are
+  untouched by construction. A real mist look in game stays for the user (Verify).
 
 ## Diagnostics added
 - `[nvn] trace_tex_size = 320x180,240x180,256x144`: `nvn.tev` lines per texture of those sizes (init, CPU writes,
@@ -152,8 +168,10 @@ N times with a pixel check of the slot pictures.
 - `[nvn] trace_tex_heal = 1`: re-upload such a texture (stopgap test; debug key).
 
 ## Verify steps
-1. With debug mode and the trace on, open the save/load screen after loads and autosaves until a picture garbles; note
-   the time (or press Report once 0006 exists).
+1. Install, load the game, open Load from the title: all slot pictures show their screenshots (not black/noise); repeat
+   after a save and an autosave.
+2. Go to a waterfall (render scale 3 if you used it for the blink): the mist does not blink.
+3. The rare clothes-texture flash is not covered; note it if it still happens.
 
 ## History
 - 2026-12-09: plan opened on feature/xc1de-tex-garble; diagnostic merged into dev (WIP)
@@ -167,3 +185,5 @@ N times with a pixel check of the slot pictures.
   (capture off or write-back on: right). Next action: xc1de-feature implements Fix 1 with the regression check. Side
   finding: `nvn.pool_mirror=off` with `mirror_capture=auto` lost the device at 16.7 s (run C). No probes added; the
   0011 trace keys (`trace_tex_size`, `trace_tex_heal`) can go with the fix.
+- 2026-12-14 (xc1de-feature): Fix 1 implemented (`mirror_gfx_wb_small_bytes`, 4096 for XC1DE NS2); check fails before (run 120729) and passes after (run 120515); mist verified by write-back statistics only, user to confirm in game. Left for resolve: the investigator's `trace_tex_size` / `trace_tex_heal` probes remain.
+- 2026-12-14 12:09: status in-progress -> fix-ready
