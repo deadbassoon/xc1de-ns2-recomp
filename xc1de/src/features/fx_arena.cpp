@@ -9,7 +9,9 @@
 // 21 KiB at x1; frame rate, draw and LOD distance make no difference), so it ran past the end: the float buffers overwrote
 // list-node pointers and the list draw (f_71006a87e0) dereferenced a pair of floats.
 //
-// The fix gives every X a larger arena of its own (default 2 MiB = 16x the game's: the area grass x4 covers): before the frame begin (which resets the offset) [X+0x7150] is pointed at a block
+// The fix gives every X a larger arena of its own (default 8 MiB = 64x the game's: the area grass x8 covers, issue 0039; the
+// grass of a frame grows with the square of the factor, see grass_arena_max in gfx_ns2.cpp): before the frame begin (which resets
+// the offset) [X+0x7150] is pointed at a block
 // from the kernel region. Only the allocators read the base, the reset writes only the offset, and the old arena stays where it is
 // inside X0, so nothing that was handed out from it goes stale. Nothing is dropped: the game's drop path (base == 0) is never taken.
 // Backstop: the block is twice the configured size plus a no-access page. A frame that uses more than the size lands in the slack,
@@ -18,8 +20,8 @@
 // either: the grass allocator main+0x69fa40 writes through base + offset without the allocators' check.)
 //
 // The block pool. Rules (the pure part in features/fx_arena_rules.h, checked by xc1de/tests/fx_arena_rules_test.cpp):
-//  1. install() reserves kPool = 4 blocks of the configured size (2 x 2 MiB + a guard page each at the default: 16 MiB of the 4 GiB
-//     kernel region) before the first frame. The most at once in the 0026 run was 2: one X drawing, the X it replaced retiring.
+//  1. install() reserves kPool = 4 blocks of the configured size (2 x 8 MiB + a guard page each at the default: 64 MiB of the 4 GiB
+//     kernel region, committed but untouched beyond what a frame uses) before the first frame. The most at once in the 0026 run was 2: one X drawing, the X it replaced retiring.
 //  2. An X takes a block at its first frame begin, and again when it is made anew at the same address or its arena grows: the
 //     smallest ready free block that fits; else (frame-time fallback, in this order) the smallest free block still retiring, a new
 //     block from the kernel region, and last the game's own arena (the X is kept in g_arenas with base 0 and asks again at every frame
@@ -324,10 +326,12 @@ bool armed() { return g_armed; }
 
 bool enlarged() { return g_enlarged.load(std::memory_order_acquire); }
 
+uint64_t size() { return g_armed ? g_size : 0; }
+
 uint64_t last_x() { return g_last_x.load(std::memory_order_relaxed); }
 
 void install(uint64_t main_base) {
-    const int64_t kb = nxrt::config_get_int("xc1de", "fx_arena_kb", 2048);
+    const int64_t kb = nxrt::config_get_int("xc1de", "fx_arena_kb", 8192);
     g_size = kb <= 0 ? 0 : page_up(static_cast<uint64_t>(std::clamp<int64_t>(kb, kGameArenaSize / 1024, kMaxSize / 1024)) * 1024);
     if (!g_size) {
         NXLOG_I(kTag, "fx arena: [xc1de] fx_arena_kb = 0: the game's %u KiB effect arena (can overflow in effect-heavy scenes)",
