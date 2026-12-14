@@ -2,7 +2,7 @@
 id: 0037
 title: Grass distance extends only the sparse far tufts, not the dense grass ring
 type: feature
-status: verifying
+status: resolved
 severity: S4
 area: gfx
 found_in: dev@3f9ad4b
@@ -145,3 +145,5 @@ golden compare), with both run results; or why it cannot be automated + its entr
   ones skipped, one warning "N of M material record(s) rejected" with the map's chunk name). Proof: build-dll ok, check.ps1 ok, field_0032
   PASS (run F:\Games\XB\work\sandbox\grass-ring\runs\20261213-221638, same settings as 20261213-220327; load 6 raised, live 6/6).
 - 2026-12-13 22:21: status fix-ready -> verifying
+- 2026-12-13 (user, dev @ ec43153): the difference is noticeable; no problems between areas, no crash. Resolved. Follow-ups: 0038 (Tephra Cave frame stalls), 0039 (x8).
+- 2026-12-13 23:48: status verifying -> resolved
