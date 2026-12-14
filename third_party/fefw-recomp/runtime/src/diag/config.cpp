@@ -122,6 +122,7 @@ constexpr const char* kDebugKeys[][2] = {
     {"nvn", "test_logic_or"}, {"nvn", "test_logic_set"}, {"nvn", "test_logic_off"}, {"dlss", "scale"}, {"dlss", "min_scale"},
     {"nvn", "film_slot_trace"},   // issue 0027 (tools/dev/film_slots.py)
     {"xc1de", "grass_probe"},     // issue 0032 (features/gfx_ns2.cpp: the grass cell pool)
+    {"xc1de", "grass_trace"},     // issue 0032 (features/gfx_ns2.cpp: the thread of each wrapped map slot)
 };
 
 bool is_debug_key(const std::string& id) {
