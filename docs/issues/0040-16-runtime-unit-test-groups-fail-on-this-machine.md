@@ -70,3 +70,10 @@ $11. Nothing to check in game: run powershell -File tools\ci\unit-tests.ps1 (bui
 - 2026-12-14 00:00: status triaged -> in-progress; branch  -> feature/unit-tests
 - 2026-12-14: implemented on feature/unit-tests; 16 -> 8 (known, issue 0041)
 - 2026-12-14 00:20: status in-progress -> fix-ready
+- 2026-12-14 (main session): review of dev...feature/unit-tests, six findings for the next leg (fresh agent, smallest change each):
+  1. tools/ci/unit-tests.ps1:~34: the failure regex misses crashes (`Exit code 0xc...` then `***Exception` on the next line), `Subprocess aborted***Exception` and `***Not Run`. Take failed groups from `<bd>\Testing\Temporary\LastTestsFailed.log` and also check ctest's exit code.
+  2. runtime cmake/gfx.cmake:~117: NXRT_NVN_PRESENT_AHEAD=0 is applied to every gfx group; set it only on the groups that use present_and_capture (or make the capture helper wait for the render thread), keep pacing/limiter on the shipped default (present_ahead 1).
+  3. unit-tests.ps1:~27: missing ctest / missing build folder makes it report all 8 known failures as "passes: delete its line". Find ctest the way env.cmd does (NX_TOOLCHAIN / NX_CMAKE_BIN), fail clearly if ctest or the build folder is missing or the output has no "tests passed" line.
+  4. runtime scripts/env.cmd:~21: `2>nul` on the vcvars call hides real failures; check `if not defined VCToolsInstallDir` (or errorlevel) after it and print an error.
+  5. tests/gfx/test_platform.cpp:~273: identify the virtual pad by id / GamepadAdded event instead of count before/after with a fixed 1 s wait.
+  6. This issue file: the `## Verify steps` heading became a literal `$11.` (regex replacement); restore the heading and `1. Nothing to check in game: ...`.
