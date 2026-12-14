@@ -2,11 +2,11 @@
 id: 0034
 title: tt: a script that ends on @shot reports FREEZE and loses the shot
 type: bug
-status: triaged
+status: in-progress
 severity: S3
 area: tooling
 found_in: next@bf09733
-branch:
+branch: feature/tt-shot-end
 plan:
 reports: []
 soak:
@@ -63,3 +63,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-13 10:36: new
 - 2026-12-13 10:36: status new -> triaged
+- 2026-12-14 00:42: status triaged -> in-progress; branch  -> feature/tt-shot-end
