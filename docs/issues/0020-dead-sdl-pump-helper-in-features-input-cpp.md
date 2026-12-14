@@ -42,19 +42,26 @@ that list. The LiveInput comment block ("refreshed here with SDL_UpdateGamepads"
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+Dead code left from before play mode pumped SDL on the main thread: `pump_platform_events()` and the
+`SDL_UpdateGamepads` declaration in `xc1de/src/features/input.cpp` (~208-228 before the fix) had no caller (`rg
+pump_platform_events` found only the definition), and the LiveInput comments still described the old pump.
 
 ## Fix
+Removed the helper, the declaration and the `XC1DE_NO_SDL_PUMP` entry in `tools/ci/allow-getenv.txt`; rewrote the
+LiveInput header and keyboard-focus comments. Commit 94f9605 on feature/sdl-pump-dead.
 
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+Not applicable: removing uncalled code has no behaviour to regress. The build (an unresolved caller would fail to link)
+and check.ps1 (the getenv allow list shrinks to 25) are the check; smoke F:/Games/XB/work/sandbox/sdl-pump-dead/runs/20261214-012137 PASS.
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+None (no user-visible change).
 
 ## History
 - 2026-12-11 14:31: new
