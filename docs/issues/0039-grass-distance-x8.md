@@ -57,3 +57,4 @@ None (grass_probe pre-exists).
 ## History
 - 2026-12-13 23:48: new
 - 2026-12-13 23:49: status triaged -> in-progress; branch  -> feature/grass-x8
+- 2026-12-14 00:06: launcher 6x/8x added (settings.js, en.js), tests/tt/field_0039.tt (live x1 -> x8 -> x1 plus area change) + `field_0032_check.py <run> 8` written and committed. The live x8 run is NOT done: agent-run kept refusing (another run, issue 0038's, holds the game lock). To run: `powershell -File tools\dev\agent-run.ps1 -Save film-0027 -Script tests\tt\field_0039.tt -Seconds 200 -Set xc1de.fps=120 -Unset xc1de.grass_distance` then `py -3 tests\tt\field_0032_check.py <run> 8` (correctness only; perf stays pending a re-measure with OBS closed).
