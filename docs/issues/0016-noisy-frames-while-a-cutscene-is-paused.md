@@ -2,11 +2,11 @@
 id: 0016
 title: Noisy, shimmering frames while a cutscene is paused
 type: bug
-status: triaged
+status: in-progress
 severity: S3
 area: gfx
 found_in: dev@2b8dbda
-branch:
+branch: feature/paused-shimmer
 plan:
 reports: []
 soak:
@@ -44,3 +44,4 @@ A testtools scenario (0007) pausing a cutscene and comparing two shots 60 frames
 ## History
 - 2026-12-09: noted in TODO-XC1DE.md
 - 2026-12-11 10:50: converted to an issue (triaged); next action: investigate
+- 2026-12-14 00:53: status triaged -> in-progress; branch  -> feature/paused-shimmer
