@@ -1348,11 +1348,13 @@ inline void grass_post() {
 }
 
 // [[main+0xc0fd10]+0x3b18]; false when it cannot be read.
+// The grass watcher calls this from its own thread every 100 ms: guest_read, so an object torn down by an area change between the
+// two reads fails the read instead of faulting (issue 0037 review round 3).
 inline bool grass_level_bias_read(int *out) {
-    if (!g_grass_main) return false;
-    const uint64_t o = fade_u64(g_grass_main + kGrassLevelObj);
-    if (!o || !nxrt::mem::is_mapped(o + 0x3b18, 4)) return false;
-    *out = static_cast<int32_t>(fade_u32(o + 0x3b18));
+    uint64_t o = 0;
+    int32_t v = 0;
+    if (!g_grass_main || !guest_read(g_grass_main + kGrassLevelObj, &o, 8) || !o || !guest_read(o + 0x3b18, &v, 4)) return false;
+    *out = v;
     return true;
 }
 // The same, -1 when it cannot be read.
@@ -1383,7 +1385,7 @@ inline bool grass_relevel_due(const FoliageChunk &c, int bias) {
 inline void foliage_write(FoliageChunk &c, float f, bool live, int bias, GrassWrite *w) {
     auto *d = reinterpret_cast<uint8_t *>(c.dest);
     if (!live) bias = 0;
-    int nheld = 0;
+    int nheld = 0, relevel_skipped = 0;
     for (uint64_t i = 0; i < c.lay.layers; ++i) {
         const float v = grass_layer(c.layer0[i], f);
         if (v != c.layer_now[i]) chunk_put(d, c.lay.t + 0x20 + 0x18 * i + 0xc, v), c.layer_now[i] = v, ++w->layers;
@@ -1404,7 +1406,7 @@ inline void foliage_write(FoliageChunk &c, float f, bool live, int bias, GrassWr
                     d[c.lay.recs + 12 * i] = static_cast<uint8_t>(lv2);
                     ++w->relevel;
                 } else
-                    ++w->held;   // out of range: left as it is (counted with the held groups)
+                    ++w->held, ++relevel_skipped;   // out of range: left as it is (counted with the held groups)
             }
             const float r = grass_dense_radius(f);
             if (r != cur) chunk_put(d, c.lay.recs + 12 * i + 8, r), c.radius_now[i] = r, ++w->groups, w->dense_from = cur, w->dense_to = r;
@@ -1419,7 +1421,8 @@ inline void foliage_write(FoliageChunk &c, float f, bool live, int bias, GrassWr
     }
     // No line of its own: the shader re-reads the end every drawn frame. But a group held at radius 40 places no grass past it, so
     // while any group is held the ends are capped at the largest radius in effect (the material -> group link is not known).
-    if (live && bias >= 0 && w->relevel) c.bias0 = bias;
+    // bias0 moves only when every converted group took the new bias; a skipped one keeps the chunk due (grass_relevel_due).
+    if (live && bias >= 0 && w->relevel && !relevel_skipped) c.bias0 = bias;
     float cap = 0.f;
     if (nheld)
         for (uint64_t i = 0; i < c.lay.groups; ++i) cap = (std::max)(cap, c.radius_now[i]);
