@@ -5,6 +5,7 @@
 // the same pages. Measured on the RTX 3080 and the UHD 770 with MapViewOfFile views: imports work with 4096-byte alignment,
 // and GPU writes are visible through every view of the section.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -28,6 +29,7 @@
 #include "vk_gauges.h"
 #include "nvn_gpu_internal.h"
 #include "nvn_bind_plan.h"
+#include "nvn_capture_order.h"
 #include "nvn_mirror_cap.h"
 #include "nvn_pool_policy.h"
 
@@ -1243,7 +1245,7 @@ bool mirror_capture_on() {
 }
 
 namespace {
-struct CapWrite { Mirror* m; uint64_t lo, hi, serial; };     // pool offsets [lo, hi) the GPU writes in the copy
+using CapWrite = capord::Write<Mirror>;   // pool offsets [lo, hi) the GPU writes in the copy (nvn_capture_order.h: the ordering rules)
 std::vector<CapWrite> g_cap_wr;          // render thread: writes not known to be complete (their write-back may not have run)
 std::vector<CapWrite> g_cap_wb;          // render thread: the submission's writes, copied back to the pool at its end
 VkCommandBuffer g_cap_pc = VK_NULL_HANDLE;   // the prologue the last first-use copy went into
@@ -1343,12 +1345,7 @@ bool cap_ensure_slow(Mirror& m, uint64_t first, uint64_t last) {
 }
 
 bool cap_note_write(Mirror* m, uint64_t lo, uint64_t hi) {
-    const uint64_t ser = current_serial();
-    for (size_t i = g_cap_wb.size(), k = 0; i-- > 0 && k < 32; ++k)   // draws bind the same ranges again and again
-        if (g_cap_wb[i].m == m && g_cap_wb[i].lo <= lo && g_cap_wb[i].hi >= hi) return false;
-    g_cap_wb.push_back({m, lo, hi, ser});
-    g_cap_wr.push_back({m, lo, hi, ser});
-    return true;
+    return capord::note_write(g_cap_wb, g_cap_wr, m, lo, hi, current_serial());   // draws bind the same ranges again and again
 }
 
 // [nvn] mirror_gfx_subpage (default on): when [nvn] mirror_gfx_storage_writeback = 0 (XC1DE NS2 default), graphics-stage
@@ -1490,7 +1487,7 @@ void cap_note_gfx_vb_subpage(Mirror* m, uint64_t lo, uint64_t hi) {
 }
 }  // namespace
 
-BufRef mirror_capture_bind(uint64_t gpu_address, uint64_t size, bool write, bool gfx_no_wb, bool is_vertex, bool wb_small) {
+BufRef mirror_capture_bind(uint64_t gpu_address, uint64_t size, bool write, bool gfx_no_wb, bool is_vertex) {
     MemoryPool* mp = nullptr;
     PoolGpu* pg = nullptr;
     uint64_t poff = 0;
@@ -1518,12 +1515,6 @@ BufRef mirror_capture_bind(uint64_t gpu_address, uint64_t size, bool write, bool
     ++g_cap_binds;
     const uint64_t end_off = std::min<uint64_t>(poff + plan.size, m->npages * kPageBytes);
     if (write) { ++g_cap_wbinds; cap_note_write(m, poff, end_off); }
-    else if (wb_small) {
-        // [nvn] mirror_gfx_wb_small_bytes: written back to the pool at the submission's end, but NOT put in g_cap_wr: the in-flight
-        // exclusion would keep the CPU's next-frame reset of a draw-once gate (100000.0f -> 0.0f, a present_ahead game writes it
-        // while the GPU still runs) out of the copy, and the gate would stay set (the DLC movie froze that way, MODIFICATIONS.md).
-        g_cap_wb.push_back({m, poff, end_off, current_serial()});
-    }
     else if (gfx_no_wb && gfx_subpage_enabled()) { cap_note_gfx_vb_subpage(m, poff, end_off); }
     else if (is_vertex && gfx_subpage_enabled()) { cap_note_vb(m, poff, end_off); }
     out.buffer = cb;
@@ -1534,6 +1525,63 @@ BufRef mirror_capture_bind(uint64_t gpu_address, uint64_t size, bool write, bool
 }
 
 // do_write_memory (UpdateUniformBuffer, counters, events) wrote these bytes into the pool: the same into the copy, in queue order.
+namespace {
+// [nvn] trace_gfx_wb (debug key, issue 0011 diagnostics): see nvn_gpu_internal.h.
+bool gfx_wb_trace_on() {
+    static const bool on = config_get_bool("nvn", "trace_gfx_wb", false);
+    return on;
+}
+struct GateWatch {
+    std::atomic<const uint8_t*> host{nullptr};
+    std::atomic<uint64_t> addr{0}, last_ser{0};
+    uint32_t seen[4] = {};   // game thread
+    bool have = false;       // game thread
+};
+constexpr size_t kGateWatch = 64;
+GateWatch g_gate_watch[kGateWatch];
+std::atomic<int> g_gate_lines{0};
+constexpr int kGateLinesMax = 6000;
+void gate_watch_poll() {   // game thread, mirror_capture_take
+    const uint64_t done = completed_serial();
+    for (GateWatch& w : g_gate_watch) {
+        const uint8_t* h = w.host.load(std::memory_order_acquire);
+        if (!h) continue;
+        uint32_t v[4];
+        std::memcpy(v, h, sizeof v);
+        if (w.have && std::memcmp(v, w.seen, sizeof v) == 0) continue;
+        const uint64_t ls = w.last_ser.load(std::memory_order_relaxed);
+        if (w.have && g_gate_lines.fetch_add(1, std::memory_order_relaxed) < kGateLinesMax)
+            NXLOG_I(kTag, "trace_gfx_wb: 0x%llx %08x %08x %08x %08x -> %08x %08x %08x %08x at capture (done %llu, last GPU write serial %llu%s)",
+                    static_cast<unsigned long long>(w.addr.load(std::memory_order_relaxed)), w.seen[0], w.seen[1], w.seen[2], w.seen[3],
+                    v[0], v[1], v[2], v[3], static_cast<unsigned long long>(done), static_cast<unsigned long long>(ls),
+                    ls > done ? ", IN FLIGHT" : "");
+        std::memcpy(w.seen, v, sizeof v);
+        w.have = true;
+    }
+}
+}  // namespace
+
+void mirror_gfx_write_probe(uint64_t gpu_address, uint64_t size, const char* hash, bool written_back, const uint8_t* host) {
+    if (!gfx_wb_trace_on()) return;
+    static std::unordered_set<std::string> seen;   // render thread
+    if (size <= 4096 && seen.size() < 512 && seen.insert(std::string(hash) + "/" + std::to_string(size) + (written_back ? "/wb" : "")).second)
+        NXLOG_I(kTag, "trace_gfx_wb: graphics storage write, shader %s, %llu B at 0x%llx: %s", hash, static_cast<unsigned long long>(size),
+                static_cast<unsigned long long>(gpu_address), written_back ? "written back (mirror_gfx_wb_shaders)" : "stays in the copy");
+    if (!written_back || !host || size < 16 || size > 64) return;
+    const uint64_t ser = current_serial();
+    for (GateWatch& w : g_gate_watch)
+        if (w.addr.load(std::memory_order_relaxed) == gpu_address) { w.last_ser.store(ser, std::memory_order_relaxed); return; }
+    for (GateWatch& w : g_gate_watch) {
+        if (w.addr.load(std::memory_order_relaxed)) continue;
+        w.addr.store(gpu_address, std::memory_order_relaxed);
+        w.last_ser.store(ser, std::memory_order_relaxed);
+        w.host.store(host, std::memory_order_release);
+        NXLOG_I(kTag, "trace_gfx_wb: watching 0x%llx (shader %s, serial %llu)", static_cast<unsigned long long>(gpu_address), hash,
+                static_cast<unsigned long long>(ser));
+        return;
+    }
+}
+
 void mirror_capture_update(VkCommandBuffer cb, uint64_t gpu_address, const void* data, uint32_t size) {
     if (!mirror_capture_on() || !size) return;
     MemoryPool* mp = nullptr;
@@ -1621,6 +1669,7 @@ std::shared_ptr<void> mirror_capture_take() {
     cap->done = completed_serial();
     static thread_local std::vector<uint64_t> pages;
     std::lock_guard<std::mutex> lk(g_cap_mu);
+    if (gfx_wb_trace_on()) gate_watch_poll();
     CapArena* a = nullptr;
     int64_t poll_ns = 0, copy_ns = 0;
     for (Mirror* mp : g_mirrors) {
@@ -1674,18 +1723,9 @@ bool mirror_alive(const Mirror* m, uint64_t id) {
 // Records the copy of pool bytes [lo, hi) of m, at src of buf, into its copy chunks, without the bytes of GPU writes recorded after `done`.
 void cap_put(VkCommandBuffer cb, bool& barrier, Mirror& m, VkBuffer buf, uint64_t src, uint64_t lo, uint64_t hi,
              const std::vector<std::pair<uint64_t, uint64_t>>& excl) {
-    static std::vector<std::pair<uint64_t, uint64_t>> spans;
+    static std::vector<capord::Span> spans;
     static std::vector<VkBufferCopy> copies;
-    spans.clear();
-    uint64_t a = lo;
-    for (const auto& e : excl) {
-        if (e.second <= a || e.first >= hi) continue;
-        if (e.first > a) spans.emplace_back(a, e.first);
-        g_cap_excl += static_cast<int64_t>(std::min(e.second, hi) - std::max(e.first, a));
-        a = std::max(a, e.second);
-        if (a >= hi) break;
-    }
-    if (a < hi) spans.emplace_back(a, hi);
+    g_cap_excl += static_cast<int64_t>(capord::copy_spans(lo, hi, excl, spans));
     if (spans.empty()) return;
     for (size_t ci = 0; ci < m.chunks.size(); ++ci) {
         if (!m.chunks[ci].buffer) continue;
@@ -1705,10 +1745,7 @@ void cap_put(VkCommandBuffer cb, bool& barrier, Mirror& m, VkBuffer buf, uint64_
 }
 
 void excl_for(const Mirror* mp, uint64_t done, std::vector<std::pair<uint64_t, uint64_t>>& excl) {
-    excl.clear();
-    for (const CapWrite& w : g_cap_wr)
-        if (w.m == mp && w.serial > done) excl.emplace_back(w.lo, w.hi);
-    std::sort(excl.begin(), excl.end());
+    capord::excluded(g_cap_wr, mp, done, excl);
 }
 }  // namespace
 
@@ -1749,7 +1786,7 @@ void mirror_capture_begin(Frame& f) {
             defer_destroy([arenas] { for (CapArena* a : *arenas) arena_put(a); });
         }
     }
-    g_cap_wr.erase(std::remove_if(g_cap_wr.begin(), g_cap_wr.end(), [done](const CapWrite& w) { return w.serial <= done; }), g_cap_wr.end());
+    capord::prune(g_cap_wr, done);
     for (Mirror* mp : g_mirrors) {   // polled here: every pool without a submit-time capture, heap pools always
         Mirror& m = *mp;
         const bool vamm = mem::ww::region_is_vamm(m.ww);
