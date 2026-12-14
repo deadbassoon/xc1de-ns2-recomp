@@ -8,9 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <cstring>
-#include <mutex>
 #include <thread>
 
 #include "nxrt/config.h"
@@ -62,13 +60,6 @@ const ImageState kColorAtt = {VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPEL
                               VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT};
 const ImageState kTransferSrc = {VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT};
 const ImageState kPresent = {VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_NONE, 0};
-// [gfx] present_decouple: a staging image is drawn again after its last use (a copy on the present queue, ordered by that
-// submission's fence, or a frame dropped before it was copied, whose draws may still run): discard it after everything
-// earlier on the queue, its writes included.
-const ImageState kStageUndefined = {VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT};
-// the present thread's copy: the image was acquired with a fence the thread waited for, so nothing earlier to wait for
-const ImageState kCopyUndefined = {VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_TRANSFER_BIT, 0};
-const ImageState kTransferDst = {VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT};
 
 }  // namespace
 
@@ -224,292 +215,6 @@ struct Renderer::Impl {
     std::thread probe_th;
     std::atomic<bool> probe_stop{false};
     std::atomic<uint64_t> probe_published{0};
-
-    // ---- [gfx] present_decouple (issue 0038) ----
-    // A window capture (OBS / WGC) makes the desktop compositor hold our swapchain images for 50-75 ms at a time. With one
-    // queue, the present pass waits there for the image (its acquire semaphore) and every game submission behind it waits
-    // too; the render thread, which also records the game's submissions, blocks in vkQueuePresentKHR or on the slot fence.
-    // Decoupled, the render thread draws the frame into a staging image of ours on the game's queue (no swapchain image, no
-    // acquire wait: the window texture is read and released there, in queue order, as before), and a present thread acquires,
-    // copies the newest staged frame into the swapchain image and presents it on Device::present_queue (queue 1 of the same
-    // family). A frame the present thread has not taken when the next one is staged is dropped (mailbox-like).
-    enum class StageState : uint8_t { Free, Drawing, Pending, Copying };
-    bool decouple = false;
-    std::vector<Image> stages;                 // kStages images in the swapchain's format and extent
-    std::vector<StageState> stage_state;       // under pmu
-    static constexpr uint32_t kStages = 3;     // copying + pending + drawing: begin_frame always finds one unless the thread is stuck
-    uint32_t cur_stage = 0;
-    VkSemaphore stage_ready = VK_NULL_HANDLE;  // timeline, signalled by the game queue's frame submission with ready_seq
-    uint64_t ready_seq = 0;
-    VkCommandPool ppool = VK_NULL_HANDLE;      // present thread: one copy command buffer, its fence, its acquire semaphore
-    VkCommandBuffer pcmd = VK_NULL_HANDLE;
-    VkFence pfence = VK_NULL_HANDLE;
-    // The acquire signals a fence the present thread waits for on the CPU, not a semaphore its copy waits for on the GPU:
-    // measured (issue 0038), a GPU-side wait for the compositor on queue 1 still held the game's queue 0 back 45-56 ms.
-    VkFence pacquire = VK_NULL_HANDLE;
-    std::thread pth;
-    std::mutex pmu;
-    std::condition_variable pcv;
-    std::atomic<bool> pstop{false};
-    bool ppark = false, pidle = true;          // under pmu: recreate parks the thread (it then touches no swapchain object)
-    int pending = -1;                          // under pmu: staged frame waiting for the present thread
-    uint64_t pending_value = 0;
-    std::atomic<bool> pdirty{false};           // the present thread saw OUT_OF_DATE / SUBOPTIMAL: begin_frame recreates
-    std::atomic<uint64_t> p_presents{0}, p_drops{0}, p_skips{0};
-
-    struct ParkGuard {                         // render thread: the present thread is idle while this lives
-        Impl& s;
-        explicit ParkGuard(Impl& i) : s(i) {
-            if (!s.pth.joinable()) return;
-            std::unique_lock<std::mutex> lk(s.pmu);
-            s.ppark = true;
-            s.pcv.notify_all();
-            s.pcv.wait(lk, [&] { return s.pidle; });
-        }
-        ~ParkGuard() {
-            if (!s.pth.joinable()) return;
-            std::lock_guard<std::mutex> lk(s.pmu);
-            s.ppark = false;
-            s.pcv.notify_all();
-        }
-    };
-
-    bool decouple_init() {
-        VkCommandPoolCreateInfo pi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
-        pi.queueFamilyIndex = dev->queue_family();
-        if (vkCreateCommandPool(vk(), &pi, nullptr, &ppool) != VK_SUCCESS) return false;
-        vk_gauge_command_pools().add(1);
-        VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-        ai.commandPool = ppool;
-        ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        ai.commandBufferCount = 1;
-        if (vkAllocateCommandBuffers(vk(), &ai, &pcmd) != VK_SUCCESS) return false;
-        vk_gauge_command_buffers().add(1);
-        VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-        if (vkCreateFence(vk(), &fi, nullptr, &pfence) != VK_SUCCESS) return false;
-        vk_gauge_fences().add(1);
-        if (vkCreateFence(vk(), &fi, nullptr, &pacquire) != VK_SUCCESS) return false;
-        vk_gauge_fences().add(1);
-        VkSemaphoreTypeCreateInfo tci = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
-        tci.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
-        VkSemaphoreCreateInfo ci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &tci};
-        if (vkCreateSemaphore(vk(), &ci, nullptr, &stage_ready) != VK_SUCCESS) { stage_ready = VK_NULL_HANDLE; return false; }
-        vk_gauge_semaphores().add(1);
-        return true;
-    }
-
-    void destroy_stages() {
-        for (Image& im : stages) dev->destroy_image(im);
-        stages.clear();
-        std::lock_guard<std::mutex> lk(pmu);
-        stage_state.clear();
-        pending = -1;
-    }
-
-    bool create_stages() {   // parked (recreate), after the swapchain: its format and extent
-        destroy_stages();
-        for (uint32_t i = 0; i < kStages; ++i) {
-            ImageDesc id;
-            id.format = format;
-            id.width = extent.width;
-            id.height = extent.height;
-            id.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-            id.name = "present staging";
-            Image im;
-            std::string why;
-            if (dev->create_image(id, &im, &why) != VK_SUCCESS) {
-                NXLOG_E(kTag, "present staging image: %s", why.c_str());
-                return false;
-            }
-            stages.push_back(im);
-        }
-        std::lock_guard<std::mutex> lk(pmu);
-        stage_state.assign(kStages, StageState::Free);
-        pending = -1;
-        return true;
-    }
-
-    // Present thread, one staged frame: acquire, copy, present, then wait for the copy (the stage is free after it).
-    void present_one(uint32_t stage, uint64_t ready) {
-        if (dev->device_lost() || !swapchain || targets.empty() || stage >= stages.size()) return;
-        uint32_t idx = 0;
-        VkResult r = VK_TIMEOUT;
-        {
-            NXFT("present.thread.acquire");
-            while (r == VK_TIMEOUT) {
-                if (pstop.load() || dev->device_lost()) return;
-                r = vkAcquireNextImageKHR(vk(), swapchain, 2000000000ull, VK_NULL_HANDLE, pacquire, &idx);
-            }
-        }
-        if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) {   // the frame is dropped; begin_frame rebuilds
-            pdirty.store(true);
-            return;
-        }
-        if (r == VK_SUBOPTIMAL_KHR) {
-            pdirty.store(true);
-        } else if (r != VK_SUCCESS) {
-            dev->note_device_lost(r, "Renderer present thread(vkAcquireNextImageKHR)");
-            static std::atomic<bool> told{false};
-            if (!told.exchange(true)) NXLOG_E(kTag, "present thread: vkAcquireNextImageKHR failed (%d)", static_cast<int>(r));
-            return;
-        }
-        {   // the compositor lets go of the image: wait here, on this thread, so no queue waits for it
-            NXFT("present.thread.acquire_wait");
-            for (;;) {
-                const VkResult fr = vkWaitForFences(vk(), 1, &pacquire, VK_TRUE, 2000000000ull);
-                if (fr == VK_SUCCESS) break;
-                if (fr == VK_TIMEOUT && !pstop.load() && !dev->device_lost()) continue;
-                dev->note_device_lost(fr, "Renderer present thread(acquire vkWaitForFences)");
-                return;
-            }
-            vkResetFences(vk(), 1, &pacquire);
-        }
-        Target& t = targets[idx];
-        vkResetCommandPool(vk(), ppool, 0);
-        VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        vkBeginCommandBuffer(pcmd, &bi);
-        barrier(pcmd, t.image, kCopyUndefined, kTransferDst);
-        VkImageCopy2 region = {VK_STRUCTURE_TYPE_IMAGE_COPY_2};
-        region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        region.extent = {extent.width, extent.height, 1};
-        VkCopyImageInfo2 ci = {VK_STRUCTURE_TYPE_COPY_IMAGE_INFO_2};
-        ci.srcImage = stages[stage].image;
-        ci.srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        ci.dstImage = t.image;
-        ci.dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        ci.regionCount = 1;
-        ci.pRegions = &region;
-        vkCmdCopyImage2(pcmd, &ci);
-        barrier(pcmd, t.image, kTransferDst, kPresent);
-        vkEndCommandBuffer(pcmd);
-        VkSemaphoreSubmitInfo waits[1] = {{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO}};
-        waits[0].semaphore = stage_ready;                 // the game queue finished drawing the staged frame
-        waits[0].value = ready;
-        waits[0].stageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-        VkSemaphoreSubmitInfo sig = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
-        sig.semaphore = t.render_done;
-        sig.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-        VkCommandBufferSubmitInfo cbi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
-        cbi.commandBuffer = pcmd;
-        VkSubmitInfo2 si = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
-        si.waitSemaphoreInfoCount = 1;
-        si.pWaitSemaphoreInfos = waits;
-        si.commandBufferInfoCount = 1;
-        si.pCommandBufferInfos = &cbi;
-        si.signalSemaphoreInfoCount = 1;
-        si.pSignalSemaphoreInfos = &sig;
-        VkResult sr;
-        {
-            std::lock_guard<std::mutex> lk(dev->present_queue_mutex());
-            sr = vkQueueSubmit2(dev->present_queue(), 1, &si, pfence);
-        }
-        if (sr != VK_SUCCESS) {
-            dev->note_device_lost(sr, "Renderer present thread(vkQueueSubmit2)");
-            static std::atomic<bool> told{false};
-            if (!told.exchange(true)) NXLOG_E(kTag, "present thread: vkQueueSubmit2 failed (%d)", static_cast<int>(sr));
-            return;
-        }
-        VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
-        pi.waitSemaphoreCount = 1;
-        pi.pWaitSemaphores = &t.render_done;
-        pi.swapchainCount = 1;
-        pi.pSwapchains = &swapchain;
-        pi.pImageIndices = &idx;
-        VkResult pr;
-        {
-            NXFT("present.thread.present");
-            std::lock_guard<std::mutex> lk(dev->present_queue_mutex());
-            pr = vkQueuePresentKHR(dev->present_queue(), &pi);
-        }
-        p_presents.fetch_add(1, std::memory_order_relaxed);
-        if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_SUBOPTIMAL_KHR || pr == VK_ERROR_SURFACE_LOST_KHR) {
-            pdirty.store(true);
-        } else if (pr != VK_SUCCESS) {
-            dev->note_device_lost(pr, "Renderer present thread(vkQueuePresentKHR)");
-            static std::atomic<bool> told{false};
-            if (!told.exchange(true)) NXLOG_E(kTag, "present thread: vkQueuePresentKHR failed (%d)", static_cast<int>(pr));
-        }
-        NXFT("present.thread.copy_wait");
-        for (;;) {   // the stage (and pcmd) are free when the copy is done
-            const VkResult fr = vkWaitForFences(vk(), 1, &pfence, VK_TRUE, 2000000000ull);
-            if (fr == VK_SUCCESS) break;
-            if (fr == VK_TIMEOUT && !dev->device_lost()) continue;
-            dev->note_device_lost(fr, "Renderer present thread(vkWaitForFences)");
-            return;
-        }
-        vkResetFences(vk(), 1, &pfence);
-    }
-
-    void present_loop() {
-        log_set_thread_name("present");
-        for (;;) {
-            int take = -1;
-            uint64_t ready = 0;
-            {
-                std::unique_lock<std::mutex> lk(pmu);
-                pidle = true;
-                pcv.notify_all();
-                pcv.wait(lk, [&] { return pstop.load() || (!ppark && pending >= 0); });
-                if (pstop.load()) return;
-                take = pending;
-                ready = pending_value;
-                pending = -1;
-                stage_state[static_cast<size_t>(take)] = StageState::Copying;
-                pidle = false;
-            }
-            const auto t0 = std::chrono::steady_clock::now();
-            present_one(static_cast<uint32_t>(take), ready);
-            const auto t1 = std::chrono::steady_clock::now();
-            {
-                std::lock_guard<std::mutex> lk(pmu);
-                stage_state[static_cast<size_t>(take)] = StageState::Free;
-            }
-            // one line per 10 s: how long the compositor held the present (acquire + present + copy), and the frames dropped
-            hold_max_ms = std::max(hold_max_ms, std::chrono::duration<double, std::milli>(t1 - t0).count());
-            if (t1 - report_t >= std::chrono::seconds(10)) {
-                const uint64_t np = p_presents.load(), nd = p_drops.load(), ns = p_skips.load();
-                if (report_t != std::chrono::steady_clock::time_point{})
-                    NXLOG_I(kTag, "present thread: %llu presents, %llu frames dropped, %llu not drawn in %.1f s; longest present %.1f ms",
-                            static_cast<unsigned long long>(np - report_presents), static_cast<unsigned long long>(nd - report_drops),
-                            static_cast<unsigned long long>(ns - report_skips), std::chrono::duration<double>(t1 - report_t).count(), hold_max_ms);
-                report_t = t1;
-                report_presents = np;
-                report_drops = nd;
-                report_skips = ns;
-                hold_max_ms = 0;
-            }
-        }
-    }
-    std::chrono::steady_clock::time_point report_t{};   // present thread
-    uint64_t report_presents = 0, report_drops = 0, report_skips = 0;
-    double hold_max_ms = 0;
-
-    void decouple_stop() {
-        if (pth.joinable()) {
-            {
-                std::lock_guard<std::mutex> lk(pmu);
-                pstop.store(true);
-                pcv.notify_all();
-            }
-            pth.join();
-        }
-    }
-
-    void decouple_destroy() {   // device idle, thread stopped
-        destroy_stages();
-        if (stage_ready) { vkDestroySemaphore(vk(), stage_ready, nullptr); vk_gauge_semaphores().sub(1); stage_ready = VK_NULL_HANDLE; }
-        if (pacquire) { vkDestroyFence(vk(), pacquire, nullptr); vk_gauge_fences().sub(1); pacquire = VK_NULL_HANDLE; }
-        if (pfence) { vkDestroyFence(vk(), pfence, nullptr); vk_gauge_fences().sub(1); pfence = VK_NULL_HANDLE; }
-        if (ppool) {
-            vkDestroyCommandPool(vk(), ppool, nullptr);
-            vk_gauge_command_pools().sub(1);
-            if (pcmd) vk_gauge_command_buffers().sub(1);
-            ppool = VK_NULL_HANDLE;
-            pcmd = VK_NULL_HANDLE;
-        }
-    }
 
     void probe_init() {
         if (probe_sem || headless || !ft::on()) return;
@@ -695,12 +400,6 @@ struct Renderer::Impl {
     }
 
     bool recreate(uint32_t want_w, uint32_t want_h) {
-        ParkGuard park(*this);   // [gfx] present_decouple: the present thread keeps off the swapchain while it is rebuilt
-        if (decouple) {
-            std::lock_guard<std::mutex> lk(pmu);
-            if (pending >= 0 && static_cast<size_t>(pending) < stage_state.size()) stage_state[static_cast<size_t>(pending)] = StageState::Free;
-            pending = -1;
-        }
         dev->wait_idle();
         built_kind = live_kind();
         const extras::OutputKind wanted = built_kind;
@@ -778,7 +477,6 @@ struct Renderer::Impl {
         VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         capture_supported = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
         if (capture_supported) usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-        if (decouple) usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;   // the present thread copies the staged frame in
         {   // the swapchain format goes through the same check as every image
             ImageDesc id;
             id.format = chosen.format;
@@ -873,7 +571,6 @@ struct Renderer::Impl {
             if (!create_semaphore(&t.render_done)) return false;
             targets.push_back(t);
         }
-        if (decouple && !create_stages()) return false;
         dirty = false;
         st.swapchain_creates++;
         NXLOG_I(kTag, "swapchain %ux%u, %u images, format %d, color space %d (%s), present mode %s%s", ext.width, ext.height, count, static_cast<int>(format),
@@ -925,10 +622,8 @@ struct Renderer::Impl {
     }
 
     void destroy_all() {
-        decouple_stop();
         dev->wait_idle();
         probe_stop_join();
-        decouple_destroy();
         for (auto& s : slots) {
             if (s.queries) { vkDestroyQueryPool(vk(), s.queries, nullptr); vk_gauge_query_pools().sub(1); }
             if (s.acquire) { vkDestroySemaphore(vk(), s.acquire, nullptr); vk_gauge_semaphores().sub(1); }
@@ -984,18 +679,6 @@ std::unique_ptr<Renderer> Renderer::create(Device& dev, const RendererDesc& desc
         if (error) *error = "could not create the frame slots";
         return nullptr;
     }
-    if (!s.headless && dev.present_queue() != VK_NULL_HANDLE) {   // [gfx] present_decouple (Device made the queue)
-        VkSurfaceCapabilitiesKHR caps = {};
-        vkGetPhysicalDeviceSurfaceCapabilitiesKHR(dev.physical(), dev.surface(), &caps);
-        if (s.latency && s.latency->enabled())
-            NXLOG_W(kTag, "[gfx] present_decouple off: the low-latency markers ([latency] mode) expect the present on the render thread");
-        else if (!(caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT))
-            NXLOG_W(kTag, "[gfx] present_decouple off: the swapchain images cannot be copied into");
-        else if (!s.decouple_init())
-            NXLOG_W(kTag, "[gfx] present_decouple off: could not create the present thread's objects");
-        else
-            s.decouple = true;
-    }
     int pw = static_cast<int>(s.headless_w), ph = static_cast<int>(s.headless_h);
     if (!s.headless) platform::pixel_size(&pw, &ph);
     if (!s.headless && (pw == 0 || ph == 0)) {
@@ -1006,12 +689,6 @@ std::unique_ptr<Renderer> Renderer::create(Device& dev, const RendererDesc& desc
     }
     s.last_px_w = pw;
     s.last_px_h = ph;
-    if (s.decouple) {
-        Impl* ip = &s;
-        s.pth = std::thread([ip] { ip->present_loop(); });
-        NXLOG_I(kTag, "present decoupled: frames are staged on the game's queue and presented by a present thread on its own queue "
-                      "(a frame it has not taken when the next is ready is dropped)");
-    }
     return r;
 }
 
@@ -1041,7 +718,6 @@ bool Renderer::begin_frame(FrameInfo* out) {
         s.last_px_h = ph;
     }
     if (s.wanted != extras::OutputKind::Sdr8 && s.live_kind() != s.built_kind) s.dirty = true;   // [hdr] mode / format changed (live)
-    if (s.decouple && s.pdirty.exchange(false)) s.dirty = true;   // the present thread saw OUT_OF_DATE / SUBOPTIMAL
     if (s.dirty && !s.recreate(static_cast<uint32_t>(pw), static_cast<uint32_t>(ph))) {
         s.st.skipped++;
         return false;
@@ -1051,10 +727,7 @@ bool Renderer::begin_frame(FrameInfo* out) {
         return false;
     }
 
-    if (s.kind != extras::OutputKind::Sdr8 && extras::hdr_state().metadata_serial != s.md_serial) {   // the game declared new levels
-        Impl::ParkGuard park(s);
-        s.apply_hdr_metadata();
-    }
+    if (s.kind != extras::OutputKind::Sdr8 && extras::hdr_state().metadata_serial != s.md_serial) s.apply_hdr_metadata();   // the game declared new levels
 
     Impl::Slot& slot = s.slots[s.cur_slot];
     for (;;) {
@@ -1069,24 +742,7 @@ bool Renderer::begin_frame(FrameInfo* out) {
     s.read_timestamps(slot);
 
     uint32_t idx = 0;
-    if (s.decouple) {
-        // No swapchain image here: the frame goes into a free staging image, and when there is none (the present thread is
-        // stuck and holds them all) this frame is not presented instead of waiting for the compositor.
-        int pick = -1;
-        {
-            std::lock_guard<std::mutex> lk(s.pmu);
-            for (size_t i = 0; i < s.stage_state.size(); ++i)
-                if (s.stage_state[i] == Impl::StageState::Free) { pick = static_cast<int>(i); break; }
-            if (pick >= 0) s.stage_state[static_cast<size_t>(pick)] = Impl::StageState::Drawing;
-        }
-        if (pick < 0) {
-            s.st.skipped++;
-            s.p_skips.fetch_add(1, std::memory_order_relaxed);
-            return false;
-        }
-        idx = static_cast<uint32_t>(pick);
-        s.cur_stage = idx;
-    } else if (s.headless) {
+    if (s.headless) {
         idx = static_cast<uint32_t>(s.frame_number % s.targets.size());
     } else {
         const auto t0 = std::chrono::steady_clock::now();
@@ -1136,12 +792,11 @@ bool Renderer::begin_frame(FrameInfo* out) {
         vkCmdResetQueryPool(slot.cmd, slot.queries, 0, 2);
         vkCmdWriteTimestamp2(slot.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, slot.queries, 0);
     }
-    const VkImage img = s.decouple ? s.stages[idx].image : s.targets[idx].image;
-    const VkImageView view = s.decouple ? s.stages[idx].view : s.targets[idx].view;
-    barrier(slot.cmd, img, s.decouple ? kStageUndefined : kAcquireUndefined, kColorAtt);
+    Impl::Target& t = s.targets[idx];
+    barrier(slot.cmd, t.image, kAcquireUndefined, kColorAtt);
 
     s.cur_image = idx;
-    s.info = FrameInfo{slot.cmd, img, view, s.format, s.extent, s.cur_slot, idx, s.frame_number, s.kind != extras::OutputKind::Sdr8};
+    s.info = FrameInfo{slot.cmd, t.image, t.view, s.format, s.extent, s.cur_slot, idx, s.frame_number, s.kind != extras::OutputKind::Sdr8};
     s.in_frame = true;
     if (out) *out = s.info;
     return true;
@@ -1153,11 +808,9 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
     if (!s.in_frame) return;
     s.in_frame = false;
     Impl::Slot& slot = s.slots[s.cur_slot];
-    // the image the frame was drawn into: the swapchain image, or with [gfx] present_decouple the staging image
-    const VkImage img = s.info.image;
-    const bool to_swapchain = !s.headless && !s.decouple;
+    Impl::Target& t = s.targets[s.cur_image];
     if (s.overlay) {
-        barrier(slot.cmd, img, kColorAtt, kColorAtt);
+        barrier(slot.cmd, t.image, kColorAtt, kColorAtt);
         s.overlay(s.info);
     }
     s.info.scene_depth_view = VK_NULL_HANDLE;
@@ -1174,12 +827,12 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         }
     }
     if (cap) {
-        barrier(slot.cmd, img, kColorAtt, kTransferSrc);
+        barrier(slot.cmd, t.image, kColorAtt, kTransferSrc);
         VkBufferImageCopy2 region = {VK_STRUCTURE_TYPE_BUFFER_IMAGE_COPY_2};
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         region.imageExtent = {w, h, 1};
         VkCopyImageToBufferInfo2 ci = {VK_STRUCTURE_TYPE_COPY_IMAGE_TO_BUFFER_INFO_2};
-        ci.srcImage = img;
+        ci.srcImage = t.image;
         ci.srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         ci.dstBuffer = cap.buffer;
         ci.regionCount = 1;
@@ -1194,11 +847,9 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         di.memoryBarrierCount = 1;
         di.pMemoryBarriers = &mb;
         vkCmdPipelineBarrier2(slot.cmd, &di);
-        if (to_swapchain) barrier(slot.cmd, img, kTransferSrc, kPresent);   // a staging image stays in TRANSFER_SRC for the copy
-    } else if (to_swapchain) {
-        barrier(slot.cmd, img, kColorAtt, kPresent);
-    } else if (s.decouple) {
-        barrier(slot.cmd, img, kColorAtt, kTransferSrc);
+        if (!s.headless) barrier(slot.cmd, t.image, kTransferSrc, kPresent);
+    } else if (!s.headless) {
+        barrier(slot.cmd, t.image, kColorAtt, kPresent);
     }
     if (slot.queries) {
         vkCmdWriteTimestamp2(slot.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, slot.queries, 1);
@@ -1209,7 +860,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
 
     VkSemaphoreSubmitInfo waits[3] = {};
     uint32_t nwaits = 0;
-    if (to_swapchain) {
+    if (!s.headless) {
         waits[nwaits].sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
         waits[nwaits].semaphore = slot.acquire;
         waits[nwaits].stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -1232,15 +883,8 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         nwaits++;
     }
     VkSemaphoreSubmitInfo signal = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    signal.semaphore = t.render_done;
     signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    uint64_t stage_value = 0;
-    if (to_swapchain) {
-        signal.semaphore = s.targets[s.cur_image].render_done;
-    } else if (s.decouple) {   // the present thread's copy waits for this value
-        stage_value = ++s.ready_seq;
-        signal.semaphore = s.stage_ready;
-        signal.value = stage_value;
-    }
     std::vector<VkCommandBufferSubmitInfo> cbs(prefix ? prefix->count + 1 : 1, VkCommandBufferSubmitInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO});
     for (uint32_t i = 0; prefix && i < prefix->count; i++) cbs[i].commandBuffer = prefix->cmds[i];
     cbs.back().commandBuffer = slot.cmd;
@@ -1250,7 +894,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
     VkSemaphoreSubmitInfo signals[4] = {};
     si.waitSemaphoreInfoCount = nwaits;
     si.pWaitSemaphoreInfos = nwaits ? waits : nullptr;
-    if (signal.semaphore) signals[si.signalSemaphoreInfoCount++] = signal;
+    if (!s.headless) signals[si.signalSemaphoreInfoCount++] = signal;
     if (prefix && prefix->timeline) {
         VkSemaphoreSubmitInfo& tl = signals[si.signalSemaphoreInfoCount++];
         tl = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
@@ -1282,7 +926,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
                         pms, static_cast<unsigned long long>(id));
             }
         }
-        if (to_swapchain && s.latency->enabled() && s.latency->backend() == extras::LowLatency::Backend::Reflex) present_id = id;
+        if (s.latency->enabled() && s.latency->backend() == extras::LowLatency::Backend::Reflex) present_id = id;
         s.probe_init();
         if (s.probe_sem) {
             probe_value = ++s.probe_next;
@@ -1319,24 +963,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         }
         else if (probe_value) s.probe_published.store(probe_value);
         if (prefix) prefix->submitted = submit_r == VK_SUCCESS;
-        if (s.decouple) {   // hand the staged frame to the present thread; one it has not taken yet is dropped
-            std::lock_guard<std::mutex> lk(s.pmu);
-            const size_t cur = s.cur_stage;
-            if (submit_r == VK_SUCCESS && cur < s.stage_state.size()) {
-                if (s.pending >= 0) {
-                    s.stage_state[static_cast<size_t>(s.pending)] = Impl::StageState::Free;
-                    s.p_drops.fetch_add(1, std::memory_order_relaxed);
-                }
-                s.stage_state[cur] = Impl::StageState::Pending;
-                s.pending = static_cast<int>(cur);
-                s.pending_value = stage_value;
-                s.pcv.notify_all();
-            } else if (cur < s.stage_state.size()) {
-                s.stage_state[cur] = Impl::StageState::Free;
-            }
-        }
-        if (submit_r == VK_SUCCESS && to_swapchain) {
-            Impl::Target& t = s.targets[s.cur_image];
+        if (submit_r == VK_SUCCESS && !s.headless) {
             VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
             pi.waitSemaphoreCount = 1;
             pi.pWaitSemaphores = &t.render_done;
@@ -1504,13 +1131,7 @@ void Renderer::capture_next_frame(std::vector<uint8_t>* rgba, uint32_t* width, u
 
 bool Renderer::capture_pending() const { return impl_->cap_pending.load(std::memory_order_relaxed); }
 
-RendererStats Renderer::stats() const {
-    RendererStats r = impl_->st;
-    r.presents += impl_->p_presents.load(std::memory_order_relaxed);
-    r.present_drops = impl_->p_drops.load(std::memory_order_relaxed);
-    r.present_skips = impl_->p_skips.load(std::memory_order_relaxed);
-    return r;
-}
+RendererStats Renderer::stats() const { return impl_->st; }
 void Renderer::wait_idle() { impl_->dev->wait_idle(); }
 
 }  // namespace nxrt::gfx

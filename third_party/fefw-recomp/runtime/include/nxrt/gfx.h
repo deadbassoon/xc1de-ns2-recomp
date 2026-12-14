@@ -175,9 +175,6 @@ public:
     VkQueue queue() const { return queue_; }
     uint32_t queue_family() const { return queue_family_; }
     std::mutex& queue_mutex() { return queue_mutex_; }              // hold while calling vkQueueSubmit / vkQueuePresentKHR
-    // [gfx] present_decouple: a second queue of queue_family(), used only by the renderer's present thread; null when off.
-    VkQueue present_queue() const { return present_queue_; }
-    std::mutex& present_queue_mutex() { return present_queue_mutex_; }   // hold while calling vkQueueSubmit / vkQueuePresentKHR on it
     VmaAllocator allocator() const { return vma_; }
     VkSurfaceKHR surface() const { return surface_; }              // null when headless
     bool headless() const { return surface_ == VK_NULL_HANDLE; }
@@ -244,8 +241,6 @@ private:
     uint32_t queue_family_ = 0;
     uint32_t timestamp_valid_bits_ = 0;
     mutable std::mutex queue_mutex_;
-    VkQueue present_queue_ = VK_NULL_HANDLE;
-    mutable std::mutex present_queue_mutex_;
     VmaAllocator vma_ = nullptr;
     VmaPool stream_tex_pool_ = nullptr;   // [gfx] vma_tex_pool; null when off or unsupported
     VkPhysicalDeviceProperties props_ = {};
@@ -293,10 +288,6 @@ struct RendererStats {
     uint64_t frames = 0;                  // frames submitted
     uint64_t presents = 0;                // vkQueuePresentKHR calls (0 when headless)
     uint64_t skipped = 0;                 // begin_frame returned false
-    // [gfx] present_decouple: frames drawn but replaced by a newer one before the present thread took them, and begin_frame
-    // calls that found no free staging image (both 0 when off)
-    uint64_t present_drops = 0;
-    uint64_t present_skips = 0;
     uint64_t swapchain_creates = 0;       // swapchains created (first one included)
     uint64_t out_of_date = 0;             // OUT_OF_DATE / SUBOPTIMAL results seen
     uint64_t screenshots = 0;
