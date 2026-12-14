@@ -113,7 +113,8 @@ if(NXRT_BUILD_TESTS)
     list(REMOVE_DUPLICATES NXRT_GFX_GROUPS)
     foreach(g ${NXRT_GFX_GROUPS})
         add_test(NAME ${g} COMMAND nxrt_gfx_tests ${g} WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
-        set_tests_properties(${g} PROPERTIES TIMEOUT 300 ENVIRONMENT "NXRT_GFX_HIDDEN=1")
+        # NXRT_NVN_PRESENT_AHEAD=0: the game presents one frame ahead of the render thread (nvn_gpu.cpp); the scene tests capture what a present showed
+        set_tests_properties(${g} PROPERTIES TIMEOUT 300 ENVIRONMENT "NXRT_GFX_HIDDEN=1;NXRT_NVN_PRESENT_AHEAD=0")
     endforeach()
     # Timing oracles must not share the machine with another test of this suite.
     foreach(g gfx_limiter gfx_pacing)
