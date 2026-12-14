@@ -51,6 +51,7 @@
 #include "features/fx_arena.h"
 #include "features/gfx_ns2.h"
 #include "features/input.h"
+#include "features/prompts.h"
 #include "features/shader_prepare.h"
 #include "features/ui_lerp.h"
 #include "xc1dens2/xc1dens2_game.h"
@@ -432,6 +433,7 @@ int main(int argc, char **argv) {
         po.window = !headless;
         po.overlay = !headless;
         nxrt::play::start(po);
+        if (!headless) xc1de::prompts::install();   // the button icons follow [prompts] style (features/prompts.cpp)
     }
     // Input (features/input.cpp): the live source plus XC1DE_PRESS / XC1DE_ROUTE. Must be set after play::start, which
     // installs its own source.
@@ -635,6 +637,7 @@ int main(int argc, char **argv) {
     ctx->x[30] = 0;
     NXLOG_I("boot", "entering guest at 0x%llx (x1 = main thread handle 0x%x)", static_cast<unsigned long long>(entry), h);    nxrt::dispatch_call(ctx, entry);
     NXLOG_I("boot", "the entry function returned (x0 = 0x%llx)", static_cast<unsigned long long>(ctx->x[0]));
+    xc1de::prompts::shutdown();   // the icon watcher stops before the runtime goes
     nxrt::kernel::main_thread_release();
     nxrt::shutdown();
     return static_cast<int>(ctx->x[0] & 0xff);
