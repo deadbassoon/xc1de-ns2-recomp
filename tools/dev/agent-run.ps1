@@ -257,34 +257,36 @@ if (Test-Path -LiteralPath $resultJson) { $test = Get-Content -LiteralPath $resu
 
 $iniKeys = @(Get-Content -LiteralPath (Join-Path $box 'nxrt.ini') | Where-Object { $_.Trim() -match '^[^;#\[=][^=]*=' }).Count
 $iniMode = 'reference'; if ($UserIni) { $iniMode = 'user' }
-# settings: the runtime's own config dump (non-default keys), with where each came from
-$setEnv = @{}; foreach ($s1 in $sets) { if ($s1 -match '^\s*([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\s*=') { $setEnv[("NXRT_{0}_{1}" -f $Matches[1], $Matches[2]).ToUpper()] = $true } }
-$launchEnv = Read-KeyValueFile (Join-Path $Install 'launch.env')
+# settings: every key that is set, by the runtime's precedence (env over ini; env = launch.env, then agent-run's own values, then
+# -Set), each with the source that won. The runtime's config dump (written once at startup, so without the keys the game's own
+# features read later) supplies the effective values it lists.
+$envMap = Get-KeyEnvMap $script:RepoRoot
 $settings = [ordered]@{}
-if (Test-Path -LiteralPath $log) {
-    foreach ($l in Get-Content -LiteralPath $log -TotalCount 400) {
-        if ($l -notmatch 'config: (?:\[([^\]]+)\] )?(\S+) = (.*) \((env|ini|default)\)\s*$') { continue }
-        $sec = $Matches[1]; $key = $Matches[2]; $val = $Matches[3].Trim("'"); $src = $Matches[4]
-        $id = $key; if ($sec) { $id = "$sec.$key" }
-        if ($src -eq 'default') { $settings.Remove($id); continue }
-        if ($src -eq 'env') {
-            $en = ('NXRT_' + ($id -replace '\.', '_')).ToUpper()
-            if ($setEnv.ContainsKey($en)) { $src = '-Set' } elseif ($launchEnv.Contains($en)) { $src = 'launch.env' } else { $src = 'agent-run' }
-        }
-        $settings[$id] = "$val ($src)"
-    }
-}
-# the dump is written once at startup, before the game's own features read their keys: ini keys it has not listed are added
+function Set-Setting([string]$Id, [string]$Val, [string]$Src) { $script:settings[$Id] = "$Val ($Src)" }
 $sec = ''
 foreach ($l in (Get-Content -LiteralPath (Join-Path $box 'nxrt.ini'))) {
     $t = $l.Trim()
     if ($t -match '^\[(.+)\]$') { $sec = $Matches[1].Trim(); continue }
-    if ($t -match '^([^=;#\[]+?)\s*=\s*(.*?)\s*$') {
-        $id = ("{0}.{1}" -f $sec, $Matches[1].Trim()); $have = $false
-        foreach ($k in @($settings.Keys)) { if ($k -ieq $id) { $have = $true } }
-        if (-not $have) { $settings[$id] = "$($Matches[2]) (ini)" }
+    if ($t -match '^([^=;#\[]+?)\s*=\s*(.*?)\s*$') { Set-Setting (Join-KeyId $sec $Matches[1].Trim()) $Matches[2] 'ini' }
+}
+$launchEnv = Read-KeyValueFile (Join-Path $Install 'launch.env')
+$setEnv = @{}
+foreach ($s1 in $sets) { if ($s1 -match '^\s*([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\s*=(.*)$') { $setEnv[("NXRT_{0}_{1}" -f $Matches[1], $Matches[2]).ToUpper()] = $true } }
+foreach ($k in $envs.Keys) {
+    if (-not $envMap.ContainsKey($k)) { continue }
+    $src = 'agent-run'
+    if ($setEnv.ContainsKey($k)) { $src = '-Set' } elseif ($launchEnv.Contains($k) -and $launchEnv[$k] -eq $envs[$k]) { $src = 'launch.env' }
+    Set-Setting $envMap[$k] $envs[$k] $src
+}
+if (Test-Path -LiteralPath $log) {
+    foreach ($l in Get-Content -LiteralPath $log -TotalCount 400) {
+        if ($l -notmatch 'config: (?:\[([^\]]+)\] )?(\S+) = (.*) \((env|ini|default)\)\s*$') { continue }
+        $id = Join-KeyId $Matches[1] $Matches[2]
+        if (-not $settings.Contains($id)) { if ($Matches[4] -ne 'default') { Set-Setting $id $Matches[3].Trim("'") $Matches[4] }; continue }
+        if ($Matches[4] -eq 'default') { $settings.Remove($id) }
     }
-}$verdict = 'PASS'; $why = @()
+}
+$verdict = 'PASS'; $why = @()
 if ($reports.Count) { $verdict = 'FAIL'; $why += "reports: $($reports -join ', ')" }
 if ($frames -eq 0) { $verdict = 'FAIL'; $why += 'no presented frames (no hitch summary in the log)' }
 if (-not $stopped -and -not $Script) { $verdict = 'FAIL'; $why += "the game exited by itself after less than $Seconds s (code $code)" }
