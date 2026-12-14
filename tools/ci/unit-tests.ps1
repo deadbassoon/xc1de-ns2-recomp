@@ -28,7 +28,7 @@ $ct = (Get-Command ctest -ErrorAction SilentlyContinue).Source
 if (-not $ct) {
     $dirs = @($env:NX_CMAKE_BIN)
     if ($env:NX_TOOLCHAIN) { $dirs += (Join-Path $env:NX_TOOLCHAIN 'cmakepy\cmake\data\bin') }
-    $dirs += (Join-Path $rt 'work\no-toolchain\cmakepy\cmake\data\bin'), 'C:\Program Files\CMake\bin'
+    $dirs += (Join-Path $rt '..\work\no-toolchain\cmakepy\cmake\data\bin'), 'C:\Program Files\CMake\bin'
     foreach ($d in $dirs) { if ($d -and (Test-Path -LiteralPath (Join-Path $d 'ctest.exe'))) { $ct = Join-Path $d 'ctest.exe'; break } }
 }
 if (-not $ct) { Write-Host 'unit-tests: FAIL: ctest.exe not found (put CMake on PATH or set NX_CMAKE_BIN)'; exit 1 }
