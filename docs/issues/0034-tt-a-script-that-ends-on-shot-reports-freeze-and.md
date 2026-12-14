@@ -69,3 +69,4 @@ Dev tooling only: run `agent-run.ps1 -Script tests\tt\shot_end.tt -Seconds 90 -W
 - 2026-12-13 10:36: status new -> triaged
 - 2026-12-14 00:42: status triaged -> in-progress; branch  -> feature/tt-shot-end
 - 2026-12-14 00:47: status in-progress -> fix-ready
+- 2026-12-14: review fixes: shot_frame_ stores frame+1 (a shot on frame 0 no longer skips the end guards; tests/tt/shot_end0.tt: shots\first.png written, result.json pass, run 20261214-005129; the runner has no unit test for it); agent-run topic falls back to 'detached' (git call guarded) and refuses an empty topic.

@@ -53,9 +53,12 @@ if (-not (Test-Path -LiteralPath $dll)) { throw "no DLL at $dll (run tools\dev\b
 $info = Get-BuildInfo $Build
 if (-not $Topic) {
     # the calling worktree's branch (this script's repo), not the build's: -Build <other tree>\build\rt would file the run under that tree's topic
-    $b = (Get-GitInfo $script:RepoRoot).Branch
+    $b = ''
+    try { $b = (Get-GitInfo $script:RepoRoot).Branch } catch { }
     if (-not $b -or $b -eq 'HEAD') { $b = $info['branch'] }
+    if (-not $b) { $b = 'detached' }
     $Topic = ($b -replace '^feature/', '' -replace '[^A-Za-z0-9-]', '-')
+    if (-not $Topic) { $Topic = 'detached' }
 }
 
 # ---- key check: every key of the ini, -Set and -Unset must exist in the runtime's registry (config/keys.tsv) ----
@@ -72,6 +75,7 @@ foreach ($s0 in $Set) { foreach ($e in ($s0 -split ',')) { if ($e -match '^\s*([
 foreach ($u0 in $Unset) { foreach ($e in ($u0 -split ',')) { $e = $e.Trim(); if ($e -and -not $known.Contains($e.ToLower())) { $badArgs += "-Unset $e" } } }
 if ($badArgs.Count) { throw ("unknown keys (not in config/keys.tsv): " + ($badArgs -join ', ')) }
 
+if (-not $Topic.Trim()) { throw 'empty sandbox topic: refusing' }
 $sandRoot = Join-Path $Install 'work\sandbox'
 $box = Join-Path $sandRoot $Topic
 $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
