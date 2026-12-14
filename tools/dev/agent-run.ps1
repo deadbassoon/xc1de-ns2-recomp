@@ -20,7 +20,9 @@
   powershell -File tools\dev\agent-run.ps1 -Script tests\tt\title.tt -Save title-fixture -Seconds 300
 
 .NOTES
-  Sound is muted ([audio] volume = 0) unless -Sound is given.
+  The sandbox nxrt.ini is tests\ini\reference.ini (the test machine's setup) unless -UserIni (the install's). Keys of the
+  ini, -Set and -Unset must be in config/keys.tsv: unknown ones refuse the run (with -UserIni: a warning). summary.json
+  "settings" lists every key that differs from its default with its source. Sound is muted ([audio] volume = 0) unless -Sound is given.
   Verdict: FAIL on a crash, freeze, fatal or device-lost report, or no presented frames; otherwise PASS (errors in
   the log are counted and listed, not judged: compare with a baseline run). With -Script the testtools verdict
   (result.json) decides.
@@ -38,7 +40,8 @@ param(
     [switch]$DebugMode,
     [string]$Install = '',
     [string]$Exe = '',
-    [switch]$Sound
+    [switch]$Sound,
+    [switch]$UserIni   # run on the install's nxrt.ini instead of tests\ini\reference.ini
 )
 . "$PSScriptRoot\common.ps1"
 
@@ -52,6 +55,20 @@ if (-not $Topic) {
     if (-not $b) { $b = (Get-GitInfo $script:RepoRoot).Branch }
     $Topic = ($b -replace '^feature/', '' -replace '[^A-Za-z0-9-]', '-')
 }
+
+# ---- key check: every key of the ini, -Set and -Unset must exist in the runtime's registry (config/keys.tsv) ----
+$known = Get-KnownKeys $script:RepoRoot
+$refIni = Join-Path $script:RepoRoot 'tests\ini\reference.ini'
+if ($UserIni) { $srcIni = Join-Path $Install 'nxrt.ini' } else { $srcIni = $refIni }
+$unknown = @(Get-IniKeys $srcIni | Where-Object { -not $known.Contains($_) })
+if ($unknown.Count) {
+    if ($UserIni) { Write-Warning ("the install's nxrt.ini has keys the runtime does not know (ignored by it): " + ($unknown -join ', ')) }
+    else { throw ("tests\ini\reference.ini has unknown keys: " + ($unknown -join ', ')) }
+}
+$badArgs = @()
+foreach ($s0 in $Set) { foreach ($e in ($s0 -split ',')) { if ($e -match '^\s*([A-Za-z0-9_]+\.[A-Za-z0-9_]+)\s*=' -and -not $known.Contains($Matches[1].ToLower())) { $badArgs += "-Set $($Matches[1])" } } }
+foreach ($u0 in $Unset) { foreach ($e in ($u0 -split ',')) { $e = $e.Trim(); if ($e -and -not $known.Contains($e.ToLower())) { $badArgs += "-Unset $e" } } }
+if ($badArgs.Count) { throw ("unknown keys (not in config/keys.tsv): " + ($badArgs -join ', ')) }
 
 $sandRoot = Join-Path $Install 'work\sandbox'
 $box = Join-Path $sandRoot $Topic
@@ -104,7 +121,7 @@ try {
     Copy-Item -LiteralPath $dll -Destination (Join-Path $box 'xc1de_rt.dll') -Force
     $map = Join-Path $Build 'xc1de_rt.map'
     if (Test-Path -LiteralPath $map) { Copy-Item -LiteralPath $map -Destination (Join-Path $box 'xc1de_rt.map') -Force }
-    Copy-Item -LiteralPath (Join-Path $Install 'nxrt.ini') -Destination (Join-Path $box 'nxrt.ini') -Force
+    Copy-Item -LiteralPath $srcIni -Destination (Join-Path $box 'nxrt.ini') -Force
     # -Unset sec.key,...: drop those keys from the sandbox copy of nxrt.ini (the install's is never written), to run with a key's built-in default
     if ($Unset.Count) {
         $drop = @(); foreach ($u in $Unset) { $drop += ($u -split ',') | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ } }
@@ -238,6 +255,37 @@ $test = $null
 $resultJson = Join-Path $run 'test\result.json'
 if (Test-Path -LiteralPath $resultJson) { $test = Get-Content -LiteralPath $resultJson -Raw | ConvertFrom-Json }
 
+$iniKeys = @(Get-Content -LiteralPath (Join-Path $box 'nxrt.ini') | Where-Object { $_.Trim() -match '^[^;#\[=][^=]*=' }).Count
+$iniMode = 'reference'; if ($UserIni) { $iniMode = 'user' }
+# settings: every key that is set, by the runtime's precedence (env over ini; env = launch.env, then agent-run's own values, then
+# -Set), each with the source that won. The runtime's config dump (written once at startup, so without the keys the game's own
+# features read later) supplies the effective values it lists.
+$envMap = Get-KeyEnvMap $script:RepoRoot
+$settings = [ordered]@{}
+function Set-Setting([string]$Id, [string]$Val, [string]$Src) { $script:settings[$Id] = "$Val ($Src)" }
+$sec = ''
+foreach ($l in (Get-Content -LiteralPath (Join-Path $box 'nxrt.ini'))) {
+    $t = $l.Trim()
+    if ($t -match '^\[(.+)\]$') { $sec = $Matches[1].Trim(); continue }
+    if ($t -match '^([^=;#\[]+?)\s*=\s*(.*?)\s*$') { Set-Setting (Join-KeyId $sec $Matches[1].Trim()) $Matches[2] 'ini' }
+}
+$launchEnv = Read-KeyValueFile (Join-Path $Install 'launch.env')
+$setEnv = @{}
+foreach ($s1 in $sets) { if ($s1 -match '^\s*([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\s*=(.*)$') { $setEnv[("NXRT_{0}_{1}" -f $Matches[1], $Matches[2]).ToUpper()] = $true } }
+foreach ($k in $envs.Keys) {
+    if (-not $envMap.ContainsKey($k)) { continue }
+    $src = 'agent-run'
+    if ($setEnv.ContainsKey($k)) { $src = '-Set' } elseif ($launchEnv.Contains($k) -and $launchEnv[$k] -eq $envs[$k]) { $src = 'launch.env' }
+    Set-Setting $envMap[$k] $envs[$k] $src
+}
+if (Test-Path -LiteralPath $log) {
+    foreach ($l in Get-Content -LiteralPath $log -TotalCount 400) {
+        if ($l -notmatch 'config: (?:\[([^\]]+)\] )?(\S+) = (.*) \((env|ini|default)\)\s*$') { continue }
+        $id = Join-KeyId $Matches[1] $Matches[2]
+        if (-not $settings.Contains($id)) { if ($Matches[4] -ne 'default') { Set-Setting $id $Matches[3].Trim("'") $Matches[4] }; continue }
+        if ($Matches[4] -eq 'default') { $settings.Remove($id) }
+    }
+}
 $verdict = 'PASS'; $why = @()
 if ($reports.Count) { $verdict = 'FAIL'; $why += "reports: $($reports -join ', ')" }
 if ($frames -eq 0) { $verdict = 'FAIL'; $why += 'no presented frames (no hitch summary in the log)' }
@@ -251,7 +299,7 @@ $summary = [ordered]@{
     seconds = $Seconds; stopped_by_script = $stopped; exit_code = $code; frames = $frames
     last_hitch = ($hitch | Select-Object -Last 2); errors = $errors.Count; warnings = $warnCount
     top_errors = @($distinctErr | ForEach-Object { "$($_.Count)x $($_.Name)" }); missing_shader_files = $missing
-    reports = $reports; run_dir = $run; log = $log; sets = $sets
+    ini = $iniMode; settings = $settings; ini_keys = $iniKeys; reports = $reports; run_dir = $run; log = $log; sets = $sets
 }
 $summary | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $run 'summary.json') -Encoding utf8
 Write-Host ''

@@ -22,6 +22,7 @@ You implement exactly one issue of the XC1 DE NS2 recomp. The prompt names the i
   `-UpdateAllowlists` and commit the shrunken lists; never add lines to them.
 - Game-run budget: `docs/TESTING.md`, "Game-run budget and performance runs": one run per variant, performance with
   `tests/tt/perf_rotate.tt`, check the place before the numbers, reuse runs of the same DLL.
+- A report on a run quotes the `settings` of its `summary.json` (the keys off their defaults; the ini is `tests/ini/reference.ini` unless `-UserIni`).
 - Smoke: `powershell -File tools\dev\agent-run.ps1 -Seconds 60 [-Set ...]` must PASS. It is the only way you may
   start the game (`docs/INVARIANTS.md`). If it refuses because the game is running, wait and retry later; never stop
   another process. Compare error counts with a run of dev when they matter.

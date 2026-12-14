@@ -97,3 +97,44 @@ function Get-Python {
     if ($py) { return @($py.Source, '-3') }
     return @('python')
 }
+
+function Get-KnownKeys([string]$Root) {
+    # Every key the runtime reads, "section.key" lower-case: config/keys.tsv (generated from the code by tools/ci/config_table.py,
+    # debug keys included; a sectionless key is just "key").
+    $set = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($l in Get-Content -LiteralPath (Join-Path $Root 'config\keys.tsv')) {
+        if ($l.StartsWith('#') -or -not $l.Trim()) { continue }
+        $f = $l -split "`t"
+        if ($f.Count -lt 2) { continue }
+        if ($f[0]) { [void]$set.Add(("{0}.{1}" -f $f[0], $f[1]).ToLower()) } else { [void]$set.Add($f[1].ToLower()) }
+    }
+    return ,$set
+}
+
+function Get-IniKeys([string]$Path) {
+    # "section.key" (lower-case) of every key line of an ini file.
+    $sec = ''; $out = @()
+    foreach ($l in (Get-Content -LiteralPath $Path)) {
+        $t = $l.Trim()
+        if ($t -match '^\[(.+)\]$') { $sec = $Matches[1].Trim(); continue }
+        if ($t -match '^([^=;#\[]+?)\s*=') { $out += (Join-KeyId $sec $Matches[1].Trim()) }
+    }
+    return $out
+}
+
+function Join-KeyId([string]$Section, [string]$Key) {
+    # "section.key" lower-case; a key before any section header is just "key" (as in keys.tsv)
+    if ($Section) { return ("{0}.{1}" -f $Section, $Key).ToLower() }
+    return $Key.ToLower()
+}
+
+function Get-KeyEnvMap([string]$Root) {
+    # environment variable name -> "section.key", from the env column of config/keys.tsv (never guessed from underscores)
+    $map = @{}
+    foreach ($l in Get-Content -LiteralPath (Join-Path $Root 'config\keys.tsv')) {
+        if ($l.StartsWith('#') -or -not $l.Trim()) { continue }
+        $f = $l -split "`t"
+        if ($f.Count -ge 4 -and $f[3]) { $map[$f[3]] = (Join-KeyId $f[0] $f[1]) }
+    }
+    return $map
+}
