@@ -1490,7 +1490,7 @@ void cap_note_gfx_vb_subpage(Mirror* m, uint64_t lo, uint64_t hi) {
 }
 }  // namespace
 
-BufRef mirror_capture_bind(uint64_t gpu_address, uint64_t size, bool write, bool gfx_no_wb, bool is_vertex) {
+BufRef mirror_capture_bind(uint64_t gpu_address, uint64_t size, bool write, bool gfx_no_wb, bool is_vertex, bool wb_small) {
     MemoryPool* mp = nullptr;
     PoolGpu* pg = nullptr;
     uint64_t poff = 0;
@@ -1518,6 +1518,12 @@ BufRef mirror_capture_bind(uint64_t gpu_address, uint64_t size, bool write, bool
     ++g_cap_binds;
     const uint64_t end_off = std::min<uint64_t>(poff + plan.size, m->npages * kPageBytes);
     if (write) { ++g_cap_wbinds; cap_note_write(m, poff, end_off); }
+    else if (wb_small) {
+        // [nvn] mirror_gfx_wb_small_bytes: written back to the pool at the submission's end, but NOT put in g_cap_wr: the in-flight
+        // exclusion would keep the CPU's next-frame reset of a draw-once gate (100000.0f -> 0.0f, a present_ahead game writes it
+        // while the GPU still runs) out of the copy, and the gate would stay set (the DLC movie froze that way, MODIFICATIONS.md).
+        g_cap_wb.push_back({m, poff, end_off, current_serial()});
+    }
     else if (gfx_no_wb && gfx_subpage_enabled()) { cap_note_gfx_vb_subpage(m, poff, end_off); }
     else if (is_vertex && gfx_subpage_enabled()) { cap_note_vb(m, poff, end_off); }
     out.buffer = cb;
