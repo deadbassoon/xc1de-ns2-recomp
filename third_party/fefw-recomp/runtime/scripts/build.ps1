@@ -23,5 +23,7 @@ $bld = "cmake --build `"$bd`" -j $Jobs"
 if ($Verbose) { $bld += " --verbose" }
 $cmd = "call `"$env_cmd`" && $cfg && $bld"
 if ($Test) { $cmd += " && ctest --test-dir `"$bd`" --output-on-failure"; if ($Filter) { $cmd += " -R $Filter" } }
+# stderr text of a native tool (vcvars, tar) must not stop the script: only the exit code counts
+$ErrorActionPreference = "Continue"
 cmd /c $cmd
 exit $LASTEXITCODE

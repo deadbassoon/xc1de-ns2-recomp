@@ -26,7 +26,8 @@ def density(path):
 
 def main():
     run = sys.argv[1] if len(sys.argv) > 1 else '.'
-    for n in ('x4_load', 'x1_live', 'x4_live'):
+    F = sys.argv[2] if len(sys.argv) > 2 else '4'   # the raised factor (issue 0039: field_0039.tt uses 8)
+    for n in ('x%s_load' % F, 'x1_live', 'x%s_live' % F):
         p = os.path.join(run, 'shots', n + '.png')
         if os.path.exists(p):
             v = density(p)
@@ -39,7 +40,12 @@ def main():
     c9_loaded = None
     mat_load, mat_live = 0, {}
     t0_dropped = False
+    arena_kb, arena_full = None, []
     for line in open(log, encoding='utf-8', errors='replace'):
+        # (issue 0039) the effect arena must cover the factor (F^2 x 128 KiB) and no frame may run past it
+        m = re.search(r'fx arena: effect lists get an arena of (\d+) KiB', line)
+        if m: arena_kb = int(m.group(1))
+        if 'fx arena full' in line or 'fx arena overflow' in line: arena_full.append(line.strip()[:160])
         m = PREFIX.match(line)
         thread = m.group(1) if m else '?'
         m = re.search(r'script: config \[xc1de\] grass_distance = (\S+)', line)
@@ -60,14 +66,18 @@ def main():
             if m.group(1) == 'ma0101' and mm: mat_live[m.group(2) + '->' + m.group(3)] = int(mm.group(1))
             if m.group(1) == 'ma0000': print('title live: ' + line.strip()[:160])
     print('Colony 9 loaded at: x%s' % c9_loaded)
-    for k in ('4->1', '1->4'): print('live x%s: %s' % (k, seen.get(k, 'not seen')))
+    for k in (F + '->1', '1->' + F): print('live x%s: %s' % (k, seen.get(k, 'not seen')))
     print('bind thread(s): %s, live write thread(s): %s, ma0000 dropped: %s' % (sorted(bind_threads), sorted(live_threads), t0_dropped))
     print('material fade ends: raised at load %d, changed live %s' % (mat_load, mat_live))
     if mat_load < 6: fails.append('Colony 9 load line: %d material fade ends raised (want 6)' % mat_load)
-    for k in ('4->1', '1->4'):
+    for k in (F + '->1', '1->' + F):
         if mat_live.get(k, 0) < 1: fails.append('live x%s moved no material fade end' % k)
-    if c9_loaded != '4': fails.append('Colony 9 not loaded at x4')
-    for k in ('4->1', '1->4'):
+    if os.path.exists(os.path.join(run, 'xc1de_boot_crash.txt')): fails.append('crashed (xc1de_boot_crash.txt; issue 0039: a grid radius past the cell bitmap)')
+    if c9_loaded != F: fails.append('Colony 9 not loaded at x' + F)
+    print('effect arena: %s KiB, frames past it: %d' % (arena_kb, len(arena_full)))
+    if arena_kb is None or arena_kb < float(F) ** 2 * 128: fails.append('effect arena %s KiB < x%s^2 x 128 KiB' % (arena_kb, F))
+    for l in arena_full[:3]: fails.append('arena: ' + l)
+    for k in (F + '->1', '1->' + F):
         if k not in seen: fails.append('live x%s not seen' % k)
     if not t0_dropped: fails.append('ma0000 record not dropped by its map')
     if not bind_threads or not live_threads <= bind_threads or not all(t.startswith('guest-') for t in live_threads):

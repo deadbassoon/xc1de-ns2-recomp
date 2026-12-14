@@ -103,6 +103,9 @@ if(NXRT_BUILD_TESTS)
     endforeach()
 
     set(NXRT_GFX_GROUPS "")
+    # Groups that call present_and_capture (tests/gfx/nvn_app.h): they need NXRT_NVN_PRESENT_AHEAD=0. Add a new capture group here.
+    set(NXRT_GFX_CAPTURE_GROUPS gfx_nvn_gpl gfx_nvn_prewarm gfx_nvn_scene_clear gfx_nvn_scene_commands gfx_nvn_scene_geometry
+        gfx_nvn_scene_msaa gfx_nvn_scene_state gfx_nvn_scene_texture gfx_nvn_scene_triangle)
     foreach(src ${NXRT_GFX_TEST_SOURCES})
         file(STRINGS "${src}" lines REGEX "^NXTEST_GROUP[(]")
         foreach(l ${lines})
@@ -113,7 +116,13 @@ if(NXRT_BUILD_TESTS)
     list(REMOVE_DUPLICATES NXRT_GFX_GROUPS)
     foreach(g ${NXRT_GFX_GROUPS})
         add_test(NAME ${g} COMMAND nxrt_gfx_tests ${g} WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
-        set_tests_properties(${g} PROPERTIES TIMEOUT 300 ENVIRONMENT "NXRT_GFX_HIDDEN=1")
+        # NXRT_NVN_PRESENT_AHEAD=0 only for the groups that call present_and_capture: the shipped default (1, one frame ahead of
+        # the render thread, nvn_gpu.cpp) keeps applying to pacing/limiter and the rest.
+        set(_env "NXRT_GFX_HIDDEN=1")
+        if(${g} IN_LIST NXRT_GFX_CAPTURE_GROUPS)
+            list(APPEND _env "NXRT_NVN_PRESENT_AHEAD=0")
+        endif()
+        set_tests_properties(${g} PROPERTIES TIMEOUT 300 ENVIRONMENT "${_env}")
     endforeach()
     # Timing oracles must not share the machine with another test of this suite.
     foreach(g gfx_limiter gfx_pacing)

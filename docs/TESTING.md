@@ -6,7 +6,7 @@ failed before it ([ISSUES.md](ISSUES.md), definition of done 2).
 | Tier | What | Decides | When | Status |
 |---|---|---|---|---|
 | 0 Static | build (`tools/dev/build-dll.ps1`), `tools/ci/check.ps1` | it compiles; conventions hold | every commit | ready |
-| 1 Unit | runtime `nxrt_tests` / `nxrt_gfx_tests` (`RT/README.md`), launcher `cargo test` | logic | every commit touching it | `nxrt_gfx_tests` crashes at start on this machine: issue 0015 |
+| 1 Unit | runtime `nxrt_tests` / `nxrt_gfx_tests` (`RT/README.md`), launcher `cargo test`; runtime suite: `tools/ci/unit-tests.ps1` (or `check.ps1 -RunUnitTests`) runs ctest -j4 against `tools/ci/known-unit-failures.txt` | logic | every commit touching it | ready; 8 play/launcher groups are known failures (issue 0041) |
 | 2 Boot smoke | `tools/dev/agent-run.ps1 -Seconds 60` | starts, presents frames, no crash/freeze/fatal report; error lines and missing shaders compared with a dev baseline | every branch before review | ready |
 | 3 Scenario regression | testtools scripts in `tests/tt/` from save fixtures; `@shot`, log and frame-time assertions; images compared with **golden images from a known-good build** | "unchanged since the last good build" | behaviour-changing branches; a suite run before merging into dev | issue 0007 |
 | 4a Film oracle | the game's pre-rendered films decoded by ffmpeg from the game files, compared frame by frame with what the runtime presents | "plays like the source" | media changes | issue 0008 |

@@ -964,9 +964,9 @@ inline constexpr const char *kFullValues[] = {"console", "full"};
 inline constexpr const char *kFullZh[] = {"主机原版 (半分辨率)", "全分辨率"};
 inline constexpr const char *kFullEn[] = {"Console (half resolution)", "Full resolution"};
 inline constexpr const char *kOffValues[] = {"console", "off"};
-inline constexpr const char *kDistValues[] = {"1", "1.5", "2", "3", "4"};
-inline constexpr const char *kDistZh[] = {"主机原版", "1.5 倍", "2 倍", "3 倍", "4 倍"};
-inline constexpr const char *kDistEn[] = {"Console", "1.5x", "2x", "3x", "4x"};
+inline constexpr const char *kDistValues[] = {"1", "1.5", "2", "3", "4", "6", "8"};
+inline constexpr const char *kDistZh[] = {"主机原版", "1.5 倍", "2 倍", "3 倍", "4 倍", "6 倍", "8 倍"};
+inline constexpr const char *kDistEn[] = {"Console", "1.5x", "2x", "3x", "4x", "6x", "8x"};
 inline constexpr const char *kOffZh[] = {"开启 (主机原版)", "关闭"};
 inline constexpr const char *kOffEn[] = {"On (console)", "Off"};
 
@@ -997,12 +997,13 @@ inline constexpr nxrt::play::GameOption kGfxOptions[] = {
      "themselves. Applies live.",
      kOffValues, kOffZh, kOffEn, 2, true},
     {"xc1_grass_distance", "xc1de", "grass_distance", "草地距离", "Grass distance",
-     "草、花与散落小石块在离镜头更远处仍会生成。差别在中远距离的稀疏草丛，近处的草不变；4 倍最明显。越高越费 GPU，草多的地方尤甚。"
-     "实时生效：移动或转动镜头后，草会铺到新的距离。",
-     "Grass tufts, flowers and small scattered rocks are placed further from the camera. The difference is in the sparse tufts in "
-     "the middle distance; the grass near you stays the same, and 4x shows it most. Higher costs GPU time, most in grassy areas. "
+     "草、花与散落小石块延伸到离镜头更远处：身边茂密的高草范围更大，远处的稀疏草丛也延伸得更远；4 倍最明显。越高越费 GPU，草多的地方尤甚。"
+     "6 倍与 8 倍更吃性能，尚未在最大的草原上测过。实时生效：移动或转动镜头后，草会铺到新的距离。",
+     "Grass, flowers and small scattered rocks reach further from the camera: the dense, tall grass around you extends further "
+     "out and the sparse tufts reach further into the distance; 4x shows it most. Higher costs GPU time, most in grassy areas. "
+     "6x and 8x are heavier still and not yet measured in the largest fields. "
      "Applies live: move or turn the camera and the grass fills out to the new distance.",
-     kDistValues, kDistZh, kDistEn, 5, true},
+     kDistValues, kDistZh, kDistEn, 7, true},
     {"xc1_cloud_shadows", "xc1de", "cloud_shadows", "云影", "Cloud shadows", "地面上移动的云影。重启后生效。",
      "Moving cloud shadows on the ground. Takes effect after a restart.", kOffValues, kOffZh, kOffEn, 2, false},
 };
@@ -1017,7 +1018,7 @@ inline constexpr bool kGfxVerified[] = {
     true,    // bloom (user verified 2026-12-13)
     false,   // god_rays
     false,   // post_aa
-    false,   // grass_distance (issue 0032: the user has not seen it work yet)
+    true,    // grass_distance (user verified 2026-12-13 up to 4x, issues 0032/0037; 6x / 8x listed for the user to verify, issue 0039)
     false,   // cloud_shadows
 };
 static_assert(sizeof kGfxVerified / sizeof kGfxVerified[0] == sizeof kGfxOptions / sizeof kGfxOptions[0], "one flag per option");
@@ -1098,7 +1099,7 @@ inline void arm_live(uint64_t main_base) {
 //   Every way into an unload goes through those five slots (no direct calls to them, but the deleting destructor's to slot 0), and
 //   the callback is reached through its table only: fn_register wraps them like fx_arena.cpp's draw thunk (no hook site, no re-lift).
 //   The F1 page and the watcher only post the wanted factor (g_grass_want + g_grass_gen); g_fol_mu is never held across game code.
-//   [xc1de] grass_distance = 1 .. 4  how far grass, flowers and scattered rocks are drawn
+//   [xc1de] grass_distance = 1 .. 8  how far grass, flowers and scattered rocks are drawn
 // (draw_distance and lod_distance, the prop LOD tables of /seamwork/inst/out/*.te, were removed in issue 0032: no visible effect, the
 // far scenery is terrain and map models they did not reach.)
 constexpr uint64_t kChunkInflate = 0x982c40, kChunkZstd = 0x982de0;
@@ -1106,6 +1107,8 @@ constexpr uint64_t kGrassLevelObj = 0xc0fd10;   // fn 0x675bb0 returns [main+0xc
 constexpr uint64_t kMapVtable = 0xbbaef8;       // M's vtable (slots 0, 1, 2, 3, 8: 0x6c4450, 0x6c45e0, 0x6c5a00, 0x6c6520, 0x6c47e0)
 constexpr uint64_t kLoadCb = 0x6d0e50;          // at 0xbf55b0, entry 3 of the member-function table 0xbf5580 (16 bytes each)
 constexpr float kGrassGridMax = 300.f;
+constexpr float kGrassFactorMax = 8.f;
+constexpr float kGrassBitmapRadius = 570.f;    // the 0x2000-byte cell bitmap holds fn 0x6a46e0's grid below it (section 3, issue 0039)
 constexpr float kGrassFineRadius = 40.f;
 inline nxrt::GuestFn g_chunk_orig[2] = {nullptr, nullptr};
 inline thread_local bool t_in_chunk = false;
@@ -1115,7 +1118,18 @@ inline const nxrt::ConfigValue<std::string> g_grass_cfg{"xc1de", "grass_distance
 inline const nxrt::DebugFlag g_grass_probe{"xc1de", "grass_probe"};   // issue 0032: the grass cell pool, once a second (debug mode)
 inline const nxrt::DebugFlag g_grass_trace{"xc1de", "grass_trace"};   // issue 0032: the thread and M of each wrapped slot, once
 
-// [xc1de] grass_distance as a factor, 1 .. 4 (1 also for empty / console / not a number).
+// The largest factor the effect arena covers (issue 0039). The grass of a frame takes one 8-byte list entry per drawn instance
+// (fn 0x6a70a8 / 0x6a73c8 append each to one list through main+0x6a8640 .. 0x6a8760, 64 to a block) plus a fixed 0x58 bytes per
+// layer (main+0x69fa40). An instance is drawn only within its layer's fade distance and its group's placed cells, and both grow
+// at most f times, so a frame at factor f needs at most f^2 times the console's grass, whose whole frame fits the game's 128 KiB.
+// The grid fills out in a single frame once the camera enters another cell, so a live x1 -> x8 jump meets the full size at once:
+// an arena of S bytes therefore holds f <= sqrt(S / 128 KiB) without its slack (2 MiB: x4; 8 MiB, the default: x8).
+inline float grass_arena_max() {
+    const uint64_t s = xc1de_fx_arena::size();
+    return s ? static_cast<float>(std::sqrt(static_cast<double>(s) / 131072.0)) : kGrassFactorMax;   // not armed: grass_allowed holds it
+}
+
+// [xc1de] grass_distance as a factor, 1 .. 8 (1 also for empty / console / not a number), at most what the effect arena covers.
 inline float grass_setting() {
     const std::string v = trim_copy(g_grass_cfg.get());
     if (v.empty() || iequal(v, "console")) return 1.f;
@@ -1128,7 +1142,17 @@ inline float grass_setting() {
         }
         return 1.f;
     }
-    return static_cast<float>(std::clamp(d, 1.0, 4.0));
+    const float f = static_cast<float>(std::clamp(d, 1.0, static_cast<double>(kGrassFactorMax)));
+    const float cap = (std::max)(1.f, grass_arena_max());
+    if (f > cap) {
+        static std::atomic<bool> told{false};
+        if (!told.exchange(true)) {
+            NXLOG_W("xc1de", "graphics: [xc1de] grass_distance = %.2g needs a %u KiB effect arena ([xc1de] fx_arena_kb): x%.2g with "
+                    "this one", static_cast<double>(f), static_cast<unsigned>(f * f * 128.f), static_cast<double>(cap));
+        }
+        return cap;
+    }
+    return f;
 }
 
 // The factor grass may have now: more grass overflows the game's own effect arena (issue 0026: a crash in the effect renderer), so
@@ -1157,10 +1181,19 @@ inline uint64_t guest_u64(uint64_t a) { uint64_t v; std::memcpy(&v, reinterpret_
 // the grass grid (fn 0x69e940 sets it up, fn 0x69fc60 runs it every frame): G = T + [T+0x1c] = {group count, records offset from T,
 // ..., -13 at +0x3c}, and per group a 12-byte record {u8 level, u8 kind, .., f32 radius at +8}. Around the camera, the cells
 // (10/20/40 units, from the level) within the radius are filled with grass (fn 0x6a2fc0, 0x6a3ba0, 0x6a46e0). Colony 9: 10, 30, 30,
-// 30; Gaur Plain: 120, 100, 100, 10 and 30 x6; the largest anywhere is 300. The per-frame cell bitmap and cell walk grow with
-// (radius / cell)^2, and the smallest cell is 10, so a radius is raised to at most 300 (or left as it is when it is larger):
-// the game never meets a grid larger than one it already draws on console. When the cell pool runs out, the game drops the rest
-// of that frame's cells and rebuilds the next frame (fn 0x6a2fc0, 0x6a3b10); it does not write past it.
+// 30; Gaur Plain: 120, 100, 100, 10 and 30 x6; the largest anywhere is 300. The cell walk grows with (radius / cell)^2, and the
+// smallest cell is 10, so a radius is raised to at most 300 at every factor (the largest grid the game draws on console; x6 / x8
+// raise fades, material ends and the groups still below 300). The cell bitmap is a fixed buffer (issue 0039): X0 = [X+0x7140] (X = [grid+0x168]) is the 0x3a5a20-byte block X's constructor
+// makes (main+0x6d91d0); the bitmap is its first 0x2000 bytes and the cell pool starts right after it ([X+0x130] = X0+0x2000,
+// one free node of 0x380000 bytes, up to the effect arena at X0+0x382000). Each cell function clears and indexes it for its own
+// group: n = 2 * (int)(radius / cell) + 1 cells a side, the memset rounded up to 32 bytes. fn 0x6a2fc0 (at 0x6a3194) and 0x6a3ba0
+// (0x6a3d74) use n^2 bits; fn 0x6a46e0 (10-unit cells, memset at 0x6a4954) n^2 x k bits, k = 2 (radius <= 60), 3 or 4 (up to
+// 100, by level), 4 or 5 (above, by level: 5 when level + bias > 6). At radius 600 that is 121^2 x 5 bits, about 9150 bytes: past the
+// 0x2000 into the pool's first free node, whose link the set bits then corrupt (run 20261214-001745: the title map at x8 crashed
+// in fn 0x6a46e0 at 0x6a6370 following a link of 0x7f80000000). n^2 x 5 bits fit 0x2000 bytes for n <= 113: radius < 570
+// (kGrassBitmapRadius). 300 uses 2336 bytes. kind 3's 5-unit cells come only with its radius forced to 50.
+// When the cell pool runs out, the cell function stops placing, marks the camera as moved (fn 0x6a3b10: -10000 into the saved
+// position) and walks again the next frame; cells already placed stay and nothing is written past the pool.
 // Which cell function runs a kind-2 group depends on its radius: fn 0x6a46e0 (10-unit cells) when level + [[main+0xc0fd10]+0x3b18]
 // >= 6 and radius >= 40, else fn 0x6a2fc0 (cells from the level), and both keep the group's cells (cell index in their own unit,
 // +0x14/+0x16) and index the bitmap with them. So a live change never moves a group across that line: it waits for the next load.
@@ -1208,6 +1241,9 @@ inline bool foliage_layout(const uint8_t *d, uint64_t n, FoliageLayout *out) {
     return true;
 }
 inline float grass_layer(float v0, float f) { return v0 >= 2.f ? v0 * f : v0; }
+// A group radius: scaled, at most 300 at every factor (issue 0039: past ~570 fn 0x6a46e0's bitmap runs into the cell pool), or the
+// console's own when it is larger. Every write, at load and live, goes through here.
+static_assert(kGrassGridMax < kGrassBitmapRadius, "the grid cap must fit the game's cell bitmap (section 3)");
 inline float grass_radius(float r0, float f) { return r0 >= 2.f ? (std::min)(r0 * f, (std::max)(r0, kGrassGridMax)) : r0; }
 
 // A material's fade end (issue 0037): scaled like a radius; a (0, 0) record means the game's 7000/8000 default and is left alone.
