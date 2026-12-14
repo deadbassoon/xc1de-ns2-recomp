@@ -19,7 +19,8 @@ town). The diagnostic trace is merged into dev; the cause is unknown. Details: t
 
 ## Repro
 1. Load and save a few times (after loads, after autosaves), open the save/load screen: now and then a picture garbles.
-No reliable repro.
+No reliable repro yet; per the user (2026-12-14, Evidence) the pictures load wrong each time, so opening the save/load
+screen from a fixture with several saves may be enough.
 
 ## Expected / Actual
 - Expected: the pictures as saved (the `.tmb` files decode cleanly: 320x180 RGB).
@@ -28,6 +29,12 @@ No reliable repro.
 ## Evidence
 Plan "What is known": the game's GPU pools are MapPhysicalMemory alias pages, CPU cached; the runtime learns of CPU
 writes only from flush calls. The picture pattern fits an upload taken while the game was still writing.
+
+User observation (2026-12-14, dev@55194a0) [reported, not measured]: the pictures seem to load wrong every time, not now and
+then; saving sometimes fixes them. [guess] Saving writes a fresh picture for the slot (a new CPU write followed by an upload)
+and that path works, while the path that reads the `.tmb` files into the textures when the screen opens is the one whose
+writes the runtime does not see. Check with the trace: the init / CPU-write / upload lines of a slot texture, on opening the
+screen vs right after a save.
 
 ## Root cause
 Unknown. Leading guess: a CPU write the runtime is never told about (no flush, or a flush of another range).
@@ -50,3 +57,6 @@ N times with a pixel check of the slot pictures.
 ## History
 - 2026-12-09: plan opened on feature/xc1de-tex-garble; diagnostic merged into dev (WIP)
 - 2026-12-11 10:50: converted to an issue (triaged); next action: needs-info (a garbled picture with the trace on)
+- 2026-12-14 (main session): the user reports the pictures load wrong each time and a save sometimes fixes them (Evidence).
+  Next action: xc1de-investigator tries the repro in a sandbox (agent-run, a fixture with several saves, debug mode,
+  `nvn.trace_tex_size`), comparing the open-screen path with the after-save path; the user's capture is no longer needed first.

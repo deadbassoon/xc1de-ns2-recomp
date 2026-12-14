@@ -2,14 +2,14 @@
 id: 0038
 title: Tephra Cave: 50-75 ms frame stalls several times per 10 s (1% low 24-35 fps)
 type: bug
-status: triaged
+status: verifying
 severity: S2
 area: fps
 found_in: dev@ec43153
 branch: feature/tephra-stalls
 plan:
 reports: []
-soak:
+soak: 2 sessions
 ---
 
 <!--
@@ -93,6 +93,14 @@ more: from ~280 s after entering the cave, almost every 10 s hitch window has 1%
     (dev/runs/20261213-222009): 3 over, 1% low 107. No swapchain setting helps. With immediate / mailbox the stall moves
     entirely into acquire (the slot fence, vk_renderer.cpp:735) with equal "GPU sync waits (all threads)": the game's
     GPU work completes ~55-65 ms late although its own execution time is normal (trace above).
+
+- User test 2026-12-14 (NVIDIA App, Program Settings, xc1de_boot.exe: "Vulkan/OpenGL present method" = "Prefer layered on
+  DXGI Swapchain"; OBS source left as it was, assumed attached as usual): the user saw no dips. [measured] session log
+  `F:\Games\XB\work\logs\play-1797269070.log` (dev@55194a0, 120 fps, ~18 min, ma0000 then ma0201 from 36 s): 109 ten-second
+  windows, 265 frames over 2x the median in all (before: 212-308 per ~90 s); 1% low under 50 fps only in the start-up window
+  (shader compiles), otherwise 52.8-107 (54 windows under 80, worst 18-23 ms, mostly 1-9 frames over); steady windows 116 fps,
+  1% low ~105. Left over: 9 frames of 75-84 ms present back pressure in 18 min (e.g. t=1088 s, "nothing tracked changed"),
+  the same signature as the stalls but rare.
 
 ## Root cause
 Not the cave and not grass: an external window capture. [measured] The stalls start when GameSentenceMiner's OBS begins a
@@ -193,3 +201,8 @@ long enough to see several stalls (at least 3 minutes measured). Tools: hitch li
   submit vs start, HAGS on/off). Issue 0040 filed for the WGC capture helper.
 - 2026-12-14 (main session): present_decouple code reverted on this branch (measured, no improvement; the branch keeps the findings only). Its Diagnostics entries are gone with the code. The WGC capture helper issue is renumbered 0043 (0040 was taken on dev). Status: waiting for the user's OBS test (Game Capture source, or NVIDIA "Vulkan/OpenGL present method" = "Prefer layered on DXGI Swapchain"); if neither helps, next is a GPU-scheduling investigation (GPU timestamps at submit vs start, HAGS on/off) under the capture.
 - 2026-12-14 00:42: status in-progress -> triaged
+- 2026-12-14 (main session): the user set the NVIDIA present method to "Prefer layered on DXGI Swapchain" for xc1de_boot.exe;
+  no dips seen, and the session log agrees (Evidence). Fix part 1 works; part 2 (runtime) not needed. Verifying: soak 2 more
+  sessions with GSM/OBS capturing; resolve if the 1% low stays near the clean numbers. Possible follow-up: document the setting
+  for players who capture the window (README / launcher hint), and whether the 9 residual ~80 ms present stalls matter.
+- 2026-12-14 09:43: status triaged -> verifying; soak  -> 2 sessions
