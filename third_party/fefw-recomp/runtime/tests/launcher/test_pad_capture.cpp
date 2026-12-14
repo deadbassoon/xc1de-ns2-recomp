@@ -103,13 +103,14 @@ NXTEST(poll_reports_the_first_press_on_a_virtual_gamepad) {
     set_axis(joy, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, -32768);
     set_axis(joy, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, -32768);
 
-    // SDL announces the pad on a pump; the poller opens it then.
-    for (int i = 0; i < 100 && !cap.has_pad(); ++i) {
+    // SDL announces the pad on a pump; the poller opens it then. Wait for this pad by its id: a real controller attached to the machine is
+    // open from the start (has_pad() is already true) and would end the wait before the virtual pad is listed.
+    for (int i = 0; i < 100 && !SDL_GetGamepadFromID(id); ++i) {
         SDL_UpdateJoysticks();
         cap.poll();
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    if (!cap.has_pad()) {
+    if (!SDL_GetGamepadFromID(id)) {
         SDL_CloseJoystick(joy);
         SDL_DetachVirtualJoystick(id);
         cap.close();

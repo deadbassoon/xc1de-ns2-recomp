@@ -2,6 +2,7 @@
 // nxrt::extras::spirv_hdr_tonemap (hdr_tonemap_patch.h) against the game's real tone-map fragment shader from the local shader cache.
 // The shader is game-derived data: it is read at run time from the absolute cache path and never copied into the repository. When the cache
 // is absent the cases skip.
+#include <process.h>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -171,7 +172,7 @@ NXTEST(spirv_val_accepts_patched_output) {
         return;
     }
     const char* temp = std::getenv("TEMP");
-    const fs::path tmp = std::string(temp ? temp : ".") + "\\nxrt_hdr_tm.spv";
+    const fs::path tmp = std::string(temp ? temp : ".") + "\\nxrt_hdr_tm_" + std::to_string(_getpid()) + ".spv";
     CHECK(write_words(tmp, out));
     // cmd.exe strips the outermost pair of quotes when the line starts with one, so the whole line is wrapped in an extra pair.
     const std::string cmd = std::string("\"\"") + kSpirvVal + "\" --target-env vulkan1.3 \"" + tmp.string() + "\"\"";

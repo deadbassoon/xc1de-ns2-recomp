@@ -9,8 +9,10 @@
 #include "nxrt/input_source.h"
 #include "play/play_engine.h"
 #include "play/play_types.h"
+#include "play_test_game.h"
 #include "test_framework.h"
 NXTEST_GROUP(play_engine)
+NXTEST_GROUP_SETUP(nxtest::use_play_test_game)
 
 namespace {
 
@@ -202,7 +204,7 @@ NXTEST(wheel_non_select_action_is_pulse) {
     Engine e(settings_from("[bindings.all]\nWheelUp = dpad_up\n"));
     to_gameplay(e);
     e.wheel(1, ms(3000));
-    CHECK(has(e.output(ms(3040)), hid::kBtnUp));
+    CHECK(has(e.output(ms(3030)), hid::kBtnUp));   // the pulse is 40 ms at most (Engine::wheel), so 3040 is already past it
     CHECK(!has(e.output(ms(3100)), hid::kBtnUp));
 }
 

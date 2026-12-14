@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Play mode pad mapping (src/gfx/play/pad_map.cpp): SDL gamepad state to the Switch pad. Pure functions, no SDL calls.
+#include "play_test_game.h"
 #include "test_framework.h"
 
 #include <cmath>
@@ -11,6 +12,7 @@
 #include "nxrt/platform.h"
 
 NXTEST_GROUP(play_pad)
+NXTEST_GROUP_SETUP(nxtest::use_play_test_game)
 
 namespace {
 
@@ -78,6 +80,7 @@ platform::GamepadRaw xbox_buttons(uint32_t buttons) {
 // Default settings with one physical source remapped to `bits`.
 play::PadSettings remapped(play::PadSrc src, uint64_t bits) {
     play::PadSettings cfg;
+    cfg.label_abxy = true;   // the remap tests assume label mode
     cfg.remap[static_cast<int>(src)] = bits;
     return cfg;
 }
@@ -101,7 +104,9 @@ NXTEST(every_sdl_button_maps) {
         {kDpadRight, hid::btn(hid::kBtnRight)}, {kMisc1, 0},
     };
     for (const ButtonCase& c : cases) {
-        const uint64_t got = run(pad_buttons(1u << c.sdl), play::PadSettings{}).buttons;
+        play::PadSettings cfg;
+        cfg.label_abxy = true;   // label mode: the runtime's own default is by position (play_config.cpp kRuntimeChanges, rev 2)
+        const uint64_t got = run(pad_buttons(1u << c.sdl), cfg).buttons;
         CHECK_MSG(got == c.expect, "sdl button " + std::to_string(c.sdl) + " gave " + std::to_string(got));
     }
 }
