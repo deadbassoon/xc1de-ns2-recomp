@@ -89,7 +89,32 @@ $deadline = (Get-Date).AddSeconds($Wait)
 $script:waitNoted = $false
 function Write-WaitNote([string]$What) { if (-not $script:waitNoted) { $script:waitNoted = $true; Write-Host ("agent-run: waiting up to {0} s for {1}" -f $Wait, $What) } }
 $sandPrefix = ($sandRoot.TrimEnd('\') + '\').ToLower()
-function Test-ForeignGame { return [bool](Get-Process -Name 'xc1de_boot' -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or -not $_.Path.ToLower().StartsWith($sandPrefix) }) }
+# A process's image path reads empty while it starts or exits (a sandbox game was judged foreign, issue 0044). Retry, fall back to
+# Win32_Process; a path still unreadable after that counts as foreign (fail-safe). Names the path judged foreign.
+function Get-GamePath([int]$ProcessId) {
+    for ($i = 0; $i -lt 4; $i++) {
+        $p = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+        if (-not $p) { return $null }
+        $path = $null
+        try { $path = $p.Path } catch { }
+        if (-not $path) { try { $path = (Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction Stop).ExecutablePath } catch { } }
+        if ($path) { return $path }
+        Start-Sleep -Milliseconds 500
+    }
+    return ''
+}
+function Test-ForeignGame {
+    foreach ($g in @(Get-Process -Name 'xc1de_boot' -ErrorAction SilentlyContinue)) {
+        $path = Get-GamePath $g.Id
+        if ($null -eq $path) { continue }   # exited meanwhile
+        $norm = $path -replace '^\\\\\?\\', ''
+        if (-not $norm -or -not $norm.ToLower().StartsWith($sandPrefix)) {
+            Write-Host ("agent-run: xc1de_boot pid {0} path [{1}] is not under {2}: foreign" -f $g.Id, $path, $sandPrefix)
+            return $true
+        }
+    }
+    return $false
+}
 while (Test-GameRunning) {
     if (Test-ForeignGame) { throw 'xc1de_boot.exe is already running (not a sandbox run: the user''s game): not starting.' }
     if ((Get-Date) -ge $deadline) { throw 'xc1de_boot.exe is already running (another run): not starting.' }
