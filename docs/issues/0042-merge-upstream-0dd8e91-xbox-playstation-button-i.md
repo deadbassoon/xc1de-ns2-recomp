@@ -82,3 +82,8 @@ None.
 - 2026-12-14 00:38: status triaged -> in-progress; branch  -> feature/upstream-icons
 - 2026-12-14 00:42: status in-progress -> fix-ready
 - 2026-12-14: review round 2 (51d81ae..): one pad answer for icons and mapping, put_bc7 revert, never-destroyed thread; smoke PASS runs\20261214-005333 (-UserIni, Auto -> PlayStation on the attached pad)
+- 2026-12-14 (main session): third review (51d81ae..69ce218), four findings; next leg on Opus (third round with real bugs). Decisions:
+  1. Face mapping is decided per press from the kind of the pad that made the edge (per-pad latch keyed by instance id, as 51d81ae had); icons follow the last-active pad. With one pad in use they always agree; the pad being pressed becomes last-active in the same poll, so icons follow within a frame. No one-tick lag on the mapping.
+  2. Reset last_active (kind and id) when that pad leaves the list or no pads remain; fall back to the first non-synthetic pad.
+  3. "Active" = a new button edge, or a stick/trigger crossing the threshold from below (relative to rest, so a drifting stick does not count); include ZL/ZR (axes 4/5).
+  4. nvn_tex_patch.cpp texture_write_bc7_mip_blocks: check that `size` covers the whole mip chain before writing any level (return false with nothing written); no partial writes.
