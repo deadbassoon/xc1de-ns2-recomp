@@ -2,6 +2,7 @@
 // Shader cache (src/gfx/nvn/nvn_shaders.{h,cpp}): SHA-1 vectors, the control section, the cache's failure path, and the
 // full offline cache: every block of the corpus manifest is looked up through shader_cache() and checked against the
 // manifest (size, hash, stage, constants) and against the harness's results.tsv record (reflected bindings).
+#include <process.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -302,7 +303,7 @@ NXTEST(preload_pack_round_trip) {
         nxtest::skip("results.tsv unreadable");
         return;
     }
-    const fs::path dir = fs::temp_directory_path() / "nxrt_test_preload_pack" / "spirv";
+    const fs::path dir = fs::temp_directory_path() / ("nxrt_test_preload_pack_" + std::to_string(_getpid())) / "spirv";
     std::error_code ec;
     fs::remove_all(dir.parent_path(), ec);
     fs::create_directories(dir);

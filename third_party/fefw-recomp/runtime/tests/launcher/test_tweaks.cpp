@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // [tweaks] in controls.ini (src/gfx/play/play_tweaks.h, S44): the glow colour keys parse, round-trip through the settings file and resolve per part.
+#include "play_test_game.h"
 #include "test_framework.h"
 
 #include <string>
@@ -8,6 +9,7 @@
 #include "play/play_types.h"
 
 NXTEST_GROUP(launcher_tweaks)
+NXTEST_GROUP_SETUP(nxtest::use_play_test_game)
 
 namespace {
 

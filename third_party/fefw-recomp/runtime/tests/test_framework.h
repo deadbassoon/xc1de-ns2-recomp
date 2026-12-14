@@ -20,12 +20,20 @@ struct Child {
     const char* name;
     int (*fn)(int argc, char** argv);
 };
+struct Setup {
+    const char* group;
+    void (*fn)();
+};
 std::vector<Case>& cases();
+std::vector<Setup>& setups();   // per-group set-up, run before each case of the group (NXTEST_GROUP_SETUP)
 std::vector<Child>& children();
 void fail(const char* file, int line, const char* expr, const std::string& detail);
 void skip(const char* why);  // mark the running case as skipped (counts as pass, printed as SKIP)
 struct Registrar {
     Registrar(const char* g, const char* n, void (*f)()) { cases().push_back({g, n, f}); }
+};
+struct SetupRegistrar {
+    SetupRegistrar(const char* g, void (*f)()) { setups().push_back({g, f}); }
 };
 struct ChildRegistrar {
     ChildRegistrar(const char* n, int (*f)(int, char**)) { children().push_back({n, f}); }
@@ -49,6 +57,8 @@ std::string to_s(const T& v) {
 }  // namespace nxtest
 
 #define NXTEST_GROUP(name) static constexpr const char* kNxGroup = #name;
+// Optional, after NXTEST_GROUP: `fn` runs before each case of the group; test_main.cpp re-registers the test game after the case.
+#define NXTEST_GROUP_SETUP(fn) static ::nxtest::SetupRegistrar nxtest_setup_reg(kNxGroup, &fn);
 #define NXTEST(name)                                                                  \
     static void nxtest_##name();                                                      \
     static ::nxtest::Registrar nxtest_reg_##name(kNxGroup, #name, &nxtest_##name);    \

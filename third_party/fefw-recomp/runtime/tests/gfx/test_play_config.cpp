@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Play mode: names and parsers (play_types.cpp), factory settings, the settings file reader and writer, load and save (play_config.cpp).
+#include <process.h>
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_scancode.h>
 
@@ -17,8 +18,10 @@
 #include "nxrt/render_quality.h"
 #include "play/play_types.h"
 #include "play/prompt_resolve.h"
+#include "play_test_game.h"
 #include "test_framework.h"
 NXTEST_GROUP(play_config)
+NXTEST_GROUP_SETUP(nxtest::use_play_test_game)
 
 // A REQUIRE with a message (test_framework.h has REQUIRE only).
 #define REQUIRE_MSG(cond, msg)                                                        \
@@ -145,7 +148,7 @@ bool same_settings(const Settings& a, const Settings& b) {
 }
 
 std::filesystem::path fresh_test_dir(const char* name) {
-    const std::filesystem::path p = std::filesystem::temp_directory_path() / "nxrt_play_config_test" / name;
+    const std::filesystem::path p = std::filesystem::temp_directory_path() / ("nxrt_play_config_test_" + std::to_string(_getpid())) / name;
     std::error_code ec;
     std::filesystem::remove_all(p, ec);
     std::filesystem::create_directories(p, ec);
@@ -1092,9 +1095,9 @@ NXTEST(extras_bad_enum_words_name_the_allowed_ones) {
         const char* expect;
     };
     const Case bad[] = {
-        {"[hdr]\nmode = maybe\n", "line 2: mode must be off, auto or on, got 'maybe'"},
+        {"[hdr]\nmode = maybe\n", "line 2: mode must be off, auto, on or native, got 'maybe'"},
         {"[hdr]\nformat = hdr12\n", "line 2: format must be auto, hdr10 or scrgb, got 'hdr12'"},
-        {"[upscale]\nmode = taa\n", "line 2: mode must be off, fsr1, spatial, fsr3, dlss or xess, got 'taa'"},
+        {"[upscale]\nmode = taa\n", "line 2: mode must be off, fsr1, spatial, fsr3, dlss, xess, nis or dlaa, got 'taa'"},
         {"[latency]\nmode = fast\n", "line 2: mode must be off, auto, on or boost, got 'fast'"},
         {"[latency]\nlog_timings = maybe\n", "line 2: log_timings must be 1/0"},
         {"[upscale]\nframe_generation = x\n", "line 2: frame_generation must be 1/0"},
@@ -1168,7 +1171,7 @@ NXTEST(extras_defaults_are_written) {
     const std::string text = format_settings(default_settings());
     CHECK(text.find("[hdr]\nmode = auto\nformat = auto\npeak_nits = 0\npaper_white_nits = 0\nhighlight_boost = 1\nui_white_nits = 0\ndeband = 1\nstyle = accurate\n") !=
           std::string::npos);
-    CHECK(text.find("[upscale]\nmode = off\nsharpness = 0.8\nscene_scale = 100\nfsr_dll = \ndlss_dll = \nxess_dll = \nframe_generation = 0\n") !=
+    CHECK(text.find("[upscale]\nmode = off\nquality = quality\nsharpness = 0.8\nscene_scale = 100\nfsr_dll = \ndlss_dll = \nxess_dll = \nframe_generation = 0\n") !=
           std::string::npos);
     CHECK(text.find("[latency]\nmode = off\nframes_ahead = 1\nlog_timings = 0\n") != std::string::npos);
 }
@@ -1180,7 +1183,7 @@ NXTEST(extras_full_file_round_trip) {
     const std::string text = format_settings(s);
     CHECK(text.find("[hdr]\nmode = on\nformat = hdr10\npeak_nits = 1000\npaper_white_nits = 250\nhighlight_boost = 1.5\nui_white_nits = 150\ndeband = 0\nstyle = vivid\n") !=
           std::string::npos);
-    CHECK(text.find("[upscale]\nmode = fsr1\nsharpness = 0.5\nscene_scale = 100\nfsr_dll = C:\\Tools\\amd_fidelityfx_vk.dll\n") != std::string::npos);
+    CHECK(text.find("[upscale]\nmode = fsr1\nquality = quality\nsharpness = 0.5\nscene_scale = 100\nfsr_dll = C:\\Tools\\amd_fidelityfx_vk.dll\n") != std::string::npos);
     CHECK(text.find("xess_dll = \nframe_generation = 1\n") != std::string::npos);
     CHECK(text.find("[latency]\nmode = boost\nframes_ahead = 2\nlog_timings = 1\n") != std::string::npos);
 
@@ -1522,7 +1525,7 @@ NXTEST(fps_and_padmap_file_round_trip) {
 NXTEST(fps_key_and_corner_spellings) {
     Settings s;
     std::string err;
-    REQUIRE_MSG(parse_settings("[fps]\nkey = f2\ncorner = Top-Right\n", &s, &err), err);
+    REQUIRE_MSG(parse_settings("[meta]\ndefaults_rev = 3\n[fps]\nkey = f2\ncorner = Top-Right\n", &s, &err), err);
     CHECK(s.fps.key == key_id(kScancodeF2));
     CHECK(s.fps.corner == Corner::TopRight);
 }
@@ -1533,7 +1536,7 @@ NXTEST(fps_and_padmap_bad_values_are_errors) {
         const char* names;   // a word the message must contain
     };
     const Case cases[] = {
-        {"[fps]\ndetail = 3\n", "detail"},
+        {"[fps]\ndetail = 4\n", "detail"},   // this runtime allows 0..3
         {"[fps]\nkey = Mouse1\n", "key"},
         {"[fps]\nkey = WheelUp\n", "key"},
         {"[fps]\ncorner = middle\n", "corner"},
@@ -1566,7 +1569,7 @@ NXTEST(file_without_fps_and_padmap_keeps_defaults) {
     std::string err;
     REQUIRE_MSG(parse_settings("[mouse]\nyaw = 0.001\n[timing]\ntap_ms = 150\n", &s, &err), err);
     CHECK(!s.fps.show);
-    CHECK(s.fps.key == key_id(kScancodeF2));
+    CHECK(s.fps.key == key_id(kScancodeF10));
     CHECK(s.fps.corner == Corner::TopLeft);
     CHECK_EQ(s.fps.detail, 1);
     CHECK(!s.fps.in_screenshots);
@@ -1643,7 +1646,8 @@ NXTEST(meta_defaults_rev_is_known_and_unknown_meta_key_warns) {
 NXTEST(file_without_bindings_gets_factory_bindings_at_current_revision) {
     Settings s;
     std::string err;
-    REQUIRE_MSG(parse_settings("[mouse]\nyaw = 0.001\n", &s, &err), err);
+    // the display value is explicit: vsync = 0 is the old factory value the runtime moves to 1 (kRuntimeChanges rev 1), which counts as a migration
+    REQUIRE_MSG(parse_settings("[mouse]\nyaw = 0.001\n[display]\nvsync = 1\n", &s, &err), err);
     CHECK(!s.migrated);
     CHECK_EQ(s.defaults_rev, 3);
     CHECK(act_at(s, "X", Ctx::Map) == Act::BtnX);
