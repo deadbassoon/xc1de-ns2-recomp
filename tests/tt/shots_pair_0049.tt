@@ -1,0 +1,20 @@
+# Issue 0049: picture pairs for a settings A/B (nvn.push_uniforms + nvn.ubo_only_rebind on vs off) in a loaded field scene.
+# Standing still, three shots 3 s apart after the load. Run once per variant and per fixture, then compare the shots:
+#   powershell -File tools\dev\agent-run.ps1 -Wait 1800 -Save film-0027 -Script tests\tt\shots_pair_0049.tt -Seconds 170 -Set xc1de.fps=120
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 45000
+@shot s1
+@sleep 3000
+@shot s2
+@sleep 3000
+@shot s3
+@sleep 2000
+@pass

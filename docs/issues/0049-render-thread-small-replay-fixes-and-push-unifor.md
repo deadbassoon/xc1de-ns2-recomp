@@ -2,11 +2,11 @@
 id: 0049
 title: Render thread: small replay fixes and push_uniforms / ubo_only_rebind by default (0047 items 2, 3)
 type: feature
-status: triaged
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@55194a0
-branch:
+branch: feature/replay-small-fixes
 plan:
 reports: []
 soak:
@@ -45,23 +45,31 @@ picture not compared yet.
 Not a defect: measured overheads (0047).
 
 ## Fix
-xc1de-feature: (a) the three item-2 fixes; (b) turn item 3's keys on by default for XC1DE NS2 only after a picture comparison:
-`@shot` pairs on/off at fixed frames in several scenes (title, Colony 9 day field, a cutscene/film, a battle if a fixture has one)
-are equal, and a Vulkan validation-layer run is clean; if any scene differs, leave the default off and report.
-Guards (0047 table): rstats pass ~0.38 and dyn ~0.12 us/draw, sets <= 0.72; a unit test that the new `fs_list_matches` equals
-the old over all list keys x shader hashes; a device-lost report still carries pass tags. Keep shots out of measured windows.
+(a) done, three item-2 fixes (RT, `third_party/fefw-recomp/runtime`):
+- pass checkpoint: `Device::intern_checkpoint` + `cmd_checkpoint_stable` (`vk_device.cpp`, `gfx.h`); `ensure_pass` keeps the interned pointer per distinct pass shape (32 slots), so no `snprintf`/string/map/mutex per pass; `cmd_checkpoint` kept, same behaviour, so device-lost reports still carry pass tags (the pointer is the same interned text `query_checkpoints` reads).
+- `fs_list_matches`: new `nvn_fs_list.h` (`FsListCache`): per-key entry found by literal address, memo of the last shader per key, empty list answers without touching the shader; map fallback past 16 keys.
+- the `new`/`free` in `run_list`: found to be the quad/polygon/line-loop index conversion (`std::vector in` + `idx` per such draw, three sites): reused render-thread scratch vectors (`prim_in_scratch`, `convert_prim_indices` returns a ref).
+(b) NOT done: item 3 stays off by default (see History 2026-12-14 for why).
 
 ## Regression check
-The unit test above (before: fails to build / differs; after: equal) plus the rstats numbers before/after in one table.
+Unit test `tests/gfx/test_nvn_fs_list.cpp` (group `gfx_nvn_fs_list`): old 8-slot implementation copied in the test vs `FsListCache` and the pure rule over 10 keys x 19 hashes x 3 rounds, plus 40 distinct keys (map path). Before: does not build (no `nvn_fs_list.h`). After: `unit.exe gfx_nvn_fs_list`: 2 passed, 0 failed (built with clang-cl as in `scripts/nvn_unit.ps1`, which cannot link in a worktree without `build/release/nxrt.lib`).
+rstats (us/draw, perf_rotate, film-0027, reference ini, fps=120, replay_stats=600; settings keys off default: xc1de.fps=120, nvn.replay_stats=600). A build/run by other agents may have overlapped, not controlled:
+| | pass | dyn | sets | pipe |
+|---|---|---|---|---|
+| 0047 R2 (before) | 0.50 | 0.24 | 0.85 | 0.43 |
+| this branch, `20261214-142354` | 0.44-0.46 | 0.12-0.13 | 0.74-0.79 | 0.39-0.40 |
+Guard: dyn <= 0.12 met (0.12-0.13), pass target ~0.38 not met (0.45: the rest is vkCmdBeginRendering, not the tag), sets <= 0.72 only with item 3. The same run: PASS, 116.0 fps mean, 1% low 99, errors 0. The quad-conversion fix is not visible in these numbers (few such draws in this scene).
 
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+- None in the code. `tests/tt/shots_pair_0049.tt` (script for A/B shot pairs) is kept as a test asset.
 
 ## Verify steps
-<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Play Colony 9 for a few minutes with the new build: no new visual glitch, no stutter (nothing user-visible should change; this is a speed fix).
 
 ## History
 - 2026-12-14 14:18: new
 - 2026-12-14 (main session): filed from 0047 at the user's request (items 2 + 3); next: fix (xc1de-feature, Sonnet).
 - 2026-12-14 14:18: status new -> triaged
+- 2026-12-14 14:19: status triaged -> in-progress; branch  -> feature/replay-small-fixes
+- 2026-12-14 (feature agent): item 2 implemented and measured (see Regression check). Item 3 NOT flipped. Pairs (keys on = `nvn.push_uniforms=1,nvn.ubo_only_rebind=1` vs off, `shots_pair_0049.tt`, 3 shots each, standing): film-0027 off `20261214-143716` / on `20261214-144830`; colony9-commercial-1022 off `20261214-145459` / on `20261214-150014` (all PASS, errors 0). Both fixtures load into a live battle (Colony 9, Lv 12 party, enemies moving), so the frames differ by game state: the mean per-pixel difference between off and on is 6-7 (of 255), but two off shots 3 s apart in one run differ by 0.19 only through animation, and the pictures read the same by eye in lighting, shadows, materials, HUD (only enemy/effect positions differ). That is not the equal-picture proof the brief asks for, and no validation-layer run was made (the layer needs the Vulkan SDK / a debug build). Measured effect with the keys on (colony9 pair): sets 0.81 -> 0.65 us/draw (alloc+update 0.26 -> 0.11), pass 0.53 -> 0.50, dyn 0.14 -> 0.13: about -0.25 ms/frame, as 0047 said. Next for item 3: a deterministic scene (title, or a fixture saved outside a fight) pair + one validation run, then flip the defaults in `nvn_pipeline.cpp:652` and `nvn_replay.cpp:364` and `config/keys.tsv`.
+- 2026-12-14 15:04: status fix-ready -> fix-ready
