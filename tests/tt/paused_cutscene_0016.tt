@@ -1,0 +1,116 @@
+# Issue 0016: a paused cutscene is a still picture. Event Theater > main story > chapter 1 (no save needed) plays the new-game
+# opening cutscene; PLUS pauses it; 41 shots 10 frames apart, then one 5 s later (the dynamic-resolution ladder steps in that time).
+#   powershell -File tools\dev\agent-run.ps1 -Wait 1800 -Seconds 260 -DebugMode -Script tests\tt\paused_cutscene_0016.tt -Set xc1de.fps=120 [-Set xc1de.dynamic_res=console to see it fail]
+#   py -3 tests\tt\paused_cutscene_0016_check.py <run dir>
+# Timing: host time (@sleep), the boot to the title takes ~45 s, the pick plays 112 s of cutscene before the pause.
+@timeout 0
+@sleep 45000
+@shot title
+press A for 12
+@sleep 6000
+press DOWN for 12
+@sleep 800
+press DOWN for 12
+@sleep 800
+@shot menu_event_theater
+press A for 12
+@sleep 4000
+press A for 12
+@sleep 3000
+press A for 12
+@sleep 3000
+press DOWN for 12
+@sleep 800
+@shot chapter1_pick
+press A for 12
+@log paused0016: cutscene picked
+@sleep 112000
+@shot live_a
+press PLUS for 12
+@log paused0016: paused
+@sleep 3000
+@shot s000
+10
+@shot s010
+10
+@shot s020
+10
+@shot s030
+10
+@shot s040
+10
+@shot s050
+10
+@shot s060
+10
+@shot s070
+10
+@shot s080
+10
+@shot s090
+10
+@shot s100
+10
+@shot s110
+10
+@shot s120
+10
+@shot s130
+10
+@shot s140
+10
+@shot s150
+10
+@shot s160
+10
+@shot s170
+10
+@shot s180
+10
+@shot s190
+10
+@shot s200
+10
+@shot s210
+10
+@shot s220
+10
+@shot s230
+10
+@shot s240
+10
+@shot s250
+10
+@shot s260
+10
+@shot s270
+10
+@shot s280
+10
+@shot s290
+10
+@shot s300
+10
+@shot s310
+10
+@shot s320
+10
+@shot s330
+10
+@shot s340
+10
+@shot s350
+10
+@shot s360
+10
+@shot s370
+10
+@shot s380
+10
+@shot s390
+10
+@shot s400
+10
+@sleep 5000
+@shot s_end
+@pass

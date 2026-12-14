@@ -2,7 +2,7 @@
 id: 0016
 title: Noisy, shimmering frames while a cutscene is paused
 type: bug
-status: in-progress
+status: fix-ready
 severity: S3
 area: gfx
 found_in: dev@2b8dbda
@@ -110,7 +110,18 @@ Already on dev: issue 0035 (`[xc1de] dynamic_res = auto`, top rung held while `r
 change for this issue. With `render_quality = console` (or `dynamic_res = console`) the ladder is the game's own again and a
 paused cutscene pulses at its steps (by design of that setting).
 
+## Regression check
+`tests/tt/paused_cutscene_0016.tt` (Event Theater chapter 1, PLUS pause, 41 shots + 1 later) and
+`tests/tt/paused_cutscene_0016_check.py <run>` (worst % of pixels > 8 between consecutive shots, Pause label box masked; PASS <= 0.1).
+Command: `agent-run.ps1 -Wait 1800 -Seconds 260 -DebugMode -Script tests\tt\paused_cutscene_0016.tt -Set xc1de.fps=120,nvn.present_interval_hz=120`.
+- Default (`dynamic_res = auto`, top rung held): `...\runs\20261214-012120` PASS, worst 0.000 (settings: reference.ini keys, `xc1de.fps 120`, `nvn.present_interval_hz 120`, debug on).
+- `-Set xc1de.dynamic_res=console` (game's ladder): `...\runs\20261214-011141` (the investigator's run D, same script) check gives FAIL, worst 0.525 (his metric 0.842).
+  Caveat: the ladder's steps are not deterministic. Two further console runs, `20261214-011753` (0.050) and `20261214-012508` (+ `trace_dynres=1`,
+  ladder stepped 11 times while paused, 0.006), stayed under the 0.1 limit, so a console run can pass by luck; the default run cannot fail by that route.
+  All paths under `F:\Games\XB\work\sandbox\paused-shimmer`.
+
 ## Diagnostics added
+None kept (the script and check are tests; `xc1de.trace_dynres` is an existing key).
 
 ## Verify steps
 1. Pause a cutscene: the picture stays still.
@@ -122,3 +133,4 @@ paused cutscene pulses at its steps (by design of that setting).
 - 2026-12-14 01:20: investigated (4 agent runs A-D, dev 47d2360): paused cutscene still on current dev (reference and user
   settings); the pulse reproduces only with the game's dynres ladder live (run D), fixed by 0035. Next: add the regression
   check (xc1de-feature, small), then the user verifies in game and resolves.
+- 2026-12-14 01:30: status in-progress -> fix-ready
