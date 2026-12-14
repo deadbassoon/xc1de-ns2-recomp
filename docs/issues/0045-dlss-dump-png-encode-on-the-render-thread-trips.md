@@ -2,11 +2,11 @@
 id: 0045
 title: DLSS dump PNG encode on the render thread trips the watchdog at 4K
 type: bug
-status: triaged
+status: in-progress
 severity: S4
 area: tooling
 found_in: dev@ec43153
-branch:
+branch: feature/dump-encode
 plan:
 reports: []
 soak:
@@ -57,3 +57,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-14 01:57: new
+- 2026-12-14 01:59: status triaged -> in-progress; branch  -> feature/dump-encode
