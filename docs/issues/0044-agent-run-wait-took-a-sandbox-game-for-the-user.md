@@ -2,7 +2,7 @@
 id: 0044
 title: agent-run -Wait took a sandbox game for the user's game and refused
 type: bug
-status: fix-ready
+status: verifying
 severity: S4
 area: tooling
 found_in: dev@ec43153
@@ -72,3 +72,4 @@ Fix: agent-run.ps1 Get-GamePath retries 4x/500 ms, falls back to Win32_Process, 
 a path unreadable after that is foreign (fail-safe); the judged path is printed. Test: dot-sourced functions vs the live sandbox game:
 sandbox prefix -> not foreign; wrong prefix -> foreign + message. check.ps1 ok. No full -Wait run (no DLL in this worktree; cold build ~10 min).
 - 2026-12-14 01:18: status in-progress -> fix-ready
+- 2026-12-14 01:19: status fix-ready -> verifying
