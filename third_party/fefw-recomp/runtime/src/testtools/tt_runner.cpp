@@ -486,6 +486,18 @@ void Runner::frame(uint64_t k, const GameState& s, bool valid, ::Ctx* c) {
                 continue;
             }
             case StepKind::Hash: add_checkpoint(st.text.empty() ? "hash" + std::to_string(idx_) : st.text); advance(); continue;
+            case StepKind::Config: {
+                // "section key value...": the value is the rest after the key (may be empty or hold spaces).
+                const size_t a = st.text.find(' ');
+                const std::string sec = st.text.substr(0, a);
+                const size_t b = a == std::string::npos ? a : st.text.find(' ', a + 1);
+                const std::string key = a == std::string::npos ? std::string() : st.text.substr(a + 1, b == std::string::npos ? b : b - a - 1);
+                const std::string val = b == std::string::npos ? std::string() : st.text.substr(b + 1);
+                config_set(sec.c_str(), key.c_str(), val.c_str());
+                NXLOG_I("script", "config [%s] %s = %s", sec.c_str(), key.c_str(), val.c_str());
+                advance();
+                continue;
+            }
             case StepKind::Log:
                 NXLOG_I("script", "%s", st.text.c_str());
                 if (ft::on() && st.text.compare(0, 6, "SCENE ") == 0) ft::mark(st.text.c_str());   // S34: scene windows in the frame trace
