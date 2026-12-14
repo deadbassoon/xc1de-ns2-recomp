@@ -2,7 +2,7 @@
 id: 0040
 title: 16 runtime unit-test groups fail on this machine (svc, gfx, play, launcher)
 type: chore
-status: in-progress
+status: fix-ready
 severity: S2
 area: tooling
 found_in: dev@ec43153
@@ -44,7 +44,11 @@ Build quirk: runtime/scripts/build.ps1 fails with "vswhere.exe is not recognized
 (C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat).
 
 ## Root cause
-<!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+Reproduced with the issue's configuration (-DNXRT_ASTC2BC7=OFF): 16 failures, classes:
+- (b) stale tests after intended changes: svc_misc (misc.cpp `aoc_is_incompatible_pack` is a stub for XC1 DE, so pack 98 is listed: the test was the MPR rule); gfx_overlay (the first-use window is now the collapsed diagnostics window at the top right, the test hovered the old top-left menu); gfx_nvn_scene_clear/scene_state (nvn_gpu.cpp `present_ahead` default 1: the render thread presents a frame behind, so `present_and_capture` returned before the capture existed).
+- (a) environment: ASTC tests (tex_edit, texdata, texgpu) only because ASTC2BC7=OFF; with ON (built from tools/textures sources) they pass. gfx_platform: a real Xbox controller on this machine enumerates after the test read `before`.
+- (b/ownership) 8 groups play_*, launcher_*: assert the MPR vocabulary, the registered test game is fefw: issue 0041, listed as known failures (launcher_pad_capture: a real controller is opened before the virtual pad).
+- Build quirk: env.cmd used `%ProgramFiles(x86)%` inside `for /f (...)`: its ")" ends the for, cutting the path ("vswhere.exe is not recognized"); vcvars64.bat itself prints the same line on stderr, and build.ps1 ($ErrorActionPreference=Stop) treated any stderr text as fatal, so the build never ran.
 
 ## Fix
 Next: fix (xc1de-feature). For each group: rerun alone, read the failure, classify as (a) environment (no window/GPU in a
@@ -54,16 +58,15 @@ Also: make build.ps1 find vswhere (or document NX_VCVARS), add a committed known
 the reason per entry, and a `check.ps1 -Full` (or a separate script) that runs the suite against that list. No game runs.
 
 ## Regression check
-<!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
-golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+Before: ctest -j4 (ASTC off, my build of 0040 base): 16 of 160 failed (log: scratchpad ct0040.log). After: `powershell -File tools\ci\unit-tests.ps1` -> 152 of 160 pass, the 8 failures are exactly the listed known ones: "unit-tests: ok (8 known environment/ownership failures)". The script itself is the standing check (it fails on any other red group).
 
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+None (a temporary printf in tests/gfx/nvn_app.h was removed).
 
-## Verify steps
-<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+$11. Nothing to check in game: run powershell -File tools\ci\unit-tests.ps1 (build + ctest, a few minutes); expect unit-tests: ok.
 
 ## History
 - 2026-12-14 00:00: new
 - 2026-12-14 00:00: status triaged -> in-progress; branch  -> feature/unit-tests
+- 2026-12-14: implemented on feature/unit-tests; 16 -> 8 (known, issue 0041)
+- 2026-12-14 00:20: status in-progress -> fix-ready

@@ -269,6 +269,8 @@ NXTEST(gamepad_hotplug_virtual_pad) {
     Session s;
     REQUIRE(s.ok);
 
+    // A real controller on the machine is announced a little after SDL starts: let it settle, or it is counted as the virtual pad.
+    pump_until([]() { return false; }, 1000);
     const size_t before = input::gamepad_count();
     input::queue_clear();
 

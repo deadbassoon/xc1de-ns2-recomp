@@ -7,6 +7,8 @@
   2. fprintf(stderr / printf( in xc1de/src: at most the per-file counts in tools/ci/allow-stderr.txt.
   3. References to tools/ scripts that do not exist, in tracked text files: only those in tools/ci/allow-missing.txt.
   4. Issue files parse and carry valid statuses; docs/issues/README.md is current.
+  -RunUnitTests also runs tools/ci/unit-tests.ps1 (build + ctest against tools/ci/known-unit-failures.txt, issue 0040); slow.
+
   5. tools/ci/config_table.py --check: config/keys.tsv matches the code and config/key-docs.tsv, every key read has a
      description, every kDebugKeys entry is read, and config/nxrt.ini.in names only keys the code reads.
 
@@ -14,7 +16,7 @@
   powershell -File tools\ci\check.ps1
   powershell -File tools\ci\check.ps1 -UpdateAllowlists     # after removing entries: rewrites the lists from the code
 #>
-param([switch]$UpdateAllowlists)
+param([switch]$UpdateAllowlists, [switch]$RunUnitTests)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $fails = New-Object System.Collections.Generic.List[string]
@@ -165,3 +167,7 @@ if ($fails.Count) {
     exit 1
 }
 Write-Host "check: ok ($($allowEnv.Count) raw env reads and $(($allowPr.Values | Measure-Object -Sum).Sum) prints left to convert, $($allowMiss.Count) missing-script references)"
+if ($RunUnitTests) {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'unit-tests.ps1')
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+}
