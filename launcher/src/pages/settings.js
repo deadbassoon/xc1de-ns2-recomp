@@ -15,7 +15,7 @@ const IS_LINUX = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.
 
 // Options not yet confirmed to work: hidden from the launcher (and the F1 page, gfx_ns2.cpp kGfxVerified), still honoured in the ini.
 // Remove an id here once the user confirms it.
-const UNVERIFIED = ['transparency_res', 'draw_distance', 'lod_distance', 'grass_distance', 'ssr', 'god_rays',
+const UNVERIFIED = ['transparency_res', 'grass_distance', 'ssr', 'god_rays',
   'cloud_shadows', 'post_aa'];
 
 const SECTIONS = [
@@ -101,16 +101,11 @@ const SECTIONS = [
         options: [['console', 'settings.gfx.console'], ['full', 'settings.gfx.full']],
         normalize: (v) => (String(v).trim().toLowerCase() === 'full' ? 'full' : 'console'),
         hint: 'settings.transRes.hint' },
-      ...[
-        // Map distances: factors on the map's own prop LOD and grass distances, applied as each area loads (gfx_ns2.cpp section 3).
-        ['draw_distance', 'drawDist', ['1', '1.5', '2', '3', '4'], '1'],
-        ['lod_distance', 'lodDist', ['auto', '1', '1.5', '2', '3', '4'], 'auto'],
-        ['grass_distance', 'grassDist', ['1', '1.5', '2', '3', '4'], '1'],
-      ].map(([key, stem, values, def]) => ({
-        id: key, type: 'select', label: `settings.${stem}.label`, sec: 'xc1de', key, def,
-        options: values.map((v) => [v, v === 'auto' ? 'settings.lodDist.auto' : v === '1' ? 'settings.gfx.console' : `settings.dist.x${v.replace('.', '_')}`]),
-        normalize: (v) => { const s = String(v).trim().toLowerCase(); return values.includes(s) ? s : def; },
-        hint: `settings.${stem}.hint` })),
+      // Grass distance: a factor on the map's own grass distances, applied as each area loads and live (gfx_ns2.cpp section 3).
+      { id: 'grass_distance', type: 'select', label: 'settings.grassDist.label', sec: 'xc1de', key: 'grass_distance', def: '1',
+        options: ['1', '1.5', '2', '3', '4'].map((v) => [v, v === '1' ? 'settings.gfx.console' : `settings.dist.x${v.replace('.', '_')}`]),
+        normalize: (v) => { const s = String(v).trim(); return ['1', '1.5', '2', '3', '4'].includes(s) ? s : '1'; },
+        hint: 'settings.grassDist.hint' },
       ...[
         // [id/key, console state, locale stem]
         ['ambient_occlusion', true, 'ao'], ['ssr', true, 'ssr'], ['bloom', true, 'bloom'], ['god_rays', true, 'godRays'],

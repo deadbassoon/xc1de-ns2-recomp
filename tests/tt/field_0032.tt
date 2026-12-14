@@ -1,0 +1,53 @@
+# Issue 0032: grass distance applied live. Loads save slot 2 of fixture film-0027 (Colony 9 outskirts, chapter 3, by day: a grass
+# field towards the shore), and changes [xc1de] grass_distance mid-run with @config. The title map (ma0000) is raised live to x4, then
+# the save loads (an area change with raised grass: ma0000's record must be dropped by its map's teardown, issue 0032 finding 6b),
+# Colony 9 loads at x4, and is lowered to x1 and raised back to x4 live (no area load). The camera turns right and back between the
+# shots: each grass group takes its new radius when the camera enters another grid cell.
+#   powershell -File tools\dev\agent-run.ps1 -Save film-0027 -Script tests\tt\field_0032.tt -Seconds 200 -Set xc1de.fps=120 -Unset xc1de.grass_distance
+#   py -3 tests\tt\field_0032_check.py <run>
+# The check (field_0032_check.py): the log shows the chunks rewritten live by the game thread, ma0000's record dropped before
+# Colony 9 loads, Colony 9 loaded at x4. The shots x4_load / x1_live / x4_live are for a person to look at (grass out to the shore
+# at x4): the turn does not bring the camera back exactly.
+# Timing as the investigator's run (host time, @sleep): the boot with saves takes ~75 s to the title.
+@timeout 0
+# x1 at the start whatever the ini says (an environment variable, -Set, would win over @config: run with -Unset xc1de.grass_distance)
+@config xc1de grass_distance 1
+@sleep 75000
+@shot title
+# ma0000 (the title's map) raised live: written by its map's update on the game thread
+@config xc1de grass_distance 4
+@sleep 2000
+press A for 12
+@sleep 6000
+@shot menu
+press A for 12
+@sleep 6000
+@shot load_list
+press UP for 12
+@sleep 1500
+@shot load_pick
+press A for 12
+@sleep 3000
+@shot load_confirm
+press A for 12
+@log f0032: load confirmed
+@sleep 45000
+@shot x4_load
+# Fixed game step while turning, so right-then-left returns the camera to the same view whatever the frame times.
+@rate 60
+@config xc1de grass_distance 1
+@sleep 1000
+stick right 1 0 for 240
+stick right -1 0 for 240
+@sleep 5000
+@shot x1_live
+@config xc1de grass_distance 4
+@sleep 1000
+stick right 1 0 for 240
+stick right -1 0 for 240
+@sleep 5000
+@shot x4_live
+@rate 0
+# A script must not end on @shot: the shot is taken on the next frame, which end-of-run blocks (FREEZE, shot lost: issue 0034).
+@sleep 2000
+@pass

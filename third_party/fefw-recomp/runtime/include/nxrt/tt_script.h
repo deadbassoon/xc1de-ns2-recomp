@@ -40,6 +40,8 @@
 //   @shot <name>                      save a screenshot <shot_dir>/<name>.png at this frame (does not block)
 //   @hash [<label>]                   write a labelled hash line into the trace and the result file (does not block)
 //   @log <text...>                    write the rest of the line to the log
+//   @config <section> <key> <value...>   config_set the key for the rest of the run (not written to the ini), as the dev panel does: code
+//                                     that reads it live (ConfigValue, config_generation) applies it now. The value may be empty
 //   @assert <field> <op> <value>      fail the run now if false. fields: area world frame igt health px py pz vx vy vz speed state tod prog (tod: the in-game time of day, hours; prog: the game's progress counter).
 //                                     ops: == != < <= > >=. area/world compare ids (== and != only); the others compare numbers
 //   @goto <x> <z> [<r>] [soft] [timeout=<n>]   walk to (x, z) (radius r, default 60): the left stick is steered each frame from the player's
@@ -110,6 +112,7 @@ enum class StepKind : uint8_t {
     Rays,        // text = "IN OUT": batch of static-collision ray casts (S26)
     PressUntil,  // buttons pressed 4 frames every `count` frames until the condition (field/op/x/id, as Assert) holds; timeout
     GoTo,        // x, z, r: steer the left stick until the player is within r of (x, z); soft = a timeout logs and goes on
+    Config,      // text = "section key value...": config_set for this run
 };
 
 enum class AssertField : uint8_t { Area, World, Frame, Igt, Health, PosX, PosY, PosZ, VelX, VelY, VelZ, Speed, State, Tod, Prog };

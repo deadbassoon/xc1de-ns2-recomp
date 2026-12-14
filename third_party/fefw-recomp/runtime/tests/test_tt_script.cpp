@@ -257,6 +257,16 @@ NXTEST(shot_hash_log_timeout_pass) {
     CHECK_EQ(sc.steps[5].kind, StepKind::Pass);
 }
 
+NXTEST(config_step) {
+    Script sc;
+    REQUIRE(parse_ok("@config xc1de grass_distance 4\n@config test live\n", sc));
+    REQUIRE(sc.steps.size() == 2);
+    CHECK_EQ(sc.steps[0].kind, StepKind::Config);
+    CHECK_EQ(sc.steps[0].text, std::string("xc1de grass_distance 4"));
+    CHECK_EQ(sc.steps[1].text, std::string("test live"));
+    expect_err("@config xc1de\n", 1, "@config <section> <key>");
+}
+
 NXTEST(fail_with_and_without_message) {
     Script sc;
     REQUIRE(parse_ok("@fail boom # not a comment\n@fail\n@pass\n", sc));
