@@ -97,3 +97,27 @@ function Get-Python {
     if ($py) { return @($py.Source, '-3') }
     return @('python')
 }
+
+function Get-KnownKeys([string]$Root) {
+    # Every key the runtime reads, "section.key" lower-case: config/keys.tsv (generated from the code by tools/ci/config_table.py,
+    # debug keys included; a sectionless key is just "key").
+    $set = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($l in Get-Content -LiteralPath (Join-Path $Root 'config\keys.tsv')) {
+        if ($l.StartsWith('#') -or -not $l.Trim()) { continue }
+        $f = $l -split "`t"
+        if ($f.Count -lt 2) { continue }
+        if ($f[0]) { [void]$set.Add(("{0}.{1}" -f $f[0], $f[1]).ToLower()) } else { [void]$set.Add($f[1].ToLower()) }
+    }
+    return ,$set
+}
+
+function Get-IniKeys([string]$Path) {
+    # "section.key" (lower-case) of every key line of an ini file.
+    $sec = ''; $out = @()
+    foreach ($l in (Get-Content -LiteralPath $Path)) {
+        $t = $l.Trim()
+        if ($t -match '^\[(.+)\]$') { $sec = $Matches[1].Trim(); continue }
+        if ($t -match '^([^=;#\[]+?)\s*=') { $out += ("{0}.{1}" -f $sec, $Matches[1].Trim()).ToLower() }
+    }
+    return $out
+}
