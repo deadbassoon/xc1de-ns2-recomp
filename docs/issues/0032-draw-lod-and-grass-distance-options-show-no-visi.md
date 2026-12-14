@@ -121,8 +121,10 @@ DONE (xc1de-feature, 2026-12-13 evening, commits 2127d3e..): live writes only on
   (same address) bound ma0101 at 113.53 s. Same buffer 0x23a2588000 as the crash run 135647.
 - Follow-up, not done: applying while standing still (Fix step 6, the group's "last cell" offset is unresolved).
 - Review fixes (9ed2bbd): foliage_owned reads [F+0x18] / [B+0x18] / [F+0x30] through guest_read (a failed read = not owned, dropped);
-  settling is per map (g_maps: busy, done generation, last update): a map only settles its own chunks, and once a second bound
-  chunks of a map whose update has not run for 10 s are dropped (W line once) and the map forgotten; a recorded chunk whose foliage
+  settling is per map (g_maps: busy, done generation): a map only settles its own chunks. (The 10 s aging of 9ed2bbd was removed
+  in 7ed9419: a menu, cutscene or long load may stop the map update, and a stopped map costs nothing. Memory is bounded instead: a
+  map's entry and chunks go at its teardown; past 8 chunks the oldest unbound goes, else the oldest bound with a W line; past 16 map
+  entries the idle ones without chunks go.) A recorded chunk whose foliage
   does not point at it is not bound and warned once (not only under grass_trace); F1 says "applies at the next area load" when the
   wrappers are not armed (g_grass_live).
 
@@ -199,6 +201,7 @@ found changed; ma0000 not written after Colony 9 loaded; every live write on the
 - After the review fixes (9ed2bbd): field_0032 `...\runs\20261213-202004` agent-run PASS (0 errors), check **PASS** (guest-83,
   ma0000 dropped, no aging or bind warning); smoke 60 s `-Set xc1de.grass_distance=1` `...\runs\20261213-202312` PASS, 0 errors,
   115 fps (ma0000 recorded and bound at x1).
+- After removing the aging (7ed9419): field_0032 `...\runs\20261213-202611` agent-run PASS (0 errors), check **PASS**.
 - Smoke 60 s, no -Set (the sandbox ini has grass_distance 4): `...\runs\20261213-201330` PASS, 0 errors, 116 fps steady.
 
 Earlier (watcher design):
@@ -261,3 +264,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-13 (xc1de-feature): live writes moved onto the game thread (Fix, DONE): map vtable slot wrappers + load callback bind; watcher/F1 only post. field_0032 (area change at x4) PASS, 0026 at x4 PASS, smoke. Follow-up: apply while standing still (Fix step 6).
 - 2026-12-13 20:14: status fix-ready -> fix-ready
 - 2026-12-13 (xc1de-feature): review fixes (guest_read owned check, per-map settle + aging, bind warning, F1 text when not live); field_0032 and grass=1 smoke PASS.
+- 2026-12-13 (xc1de-feature): 10 s aging removed (7ed9419), bounded by teardown and the caps instead; field_0032 PASS.
