@@ -154,12 +154,15 @@ std::string summary() {
     return s;
 }
 
+namespace gfx { void wait_screenshot_writes(); }
+
 void shutdown() {
     std::lock_guard<std::mutex> lk(g_lock);
     if (!g_up) return;
     NXLOG_I("runtime", "end-of-run summary:\n%s", summary().c_str());
     timestep::shutdown();
     tt::shutdown();
+    gfx::wait_screenshot_writes();   // screenshots and DLSS dumps are written on workers
     prof_sampler_stop();
     soak_stop();
     hitch_stop();

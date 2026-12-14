@@ -12,6 +12,8 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <deque>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -444,6 +446,115 @@ float half_to_float(uint16_t h) {
     return (h & 0x8000) ? -v : v;
 }
 
+// The dump's files are written by ONE long-lived worker (the PNG encodes take > 10 s at 4K: on the render thread they tripped the watchdog,
+// issue 0045). At most kDumpQueueMax jobs (queued + running) exist; a dump that finds the queue full is dropped. Each job counts in
+// gfx::png_job_begin/end, which wait_screenshot_writes (runtime shutdown) waits on.
+struct DumpJob {
+    std::vector<uint8_t> di, dm, dout, dfin;
+    bool has_mv = false;
+    VkExtent2D in{}, out{}, mv{};
+    std::string name, text;
+};
+constexpr size_t kDumpQueueMax = 2;
+std::mutex g_dump_mu;
+std::condition_variable g_dump_cv;
+std::deque<DumpJob> g_dump_q;
+size_t g_dump_live = 0;   // queued + running
+// ExitProcess can skip explicit shutdown; never destroy a joinable thread in DLL detach.
+std::thread& g_dump_thread = *new std::thread;
+
+void write_dump(const DumpJob& j) {
+    const VkExtent2D in = j.in, out = j.out, mv = j.mv;
+    const std::string& name = j.name;
+    auto write = [](const std::string& path, const void* data, size_t size) {
+        if (FILE* fp = std::fopen(path.c_str(), "wb")) {
+            std::fwrite(data, 1, size, fp);
+            std::fclose(fp);
+        }
+    };
+    write(name + "_in.bin", j.di.data(), j.di.size());
+    if (j.has_mv) write(name + "_mv.bin", j.dm.data(), j.dm.size());
+    write(name + "_frame.txt", j.text.data(), j.text.size());
+    const uint16_t* a = reinterpret_cast<const uint16_t*>(j.di.data());
+    double sum = 0;
+    for (size_t i = 0; i < static_cast<size_t>(in.width) * in.height; ++i) {
+        const double l = 0.25 * half_to_float(a[i * 4]) + 0.5 * half_to_float(a[i * 4 + 1]) + 0.25 * half_to_float(a[i * 4 + 2]);
+        if (std::isfinite(l) && l > 0) sum += l;
+    }
+    const double mean = sum / std::max<size_t>(1, static_cast<size_t>(in.width) * in.height);
+    const float k = mean > 1e-12 ? static_cast<float>(0.18 / mean) : 1.0f;
+    auto encode = [k](const std::vector<uint8_t>& buf, VkExtent2D ext, const std::string& path) {
+        const uint16_t* src = reinterpret_cast<const uint16_t*>(buf.data());
+        std::vector<uint8_t> px(static_cast<size_t>(ext.width) * ext.height * 4);
+        for (size_t i = 0; i < static_cast<size_t>(ext.width) * ext.height; ++i) {
+            for (int ch = 0; ch < 3; ++ch) {
+                float v = std::max(0.0f, half_to_float(src[i * 4 + ch]) * k);
+                v = v / (1.0f + v);
+                v = v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
+                px[i * 4 + ch] = static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+            }
+            px[i * 4 + 3] = 255;
+        }
+        return gfx::save_png_rgba(path, px.data(), ext.width, ext.height);
+    };
+    const bool wi = encode(j.di, in, name + "_in.png"), wo = encode(j.dout, out, name + "_out.png");
+    if (!j.dfin.empty()) encode(j.dfin, out, name + "_final.png");
+    double weight = 0;   // the history's accumulated sample weight (taau): low where it was clipped away
+    const uint16_t* o = reinterpret_cast<const uint16_t*>(j.dout.data());
+    for (size_t i = 0; i < static_cast<size_t>(out.width) * out.height; ++i) weight += half_to_float(o[i * 4 + 3]);
+    weight /= std::max<size_t>(1, static_cast<size_t>(out.width) * out.height);
+    NXLOG_I(kTag, "dumped %s: input %ux%u %s, result %ux%u %s, motion %ux%u, exposure x%.4g (input mean luma %.4g), mean history weight %.2f",
+            name.c_str(), in.width, in.height, wi ? "written" : "not written", out.width, out.height, wo ? "written" : "not written", mv.width, mv.height,
+            static_cast<double>(k), mean, weight);
+}
+
+void dump_worker() {
+    for (;;) {
+        DumpJob j;
+        {
+            std::unique_lock<std::mutex> lk(g_dump_mu);
+            g_dump_cv.wait(lk, [] { return !g_dump_q.empty(); });
+            j = std::move(g_dump_q.front());
+            g_dump_q.pop_front();
+        }
+        write_dump(j);
+        {
+            std::lock_guard<std::mutex> lk(g_dump_mu);
+            --g_dump_live;
+        }
+        gfx::png_job_end();
+    }
+}
+
+// A slot for one more job (counted in png_job_begin), or false: the queue is full or the worker cannot start (the dump is dropped).
+bool dump_reserve() {
+    std::lock_guard<std::mutex> lk(g_dump_mu);
+    if (g_dump_live >= kDumpQueueMax) {
+        NXLOG_W(kTag, "dump dropped: %zu earlier dumps are still being written", g_dump_live);
+        return false;
+    }
+    if (!g_dump_thread.joinable()) {
+        try {
+            g_dump_thread = std::thread(dump_worker);
+        } catch (const std::exception& e) {
+            static bool told = false;
+            if (!told) {
+                told = true;
+                NXLOG_E(kTag, "dump worker did not start (%s): dumps are dropped", e.what());
+            }
+            return false;
+        }
+    }
+    ++g_dump_live;
+    gfx::png_job_begin();
+    return true;
+}
+
+void dump_release() {   // a reserved slot that is not used
+    { std::lock_guard<std::mutex> lk(g_dump_mu); --g_dump_live; }
+    gfx::png_job_end();
+}
+
 // [dlss] dump_every = N: every N-th evaluation of a network and the one after it write, in the working directory, the input region and the
 // result as PNG files (dlss_<network>_<evaluation>_in.png / _out.png, exposed so that the input's mean luma shows as 0.18, x / (1 + x), sRGB)
 // and, for checking the jitter and motion vector conventions on the game's frames, the raw input (_in.bin: rgba16f), the raw motion vectors
@@ -462,6 +573,7 @@ void maybe_dump(Frame& f, NetGpu& n, const DlssEval& e, const Region& c, const R
     if (every <= 0 || dumps >= max_dumps || (!second && n.evals % static_cast<uint64_t>(every) != 0)) return;
     const VkExtent2D in{static_cast<uint32_t>(std::lround(c.w * c.sc)), static_cast<uint32_t>(std::lround(c.h * c.sc))};
     if (!ensure(n, n.dump, in, VK_FORMAT_R16G16B16A16_SFLOAT, "dlss dump")) return;
+    if (!dump_reserve()) return;   // before any copy: a full queue costs the render thread nothing
     Texture* color = e.color.get();
     Texture* motion = e.motion.get();
     const bool mv_ok = motion && gpu::tex_gpu(motion) && gpu::tex_vk_format(motion) == VK_FORMAT_R16G16_SFLOAT && rm.w > 0 && rm.h > 0;
@@ -479,6 +591,7 @@ void maybe_dump(Frame& f, NetGpu& n, const DlssEval& e, const Region& c, const R
     if (!ok) {
         for (gfx::Buffer* b : {&bi, &bo, &bm})
             if (b->buffer) device().destroy_buffer(*b);
+        dump_release();
         return;
     }
     ++dumps;
@@ -557,51 +670,22 @@ void maybe_dump(Frame& f, NetGpu& n, const DlssEval& e, const Region& c, const R
         const bool has_mv = bm.buffer != nullptr;
         for (gfx::Buffer* b : {&bi, &bo, &bm, &bf})
             if (b->buffer) device().destroy_buffer(*b);
-        gfx::png_job_begin();   // wait_screenshot_writes holds the exit for it
-        std::thread([di = std::move(di), dm = std::move(dm), dout = std::move(dout), dfin = std::move(dfin), has_mv, in, out, mv, name = std::move(name),
-                     text = std::move(text)]() {
-            auto write = [](const std::string& path, const void* data, size_t size) {
-                if (FILE* fp = std::fopen(path.c_str(), "wb")) {
-                    std::fwrite(data, 1, size, fp);
-                    std::fclose(fp);
-                }
-            };
-            write(name + "_in.bin", di.data(), di.size());
-            if (has_mv) write(name + "_mv.bin", dm.data(), dm.size());
-            write(name + "_frame.txt", text.data(), text.size());
-            const uint16_t* a = reinterpret_cast<const uint16_t*>(di.data());
-            double sum = 0;
-            for (size_t i = 0; i < static_cast<size_t>(in.width) * in.height; ++i) {
-                const double l = 0.25 * half_to_float(a[i * 4]) + 0.5 * half_to_float(a[i * 4 + 1]) + 0.25 * half_to_float(a[i * 4 + 2]);
-                if (std::isfinite(l) && l > 0) sum += l;
-            }
-            const double mean = sum / std::max<size_t>(1, static_cast<size_t>(in.width) * in.height);
-            const float k = mean > 1e-12 ? static_cast<float>(0.18 / mean) : 1.0f;
-            auto encode = [k](const std::vector<uint8_t>& buf, VkExtent2D ext, const std::string& path) {
-                const uint16_t* src = reinterpret_cast<const uint16_t*>(buf.data());
-                std::vector<uint8_t> px(static_cast<size_t>(ext.width) * ext.height * 4);
-                for (size_t i = 0; i < static_cast<size_t>(ext.width) * ext.height; ++i) {
-                    for (int ch = 0; ch < 3; ++ch) {
-                        float v = std::max(0.0f, half_to_float(src[i * 4 + ch]) * k);
-                        v = v / (1.0f + v);
-                        v = v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
-                        px[i * 4 + ch] = static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
-                    }
-                    px[i * 4 + 3] = 255;
-                }
-                return gfx::save_png_rgba(path, px.data(), ext.width, ext.height);
-            };
-            const bool wi = encode(di, in, name + "_in.png"), wo = encode(dout, out, name + "_out.png");
-            if (!dfin.empty()) encode(dfin, out, name + "_final.png");
-            double weight = 0;   // the history's accumulated sample weight (taau): low where it was clipped away
-            const uint16_t* o = reinterpret_cast<const uint16_t*>(dout.data());
-            for (size_t i = 0; i < static_cast<size_t>(out.width) * out.height; ++i) weight += half_to_float(o[i * 4 + 3]);
-            weight /= std::max<size_t>(1, static_cast<size_t>(out.width) * out.height);
-            NXLOG_I(kTag, "dumped %s: input %ux%u %s, result %ux%u %s, motion %ux%u, exposure x%.4g (input mean luma %.4g), mean history weight %.2f",
-                    name.c_str(), in.width, in.height, wi ? "written" : "not written", out.width, out.height, wo ? "written" : "not written", mv.width,
-                    mv.height, static_cast<double>(k), mean, weight);
-            gfx::png_job_end();
-        }).detach();
+        DumpJob j;
+        j.di = std::move(di);
+        j.dm = std::move(dm);
+        j.dout = std::move(dout);
+        j.dfin = std::move(dfin);
+        j.has_mv = has_mv;
+        j.in = in;
+        j.out = out;
+        j.mv = mv;
+        j.name = std::move(name);
+        j.text = std::move(text);
+        {
+            std::lock_guard<std::mutex> lk(g_dump_mu);
+            g_dump_q.push_back(std::move(j));
+        }
+        g_dump_cv.notify_one();
     });
 }
 
