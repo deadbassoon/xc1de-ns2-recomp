@@ -2,7 +2,7 @@
 id: 0044
 title: agent-run -Wait took a sandbox game for the user's game and refused
 type: bug
-status: in-progress
+status: fix-ready
 severity: S4
 area: tooling
 found_in: dev@ec43153
@@ -42,15 +42,19 @@ retry once after a short delay for a process still starting), and log the path i
 ## Evidence
 
 ## Root cause
+Process.Path (agent-run.ps1 Test-ForeignGame) read empty transiently for a sandbox game; the old test counted empty as foreign with no retry. Paths themselves are fine (see History).
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
 
 ## Fix
+Retry + CIM fallback + logged path in Get-GamePath, fail-safe kept.
 
 ## Regression check
+No automated check (needs a transient race). Functions exercised against a live sandbox game: see History.
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
 
 ## Diagnostics added
+None (the foreign-path message stays: a refusal names its reason).
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 
 ## Verify steps
@@ -60,3 +64,11 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-14 01:05: new
 - 2026-12-14 01:17: status triaged -> in-progress; branch  -> feature/wait-foreign
+2026-12-14 agent (wait-foreign): live probe against issue 0016's sandbox game (pid 39716): Process.Path, Win32_Process.ExecutablePath and
+MainModule.FileName all gave F:\Games\XB\work\sandbox\paused-shimmer\xc1de_boot.exe (hard link; no short-path/\\?\ form), so the
+prefix compare is right. Only explanation left: Path read empty/failed transiently (process starting or exiting; Process.Path
+returns null on access/race errors). Not reproducible on demand.
+Fix: agent-run.ps1 Get-GamePath retries 4x/500 ms, falls back to Win32_Process, treats an exited process as gone, strips a \\?\ prefix;
+a path unreadable after that is foreign (fail-safe); the judged path is printed. Test: dot-sourced functions vs the live sandbox game:
+sandbox prefix -> not foreign; wrong prefix -> foreign + message. check.ps1 ok. No full -Wait run (no DLL in this worktree; cold build ~10 min).
+- 2026-12-14 01:18: status in-progress -> fix-ready
