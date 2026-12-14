@@ -2,7 +2,7 @@
 id: 0039
 title: Grass distance x8
 type: feature
-status: verifying
+status: reopened
 severity: S4
 area: gfx
 found_in: dev@ec43153
@@ -66,3 +66,7 @@ None (grass_probe pre-exists).
 - 2026-12-14 (Opus RE leg, cont.): run 20261214-001745 (cap 600) crashed in fn 0x6a46e0: its bitmap is n^2 x 5 bits, not n^2; 600 overruns the 8 KiB into the cell pool. Cap back to 300 at every factor (79e9e1f); field_0032_check fails on a crash file. Re-run field_0039: 20261214-002135.
 - 2026-12-14: run 20261214-002135 PASS (see Regression check). Left: perf re-measure x4 vs x8 with OBS closed (tests/tt/perf_rotate_grass.tt); the user's in-game verify of 6x/8x.
 - 2026-12-14 01:57: status fix-ready -> verifying
+- 2026-12-14 (main session): user verify: 6x / 8x run (no crash reported) but cannot hold a stable 120 fps at max settings, and the
+  dense ring is no farther than at console (issue 0037 reopened). Blocked on 0037: with the ring fixed, x4 may be enough and
+  6x / 8x are re-measured afterwards (perf pending a clean run, OBS closed).
+- 2026-12-14 10:29: status verifying -> reopened

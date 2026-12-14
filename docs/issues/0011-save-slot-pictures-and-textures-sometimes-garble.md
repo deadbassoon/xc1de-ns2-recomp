@@ -31,10 +31,12 @@ Plan "What is known": the game's GPU pools are MapPhysicalMemory alias pages, CP
 writes only from flush calls. The picture pattern fits an upload taken while the game was still writing.
 
 User observation (2026-12-14, dev@55194a0) [reported, not measured]: the pictures seem to load wrong every time, not now and
-then; saving sometimes fixes them. [guess] Saving writes a fresh picture for the slot (a new CPU write followed by an upload)
-and that path works, while the path that reads the `.tmb` files into the textures when the screen opens is the one whose
-writes the runtime does not see. Check with the trace: the init / CPU-write / upload lines of a slot texture, on opening the
-screen vs right after a save.
+then; saving sometimes fixes them, and then **all** slots' pictures are right, not only the slot just saved (user, same day).
+[guess] The CPU copies of every picture are right; what goes wrong is when the GPU copies are taken. Something on the save
+path (a flush or invalidate covering the whole picture memory, a re-creation of all slot textures, or the screen reloading
+every `.tmb` through another path) makes the runtime upload them all again, while the path that fills them when the screen
+first opens writes memory the runtime is never told about (or tells it before the writes finish). Check with the trace: the
+init / CPU-write / flush / upload lines of every slot texture, on opening the screen vs right after a save.
 
 ## Root cause
 Unknown. Leading guess: a CPU write the runtime is never told about (no flush, or a flush of another range).
