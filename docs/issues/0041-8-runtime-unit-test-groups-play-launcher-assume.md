@@ -2,7 +2,7 @@
 id: 0041
 title: 8 runtime unit-test groups (play_*, launcher_*) assume the MPR game vocabulary, not fefw
 type: chore
-status: fix-ready
+status: resolved
 severity: S4
 area: tooling
 found_in: dev@ec43153
@@ -93,3 +93,5 @@ None (temporary debug prints removed).
   2. test_play_ui.cpp ~402 draw_all_tabs / click_category_tab: confirm each click opened the tab (active tab id, or a tab-specific widget) and return false (CHECK) when not, also when the window is not found.
   3. test_play_pad_live.cpp ~313: set the device filter through SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT) (not _putenv_s, which SDL may never see once it started), and reset it when the group ends. Make sure the PadKind probe pads (054C:0CE6, 045E:02EA) stay visible: virtual joysticks may be exempt; if not, add their ids. Prove it with `nxrt_gfx_tests --all` (SDL started by earlier groups) as well as ctest.
 - 2026-12-14 (xc1de-feature, second leg): the three review decisions done, test-only. (1) gamepad nav test: `active_tab_of(window)` reads the selected category button from the window's draw list (gold outline; the page's tab is a static); the test L1s back to Display first and checks tab 1 / tab 5 after the R1s. The old "3 more R1" only worked from a leftover tab: from Display, Gameplay (tab 4) has fewer than 8 cards, so four more R1 (Overlay) are used. (2) `click_category_tab` returns whether the clicked button became selected (needs 2 frames after release: the page tests selection before handling the click); `draw_all_tabs` CHECKs it and returns false, also when the window is missing. (3) pad_live: `SDL_SetHint(..IGNORE_DEVICES_EXCEPT, "045E/028E,054C/0CE6,045E/02EA")` instead of _putenv_s (probe pads included); a last case `zz_the_device_filter_is_cleared...` resets it. Proof: unit-tests.ps1 100% (160 groups, 0 known); play_ui nav test alone and in group pass; `nxrt_gfx_tests --all`: all play_ui (7) and play_pad_live (10) OK, 7 gfx_nvn_* GPU-case failures unrelated to these files (scene_clear/scene_state/shaderint; not run on dev for comparison); check.ps1 ok.
+- 2026-12-14 03:13: status fix-ready -> resolved
+- 2026-12-14 (main session): review-fix leg reviewed clean (low); merged into dev; resolved (tooling, nothing in game).
