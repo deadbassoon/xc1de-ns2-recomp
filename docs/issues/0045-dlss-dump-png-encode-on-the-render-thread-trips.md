@@ -51,7 +51,7 @@ The deferred callback only copies the readbacks and frees the buffers; the .bin/
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
 `tests/tt/dump_encode_0045.tt` (`agent-run.ps1 -DebugMode -Script tests\tt\dump_encode_0045.tt -Seconds 200 -Wait 1800 -Set dlss.dump_max=2`). Check: the "dumped dlss_" log lines come from a worker thread, not `nvn-render`; verdict PASS.
 - Before: far-birds run 20261214-013134 FAIL (freeze). Unfixed DLL on the title screen, F:\Games\XB\work\sandbox\dump-encode\runs\20261214-020202: PASS by verdict (encode ~7 s, under the 10 s watchdog) but "dumped" lines on `nvn-render`.
-- After (one long-lived worker, queue cap 2): see the run after 20261214-020707 PASS, "dumped" lines on the worker thread, 3840x2160 pairs written. Settings: reference.ini, xc1de.fps=120, dlss.dump_max=2, default watchdog.
+- After (one long-lived worker, queue cap 2): ...\runs\20261214-021156 PASS, "dumped" lines on the worker thread, 3840x2160 pairs written. Settings: reference.ini, xc1de.fps=120, dlss.dump_max=2, default watchdog.
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
