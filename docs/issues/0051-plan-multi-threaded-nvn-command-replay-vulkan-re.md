@@ -92,3 +92,4 @@ None: a plan. Each step it proposes names its own.
 - 2026-12-14 14:18: status new -> triaged
 - 2026-12-14 14:19: status triaged -> in-progress; branch  -> feature/mt-replay-plan
 - 2026-12-14 (xc1de-investigator): plan written, `docs/plans/mt-replay.md` (two stages: back-end thread, then parallel front ends behind gates; step list with guards). No code, no game run. Next: user review, then issues for the 0047 counters (P2) and items 4/7 (P3).
+- 2026-12-14 (main session): the user's answers: (1) A before B, B only past gate G1; (2) target 120 fps on 6-core CPUs. 0049 and 0050 finish first, then G0. 4-core / Steam Deck (4c/8t Zen 2, 90 Hz) is a separate, later track: chain-shortening work (0049, 0050, 0047 items 4, 6, 7, the frame builder) rather than more threads; the Deck's 8 hardware threads may still let Stage A help there. Not testable here (no Deck, Linux/Proton untested): stand-in = 4 pinned cores of the non-V-cache CCD.
