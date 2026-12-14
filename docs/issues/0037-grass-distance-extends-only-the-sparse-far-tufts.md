@@ -95,6 +95,26 @@ F:\Games\XB\nup_dump\romfs\map with a scratch copy of work/gfx/maps_survey.py's 
   (another copy of the fade range, read once at load / cached per cell, a shader constant, an LOD or density falloff), or the
   sandbox measurement in 0037's Verify (`20261213-220327`) measured something other than what the user calls the ring.
 
+### Investigation 2026-12-14 (reopened; xc1de-investigator, static: work/fps120 disasm.py on main_ns2.bin, chunk dumps of every
+map's foliage chunk from F:\Games\XB\nup_dump\romfs\map with a scratch reader)
+8. [read in code] The dense grass is its own grid group, and its radius is **hard-coded**: on Colony 9 (ma0101) group 0 is
+   `07 03 02 00 00 00 00 00`, radius 10: level 7, kind 3, cell select (+5) 0. fn 0x69fc60 sends kind 3 to fn 0x6a3ba0 (0x69fe28..
+   0x69fe60, level + bias capped at 60 in w3, +5 in w5). fn 0x6a3ba0: +5 = 1 -> 10-unit cells, = 2 -> 20-unit cells, both with the
+   data radius; **any other value -> 5-unit cells and the radius replaced by 50.0** (0x6a3c6c: `mov w13, #0x42480000; mov w12, #5;
+   fmov s8, w13`). The data radius (10) that 0032/0039 scale to 40 / 80 is never read for this group. Same record (07 03 02 00 00 ..,
+   radius 10) on ma0102, ma0201, ma0301, ma0401, ma0801 (x2), ma1001, ma1101, ma1601 (and 0803.. / 0503.. variants on ma0701 / ma1101).
+9. [read in code] Why it is the dense one: each cell gets side^2 sample points (loop at 0x6a3fcc..0x6a3fe0, spacing cell / side,
+   jittered by fn 0x99ab00). Kind 3: side = level (7) on 5-unit cells -> one sample per 0.71 units. Kind 2 (fn 0x6a2fc0, 0x6a3000..
+   0x6a3090): level <= 2 -> 40-unit cells, side level+1; 3..5 -> 20-unit cells, side 2*level-4; >= 6 -> 10-unit cells, side level-2.
+   Colony 9's groups 1-3 (level 4) -> 20-unit cells, 4x4 samples: one per 5 units, 1/49 of group 0's density. These are the
+   "sparse far tufts" that 0032 widened. The cell test is |cell - camera| <= radius on X and Z separately: the dense patch is a
+   square of +-50 around the camera, faded by the materials (finding 2) inside it.
+10. [read in code] Only one group is walked per frame (fn 0x69fc60: [grid+0x80] round-robin, 0x69fde0..0x69fdec, unless the first
+   frame flag), and a walk returns at once while the camera stays in its cell (0x6a3c98..0x6a3cc4). A walk re-checks all placed
+   cells of the group (radius test, bitmap) and fills the empty ones: cost ~ cells + new samples. Instances are binned per cell by
+   height (<= 5 bins, fn 0x6a2d54..) and flushed into pool nodes of count*32+0x60 bytes (first fit on the free list [X+0x120],
+   0x6a2e90..0x6a2f28); an empty pool ends the walk (fn 0x6a3b10) and retries next frame.
+
 ## Root cause
 The dense ring's radius is the **fade range of the foliage chunk's grass materials**, a third table of the same chunk that
 gfx_ns2.cpp section 3 (`foliage_layout` / `foliage_write`, gfx_ns2.cpp:1170 / :1276) does not know: MT = chunk + [chunk+4],
