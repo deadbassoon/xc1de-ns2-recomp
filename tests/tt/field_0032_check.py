@@ -72,6 +72,7 @@ def main():
     if mat_load < 6: fails.append('Colony 9 load line: %d material fade ends raised (want 6)' % mat_load)
     for k in (F + '->1', '1->' + F):
         if mat_live.get(k, 0) < 1: fails.append('live x%s moved no material fade end' % k)
+    if os.path.exists(os.path.join(run, 'xc1de_boot_crash.txt')): fails.append('crashed (xc1de_boot_crash.txt; issue 0039: a grid radius past the cell bitmap)')
     if c9_loaded != F: fails.append('Colony 9 not loaded at x' + F)
     print('effect arena: %s KiB, frames past it: %d' % (arena_kb, len(arena_full)))
     if arena_kb is None or arena_kb < float(F) ** 2 * 128: fails.append('effect arena %s KiB < x%s^2 x 128 KiB' % (arena_kb, F))

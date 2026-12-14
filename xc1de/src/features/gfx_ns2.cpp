@@ -1108,7 +1108,7 @@ constexpr uint64_t kMapVtable = 0xbbaef8;       // M's vtable (slots 0, 1, 2, 3,
 constexpr uint64_t kLoadCb = 0x6d0e50;          // at 0xbf55b0, entry 3 of the member-function table 0xbf5580 (16 bytes each)
 constexpr float kGrassGridMax = 300.f;
 constexpr float kGrassFactorMax = 8.f;
-constexpr float kGrassBitmapRadius = 1280.f;   // the 0x2000-byte cell bitmap at 10-unit cells: radii below it (section 3, issue 0039)
+constexpr float kGrassBitmapRadius = 570.f;    // the 0x2000-byte cell bitmap holds fn 0x6a46e0's grid below it (section 3, issue 0039)
 constexpr float kGrassFineRadius = 40.f;
 inline nxrt::GuestFn g_chunk_orig[2] = {nullptr, nullptr};
 inline thread_local bool t_in_chunk = false;
@@ -1182,13 +1182,16 @@ inline uint64_t guest_u64(uint64_t a) { uint64_t v; std::memcpy(&v, reinterpret_
 // ..., -13 at +0x3c}, and per group a 12-byte record {u8 level, u8 kind, .., f32 radius at +8}. Around the camera, the cells
 // (10/20/40 units, from the level) within the radius are filled with grass (fn 0x6a2fc0, 0x6a3ba0, 0x6a46e0). Colony 9: 10, 30, 30,
 // 30; Gaur Plain: 120, 100, 100, 10 and 30 x6; the largest anywhere is 300. The cell walk grows with (radius / cell)^2, and the
-// smallest cell is 10, so a radius is raised to at most 300 up to x4 (the largest grid the game draws on console), 600 at x8.
-// The cell bitmap is a fixed buffer (issue 0039): X0 = [X+0x7140] (X = [grid+0x168]) is the 0x3a5a20-byte block X's constructor
+// smallest cell is 10, so a radius is raised to at most 300 at every factor (the largest grid the game draws on console; x6 / x8
+// raise fades, material ends and the groups still below 300). The cell bitmap is a fixed buffer (issue 0039): X0 = [X+0x7140] (X = [grid+0x168]) is the 0x3a5a20-byte block X's constructor
 // makes (main+0x6d91d0); the bitmap is its first 0x2000 bytes and the cell pool starts right after it ([X+0x130] = X0+0x2000,
 // one free node of 0x380000 bytes, up to the effect arena at X0+0x382000). Each cell function clears and indexes it for its own
-// group: n = 2 * (int)(radius / cell) + 1 cells a side, n^2 bits, the memset rounded up to 32 bytes (fn 0x6a2fc0 at 0x6a3194,
-// 0x6a3ba0 at 0x6a3d74, 0x6a46e0 at 0x6a4954; cells 10 / 20 / 40, kind 3's 5-unit cells only with its radius forced to 50).
-// 0x2000 bytes hold n <= 255, so any radius below kGrassBitmapRadius at 10-unit cells: 300 uses 480 bytes, 600 uses 1856.
+// group: n = 2 * (int)(radius / cell) + 1 cells a side, the memset rounded up to 32 bytes. fn 0x6a2fc0 (at 0x6a3194) and 0x6a3ba0
+// (0x6a3d74) use n^2 bits; fn 0x6a46e0 (10-unit cells, memset at 0x6a4954) n^2 x k bits, k = 2 (radius <= 60), 3 or 4 (up to
+// 100, by level), 4 or 5 (above, by level: 5 when level + bias > 6). At radius 600 that is 121^2 x 5 bits, about 9150 bytes: past the
+// 0x2000 into the pool's first free node, whose link the set bits then corrupt (run 20261214-001745: the title map at x8 crashed
+// in fn 0x6a46e0 at 0x6a6370 following a link of 0x7f80000000). n^2 x 5 bits fit 0x2000 bytes for n <= 113: radius < 570
+// (kGrassBitmapRadius). 300 uses 2336 bytes. kind 3's 5-unit cells come only with its radius forced to 50.
 // When the cell pool runs out, the cell function stops placing, marks the camera as moved (fn 0x6a3b10: -10000 into the saved
 // position) and walks again the next frame; cells already placed stay and nothing is written past the pool.
 // Which cell function runs a kind-2 group depends on its radius: fn 0x6a46e0 (10-unit cells) when level + [[main+0xc0fd10]+0x3b18]
@@ -1238,10 +1241,10 @@ inline bool foliage_layout(const uint8_t *d, uint64_t n, FoliageLayout *out) {
     return true;
 }
 inline float grass_layer(float v0, float f) { return v0 >= 2.f ? v0 * f : v0; }
-// The grid cap (issue 0039): 300 up to x4 (the largest the game draws), then in proportion to the factor (x8: 600).
-constexpr float grass_grid_cap(float f) { return kGrassGridMax * (f > 4.f ? f * 0.25f : 1.f); }
-static_assert(grass_grid_cap(kGrassFactorMax) < kGrassBitmapRadius, "the largest grid must fit the game's cell bitmap (section 3)");
-inline float grass_radius(float r0, float f) { return r0 >= 2.f ? (std::min)(r0 * f, (std::max)(r0, grass_grid_cap(f))) : r0; }
+// A group radius: scaled, at most 300 at every factor (issue 0039: past ~570 fn 0x6a46e0's bitmap runs into the cell pool), or the
+// console's own when it is larger. Every write, at load and live, goes through here.
+static_assert(kGrassGridMax < kGrassBitmapRadius, "the grid cap must fit the game's cell bitmap (section 3)");
+inline float grass_radius(float r0, float f) { return r0 >= 2.f ? (std::min)(r0 * f, (std::max)(r0, kGrassGridMax)) : r0; }
 
 // A material's fade end (issue 0037): scaled like a radius; a (0, 0) record means the game's 7000/8000 default and is left alone.
 inline float grass_mat_end(float s0, float e0, float f) { return (s0 > 0 || e0 > 0) ? grass_radius(e0, f) : e0; }
