@@ -2,7 +2,7 @@
 id: 0032
 title: Draw, LOD and grass distance options show no visible change
 type: bug
-status: fix-ready
+status: verifying
 severity: S2
 area: gfx
 found_in: next@bf09733
@@ -265,3 +265,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-13 20:14: status fix-ready -> fix-ready
 - 2026-12-13 (xc1de-feature): review fixes (guest_read owned check, per-map settle + aging, bind warning, F1 text when not live); field_0032 and grass=1 smoke PASS.
 - 2026-12-13 (xc1de-feature): 10 s aging removed (7ed9419), bounded by teardown and the caps instead; field_0032 PASS.
+- 2026-12-13 20:34: status fix-ready -> verifying
