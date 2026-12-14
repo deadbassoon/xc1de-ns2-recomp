@@ -2,7 +2,7 @@
 id: 0037
 title: Grass distance extends only the sparse far tufts, not the dense grass ring
 type: feature
-status: in-progress
+status: fix-ready
 severity: S4
 area: gfx
 found_in: dev@3f9ad4b
@@ -96,41 +96,45 @@ so at x4 more cells are placed, but beyond 20..80 units their blades are shrunk 
 Not the cell pool, the radius-40 cell switch or a per-model LOD (finding 5).
 
 ## Fix
-Proposed (for xc1de-feature; no re-lift, no new hook: the chunk hook and the slot-2 live writer of 0032 already own the buffer):
-1. `foliage_layout`: also find MT (offset [d+4], then [MT+0x10] / [MT+0x14], 0x34 * count inside the chunk, count <= 256, every
-   start/end finite, 0 <= start <= end <= 100000; on any failure leave the materials alone and keep the rest working, as the grid).
-2. `FoliageChunk`: console ends `mat_end0`, current `mat_end_now`; `foliage_record` reads them; `foliage_unchanged` checks them.
-3. `foliage_write`: end' = `grass_radius(end0, f)`-style scaling (end * f, capped at max(end, 300)); leave start alone; leave a
-   (0, 0) record alone (it means the 7000/8000 default). Live: no line to hold (the value only feeds the shader, re-read each frame
-   by 0x69f8e0), so it applies on the next drawn frame, unlike the radii.
-4. Log line: add "N material fade end(s)" to the load / live lines (`field_0032_check.py` parses them: keep the old part as is).
-5. Text (F1 / launcher / key-docs for grass_distance): it now widens the dense grass around the player as well as the far tufts.
-Risks to check: (a) a hard edge where a material's end now exceeds the placed radius (ma0101 at x4: end 320 vs radius 120; at
-console material 1 already has end 80 vs radius 30, so the game itself lives with end > radius, but look at it); if it shows,
-cap end' at the largest scaled group radius of the chunk. (b) GPU cost: blades past the old end were already placed and drawn
-(shrunk), so the vertex work is the same; fragment work grows with the larger visible grass area: measure x1 vs x4
-with `tests/tt/perf_rotate.tt` in a grass field (Colony 9 outskirts or Gaur Plain), check the place on the shots first.
+Implemented (gfx_ns2.cpp section 3): `foliage_layout` also finds the material table (MT = chunk + [chunk+4], records at MT + [MT+0x10],
+count [MT+0x14] <= 256, 0x34 bytes, start/end finite, 0 <= start <= end <= 100000; otherwise `nmats` = 0 and the materials are left alone).
+`FoliageChunk` keeps `mstart`, `mend0`, `mend_now`; `foliage_write` stores `grass_mat_end` (= `grass_radius`: end * f, capped at max(end, 300);
+a (0, 0) record is left alone) at +0x1c, the same plain stores under the same ownership rules; `foliage_unchanged` checks them. No line to
+hold live. Load and live log lines carry "N of M material fade end(s)" / "N material fade end(s) changed". Key text updated (keys.tsv,
+key-docs.tsv). The end cap at the largest group radius (risk a) was not needed (see Verify of risk a below).
 
 ## Regression check
-Proposed: extend `tests/tt/field_0032.tt` / `field_0032_check.py`: the check asserts the load line for ma0101 at x4 reports
-6 material fade ends raised and the live x4 -> x1 -> x4 lines change them (fails on dev @ 3f9ad4b: no such count). Plus the look,
-reported not gated: the y 600/640 band edge density of a static-camera shot at x4 is above the x1 shot by more than the wind
-noise (finding 6: +0.8..1.0 against +-0.5). Before (no fix, measured): run 20261213-215656, frames with console ends.
-
-## Regression check
+`tests/tt/field_0032_check.py` (field_0032.tt, unchanged) now also requires the ma0101 load line at x4 to report 6 material fade ends raised
+and both live changes (x4 -> x1, x1 -> x4) to change them.
+- Before (no fix; the log format of dev, run of a branch without this change `sandbox\map-distances-visible\runs\20261213-202611`): FAIL
+  ("0 material fade ends raised (want 6)", "live x4->1 moved no material fade end", "live x1->4 ...").
+- After: `F:\Games\XB\work\sandbox\grass-ring\runs\20261213-220327`: agent-run PASS (errors 0), field_0032: PASS; load "x4: 4 of 4 grid radius(es),
+  8 of 8 fade distance(s) raised, 6 of 6 material fade end(s) raised"; live x4 -> x1 and x1 -> x4 each change 6.
+  Settings: xc1de.fps=120 (-Set), grass_distance unset in the ini and driven by the script's @config; rest = tests/ini/reference.ini.
+- Look (reported, not gated): band edge density y560 / y600 / y640, x4_load 5.13 / 8.81 / 10.53, x1_live 2.64 / 5.77 / 9.35, x4_live 4.39 / 8.76 /
+  11.23 (x1 against x4 differs by 2.5 / 3.0 / 1.2, over the +-0.5 wind noise). Shot x4_load: dense full-size grass to the shoreline.
+- Risk a (hard edge, end 320 vs radius 120 at x4): not visible in x4_load / x4_live (grass thins out evenly to the shore); no cap added.
+- Risk b (GPU cost), new script `tests/tt/perf_rotate_grass.tt` (perf_rotate with save slot 2: grass in view; perf_rotate's newest save is a
+  night street), one run each, place checked (ma0101 loaded, shot `loaded`), window PERF_MEASURE..END (hitch windows 160 s / 170 s):
+  x1 run 20261213-220719: 115.9 / 115.6 fps, replay 5.5 / 5.4 ms, present 3.1 / 3.2, 1% low 96.0 / 93.1, gpuWait 0.
+  x4 run 20261213-221019: 115.7 / 115.9 fps, replay 5.4 / 5.4 ms, present 3.2 / 3.2, 1% low 93.6 / 95.4, gpuWait 0.
+  No measurable cost at 120 fps pacing on this GPU (settings: xc1de.fps=120, xc1de.grass_distance=1 / 4 (-Set)).
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
-- None in code. The investigation used the existing D1 poke file (`XC1DE_GFX_POKE_FILE`, debug mode) with a scratch script and
+- None added in this change. The investigation used the existing D1 poke file (`XC1DE_GFX_POKE_FILE`, debug mode) with a scratch script and
   watcher outside the repo.
 
 ## Verify steps
-<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Daytime Colony 9 outskirts (grass field towards the shore), launcher or F1 grass distance x1: note where the dense grass thins to short meadow.
+2. Switch to x4 (live, no reload): the next frame the full-size grass reaches much further (to the shoreline).
+3. Walk around at x4 for a minute: no hard edge in the grass, no frame-rate loss against x1.
 
 ## History
 - 2026-12-13 21:18: new
 - 2026-12-13 21:18: status triaged -> in-progress; branch  -> feature/grass-ring
 - 2026-12-13 22:10: investigated (xc1de-investigator): cause = the foliage materials' fade end (chunk+[chunk+4], +0x1c), measured by poke in run 20261213-215656; fix proposed for xc1de-feature
+- 2026-12-13 22:30: implemented (xc1de-feature): material fade ends scaled in the chunk hook and live writer; field_0032 check extended; fix-ready
+- 2026-12-13 22:14: status in-progress -> fix-ready
