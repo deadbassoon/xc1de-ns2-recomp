@@ -66,7 +66,9 @@ bool setup() {
     nxrt::config_set("play", "controls", (dir / "controls.ini").string().c_str());
     nxrt::config_set("play", "game_base", "0x5B00000000");
     // Only the virtual pad below (an Xbox 360 pad, 045E:028E) may be seen: a controller attached to this machine would otherwise be player one.
-    _putenv_s("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT", "0x045E/0x028E");
+    // The probe pads of probe_kind (a DualSense and an Xbox One S pad) are virtual too and need to be on the list. A hint, not an environment
+    // variable: SDL has read the environment already when an earlier group started it; the last case of the group clears the hint again.
+    SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "0x045E/0x028E,0x054C/0x0CE6,0x045E/0x02EA");
     if (!platform::init()) return false;
     play::load();
     play::StartOptions o;
@@ -288,4 +290,10 @@ NXTEST(an_xbox_one_pad_reports_the_xbox_kind) {
     nxrt::input::PadKind kind = nxrt::input::PadKind::Other;
     CHECK(probe_kind(0x045E, 0x02EA, &kind));                    // Xbox One S pad: SDL types it XBOXONE
     CHECK(kind == nxrt::input::PadKind::Xbox);
+}
+
+// Keep last: the device filter must not outlive the group (later groups of an --all run see this machine's controllers as before).
+NXTEST(zz_the_device_filter_is_cleared_at_the_end_of_the_group) {
+    SDL_ResetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT);
+    CHECK(SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT) == nullptr);
 }
