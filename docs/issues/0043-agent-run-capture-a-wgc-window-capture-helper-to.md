@@ -2,7 +2,7 @@
 id: 0043
 title: agent-run -Capture: a WGC window-capture helper to reproduce capture-induced present stalls
 type: chore
-status: new
+status: triaged
 severity: S3
 area: tooling
 found_in: dev@ec43153
@@ -34,14 +34,34 @@ OBS, no encode or an optional cheap one), started and stopped by `agent-run.ps1 
 attached (obs64 running), so perf numbers taken under a capture are labelled as such.
 
 ## Repro
-1. Without the helper: start GSM (it starts OBS with a Window Capture of the XC1 DE window), then
-   `agent-run.ps1 -Seconds 110`: hitch lines of the 15-105 s windows show 200+ frames over 2x the median.
+1. Today (manual): start GSM (its OBS has a WGC Window Capture of the XC1 DE window), then `agent-run.ps1 -Seconds 110`:
+   the `hitch:` windows of 15-105 s show 200+ frames over 2x the median (0038: 212-308 per ~90 s, 1% low 26-37, at
+   ec43153). Without any capture: 3, 1% low 107.
+2. Done when: with GSM/OBS closed, `agent-run.ps1 -Seconds 110 -Capture` gives the stall numbers of step 1 (pass
+   threshold from 0038: over 2x median >= 200 per ~90 s; a run without `-Capture` stays clean), `summary.json` carries
+   `capture: wgc`; and a run with obs64 running (no `-Capture`) carries `external_capture: ["obs64"]` and a warning line.
 
 ## Expected / Actual
-- Expected: `agent-run.ps1 -Seconds 110 -Capture` reproduces the 0038 stall pattern without any user software.
-- Actual: no such switch; the reproduction depends on the user's OBS.
+- Expected: `agent-run.ps1 -Seconds 110 -Capture` reproduces the 0038 stall pattern without any user software, and
+  every summary says whether an outside capture was attached.
+- Actual: no such switch; the reproduction depends on the user's OBS, and runs taken while it captures are not labelled.
 
 ## Evidence
+- agent-run entry points (`tools/dev/agent-run.ps1`): params :30-46 (add `[switch]$Capture`, maybe `-CaptureEncode`);
+  game start :271 (`[Diagnostics.Process]::Start`), wait / kill :274-276 (start the helper once the window exists: HWND
+  from `$p.Id`, class `SDL_app`; stop it after the wait, before the log is read); summary :347-352 (add `capture` and
+  `external_capture` from `Get-Process obs64, obs32, GameSentenceMiner`).
+- Helper: C++/WinRT console exe (the Windows SDK 10.0.22000 here ships the cppwinrt headers; MSVC env from
+  `third_party/fefw-recomp/runtime/scripts/env.cmd`) or C#. `IGraphicsCaptureItemInterop::CreateForWindow(hwnd)`,
+  `Direct3D11CaptureFramePool::CreateFreeThreaded` (B8G8R8A8, 2 buffers), `IsCursorCaptureEnabled=false`,
+  `IsBorderRequired=false`, a CopyResource of each frame into a staging texture like OBS, frames taken at 30 fps;
+  exits when stdin closes or the game's pid is gone (never outlives the run). Built by a tools/dev script into `work\`
+  (binary not committed); `tools/ci/check.ps1` before review.
+- If the helper without encode does not reproduce the stall, the OBS replay-buffer encode is part of the mechanism: say
+  so in 0038 and add the optional cheap encode.
+- The obs64 guard is independent and useful at once (OBS also contaminates sandbox perf runs): it can land first.
+- Related: 0038 (its regression check waits for this; branch feature/tephra-stalls; its text calls this helper "issue
+  0040" at the Regression check and in History, renumbered there), 0010 (perf outputs), 0014 (perf next steps), 0031.
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
@@ -61,3 +81,6 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-14 00:27: new
+- 2026-12-14 02:07: status new -> triaged; severity S3 -> S3; area tooling -> tooling
+- 2026-12-14 02:10: triaged (xc1de-triage): no duplicate (0038 proposed it; nothing in tools/ does WGC yet). S3 tooling: it gates 0038's (S2) regression check and labels perf runs taken under the user's OBS. Done-when written in Repro; entry points in agent-run.ps1 named. No run needed for triage.
+- next: fix (xc1de-feature: the obs64 guard in summary.json first, then the WGC helper + `-Capture`; prove it with one `-Seconds 110 -Capture` run vs one without, numbers into 0038's Regression check).
