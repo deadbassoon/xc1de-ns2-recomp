@@ -2,11 +2,11 @@
 id: 0039
 title: Grass distance x8
 type: feature
-status: triaged
+status: in-progress
 severity: S4
 area: gfx
 found_in: dev@ec43153
-branch:
+branch: feature/grass-x8
 plan:
 reports: []
 soak:
@@ -60,3 +60,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-13 23:48: new
+- 2026-12-13 23:49: status triaged -> in-progress; branch  -> feature/grass-x8
