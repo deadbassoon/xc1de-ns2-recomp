@@ -2,7 +2,7 @@
 id: 0016
 title: Noisy, shimmering frames while a cutscene is paused
 type: bug
-status: fix-ready
+status: verifying
 severity: S3
 area: gfx
 found_in: dev@2b8dbda
@@ -136,3 +136,4 @@ None kept (the script and check are tests; `xc1de.trace_dynres` is an existing k
   settings); the pulse reproduces only with the game's dynres ladder live (run D), fixed by 0035. Next: add the regression
   check (xc1de-feature, small), then the user verifies in game and resolves.
 - 2026-12-14 01:30: status in-progress -> fix-ready
+- 2026-12-14 01:41: status fix-ready -> verifying
