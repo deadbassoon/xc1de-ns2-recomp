@@ -2,7 +2,7 @@
 id: 0024
 title: Birds in the far distance are a complete blur
 type: bug
-status: in-progress
+status: triaged
 severity: S3
 area: gfx
 found_in: dev @ 9fbcffa
@@ -125,3 +125,5 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-11 15:41: new
 - 2026-12-14 01:27: status triaged -> in-progress; branch  -> feature/far-birds
 - 2026-12-14 02:10: xc1de-investigator: 3 runs (field-0022, sky, dlss/bilinear/taau, DLSS dumps): motion vectors correct, birds have none of their own, DLSS keeps mid-distance birds as rendered; cause not found, needs the user's scene (Fix)
+- 2026-12-14 01:57: status in-progress -> triaged
+- 2026-12-14 (main session): findings merged into dev. Next: needs-info: the user's in-game check in the Fix section (where the birds were; F12 with DLSS, with Bilinear, while turning; a dev-panel Report).
