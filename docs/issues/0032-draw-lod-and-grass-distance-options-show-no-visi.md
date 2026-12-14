@@ -120,6 +120,11 @@ DONE (xc1de-feature, 2026-12-13 evening, commits 2127d3e..): live writes only on
   Area change ma0000 -> ma0101: slot 3 streamed ma0000's foliage out (record dropped) at 113.24 s, then slot 1 deleted M; the new M
   (same address) bound ma0101 at 113.53 s. Same buffer 0x23a2588000 as the crash run 135647.
 - Follow-up, not done: applying while standing still (Fix step 6, the group's "last cell" offset is unresolved).
+- Review fixes (9ed2bbd): foliage_owned reads [F+0x18] / [B+0x18] / [F+0x30] through guest_read (a failed read = not owned, dropped);
+  settling is per map (g_maps: busy, done generation, last update): a map only settles its own chunks, and once a second bound
+  chunks of a map whose update has not run for 10 s are dropped (W line once) and the map forgotten; a recorded chunk whose foliage
+  does not point at it is not bound and warned once (not only under grass_trace); F1 says "applies at the next area load" when the
+  wrappers are not armed (g_grass_live).
 
 Design (investigator, 2026-12-13, finding 6b): replace the watcher-thread writes with writes on the game thread that owns the
 foliage. Hook M's vtable slots and the foliage load callback with fn_register (as fx_arena wraps 0x653c10; no sites, no re-lift);
@@ -191,6 +196,9 @@ found changed; ma0000 not written after Colony 9 loaded; every live write on the
 - 0026 at grass x4 (`event_theater_0026.tt -DebugMode -Seconds 420 -Set xc1de.fps=120,xc1de.fx_arena_probe=1,xc1de.grass_distance=4,xc1de.grass_trace=1`):
   `...\runs\20261213-200640` PASS, 0 errors, no `fx arena overflow/full`; ma0000 -> ma1401 -> ma0101 -> ma0000, each old record
   dropped by stream-out on guest-83 before the next map bound.
+- After the review fixes (9ed2bbd): field_0032 `...\runs\20261213-202004` agent-run PASS (0 errors), check **PASS** (guest-83,
+  ma0000 dropped, no aging or bind warning); smoke 60 s `-Set xc1de.grass_distance=1` `...\runs\20261213-202312` PASS, 0 errors,
+  115 fps (ma0000 recorded and bound at x1).
 - Smoke 60 s, no -Set (the sandbox ini has grass_distance 4): `...\runs\20261213-201330` PASS, 0 errors, 116 fps steady.
 
 Earlier (watcher design):
@@ -252,3 +260,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-13 (xc1de-investigator): foliage unload path found (finding 6b): stream-out fn 0x6ce890 -> fn 0x72fb40 frees the block into the map's pool inside the map update (vtable slot 2 0x6c5a00, guest-83); teardown via slots 0/1/8 -> 0x6c44c0, then the pool is unmapped. No re-lift needed: wrap the map vtable slots 0/1/2/3/8 and the load callback 0x6d0e50 with fn_register, write only from slot 2 (Fix, NEXT). RT unmap callback is a backstop only (misses pool reuse).
 - 2026-12-13 (xc1de-feature): live writes moved onto the game thread (Fix, DONE): map vtable slot wrappers + load callback bind; watcher/F1 only post. field_0032 (area change at x4) PASS, 0026 at x4 PASS, smoke. Follow-up: apply while standing still (Fix step 6).
 - 2026-12-13 20:14: status fix-ready -> fix-ready
+- 2026-12-13 (xc1de-feature): review fixes (guest_read owned check, per-map settle + aging, bind warning, F1 text when not live); field_0032 and grass=1 smoke PASS.
