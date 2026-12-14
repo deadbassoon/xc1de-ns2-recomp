@@ -2,7 +2,7 @@
 id: 0047
 title: Performance survey: ranked speed-ups for weaker hardware (render thread, game threads, compile)
 type: chore
-status: in-progress
+status: resolved
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -326,3 +326,5 @@ None: a survey, nothing to install. The main session decides which ranked items 
 - 2026-12-14 12:10: status triaged -> in-progress; branch  -> feature/perf-survey
 - 2026-12-14 (xc1de-investigator, leg 2): pinned runs (4c/8t, 4c/4t, 6c/12t, 2c/4t; 60 and 120), -O3 A/B (no gain), existing-key
   experiment, traced frame, profile splits; ranked list and wanted diagnostics written. Next: the main session picks items to split.
+- 2026-12-14 (main session): the 116 fps ceiling is the runtime's VRR-friendly cap below the refresh rate (`frame_limiter.cpp:316` suggest_vrr_cap; the user's launcher setting), not a defect; not pursued. Items 2+3 -> issue 0049, item 5 -> 0050, item 8 planned in 0051. Survey done.
+- 2026-12-14 14:18: status in-progress -> resolved
