@@ -2,11 +2,11 @@
 id: 0054
 title: Frame builder (guest-83) on 4 cores: where its 6 ms go beyond the write-watch poll
 type: chore
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@55194a0
-branch:
+branch: feature/frame-builder-survey
 plan:
 reports: []
 soak:
@@ -61,3 +61,4 @@ None: a survey.
 - 2026-12-14 14:38: new
 - 2026-12-14 (main session): filed (4-core track); best after 0050 lands so the poll is out of the profile.
 - 2026-12-14 14:38: status new -> triaged
+- 2026-12-14 15:04: status triaged -> in-progress; branch  -> feature/frame-builder-survey
