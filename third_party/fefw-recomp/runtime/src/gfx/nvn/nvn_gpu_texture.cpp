@@ -1700,7 +1700,7 @@ TexGpu* tex_gpu_scaled(Texture* t, float scale) { return tex_or_null(t, scale); 
 bool ladder_lock_active() {
     static const bool on = [] {
         const std::string rq = nxrt::config_get_str("upscale", "render_quality", "");
-        const bool game = nxrt::gfx::tuning().game_handles_render_quality.load(std::memory_order_relaxed);   // native_res: the game module sizes the 3D pass
+        const bool game = nxrt::gfx::tuning().game_handles_render_quality.load(std::memory_order_relaxed);   // a game module sizing the 3D pass itself
         const bool lock = nxrt::render_quality_locks_ladder(rq.c_str(), nxrt::config_get_bool("upscale", "lock_render_size", true), game);
         NXLOG_I(kTag, "dynamic-resolution lock %s (%s)", lock ? "on" : "off", nxrt::render_quality_mode(rq.c_str()) ? "[upscale] render_quality" : "[upscale] lock_render_size");
         return lock;
