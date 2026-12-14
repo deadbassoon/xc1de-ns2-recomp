@@ -2,7 +2,7 @@
 id: 0037
 title: Grass distance extends only the sparse far tufts, not the dense grass ring
 type: feature
-status: resolved
+status: reopened
 severity: S4
 area: gfx
 found_in: dev@3f9ad4b
@@ -86,6 +86,15 @@ F:\Games\XB\nup_dump\romfs\map with a scratch copy of work/gfx/maps_survey.py's 
    the runs before and after it that wrote their shots. nxrt.log reached the disk about 9 s late in run 215656 (the watcher saw the
    POKE marker at 151 s, logged at 141.7 s), so an outside watcher cannot time anything to the second.
 
+- User, 2026-12-14, dev@55194a0 installed (0037 fix in), the user's ini: fps 120, draw 4, grass 4 (6x and 8x tried), shadow_scale 4,
+  DLSS, render_quality native, lock_render_size 1: **the dense grass ring still ends where it does at console**, at 8x as at x1,
+  compared at the same spot with some movement. (The user's earlier report that 0037 worked is withdrawn.) 6x and 8x also
+  cannot hold a stable 120 fps at max settings; x4 would likely be enough if the ring itself grew.
+  The log of that session shows the data writes happen: e.g. play-1797269070.log, ma0201 `x4: 5 of 5 grid radius(es), 12 of 12
+  fade distance(s) raised, 12 of 12 mater(ial fade ends)`. So either +0x1c is not what limits the ring on the user's path
+  (another copy of the fade range, read once at load / cached per cell, a shader constant, an LOD or density falloff), or the
+  sandbox measurement in 0037's Verify (`20261213-220327`) measured something other than what the user calls the ring.
+
 ## Root cause
 The dense ring's radius is the **fade range of the foliage chunk's grass materials**, a third table of the same chunk that
 gfx_ns2.cpp section 3 (`foliage_layout` / `foliage_write`, gfx_ns2.cpp:1170 / :1276) does not know: MT = chunk + [chunk+4],
@@ -147,3 +156,8 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-13 22:21: status fix-ready -> verifying
 - 2026-12-13 (user, dev @ ec43153): the difference is noticeable; no problems between areas, no crash. Resolved. Follow-ups: 0038 (Tephra Cave frame stalls), 0039 (x8).
 - 2026-12-13 23:48: status verifying -> resolved
+- 2026-12-14 (main session): reopened: the user sees the dense ring unchanged at 8x vs console (Evidence). Next: investigate
+  (xc1de-investigator): reproduce with screenshots at x1 / x4 / x8 from the same camera in a grass field (Colony 9 outskirts),
+  find what actually bounds the ring, propose the fix. Also: where the frame time goes at x6 / x8 (the user cannot hold 120 fps
+  there) and any cheap optimisation of the grass path (instances, cull, arena), measured. Perf runs need OBS closed or noted.
+- 2026-12-14 10:29: status resolved -> reopened
