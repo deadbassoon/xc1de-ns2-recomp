@@ -155,6 +155,20 @@ map's foliage chunk from F:\Games\XB\nup_dump\romfs\map with a scratch reader)
    108.6, 104.7 fps, render idle 0.4..1.9 ms (the render thread waits for the game thread: CPU-bound on the game side), x6 at 3527 s:
    107.4, 111.9. One 58 ms frame at 3461 s. The user was moving (camera crossing cells, unlike the sandbox turns), and has
    shadow_scale 4 (grass also draws into the shadow cascades), so the sandbox's flat numbers do not contradict the user.
+16. [measured] Walking (where the cell walks run). Scratch script walk_0037.tt (ring_0037.tt's load, then walk forward / back 6 s each:
+   one pair warm-up, two pairs measured; in the plan), same settings as finding 11. Runs 20261214-110357 (x1), -114251 (x4),
+   -111637 (x8). Measured windows (3 x 10 s), no frame over 50 ms, 0..7 over 2x the median (worst 36 ms, one, x8), no stall
+   signature (OBS attachment not known):
+   x1: 113.5 / 113.4 / 113.8 fps, 1% low 65..66, render idle 0.2 ms, gprof rec 8.7 ms;
+   x4: 114.8 / 114.8 / 115.8, 1% low 70..83, idle 0.1..0.2, rec 9.5;
+   x8: 112.5 / 112.3 / 113.4, 1% low 68..70, **idle 0.5..0.6** (the render thread starts waiting for the game thread), rec 10.7.
+   Game thread (guest-83) busy / grass inclusive samples over the `walk` label (~42 s at 250 Hz): x1 5230 / 478 (9 %, ~0.4 ms a frame),
+   x4 5482 / 1166 (21 %, ~1.0 ms), x8 6278 / 1488 (24 %, ~1.25 ms). Where: fn 0x6a00c0 (called from fn 0x69f7c0 after the grid, every
+   frame) -> fn 0x6a79a0 -> **0x6a87e0: 65 / 489 / 646 samples**, and fn 0x742de0 (the per-frame layer visit of finding 3) -> fn 0x6a6d80
+   -> **0x6a6ec0 chain: 114 / 394 / 501**. The cell walks themselves (0x6a3ba0, 0x6a2fc0) take 2..7 samples at every factor. So the cost
+   is per frame and grows with what is placed and visible, not with walking; x4 -> x8 adds little in Colony 9 (radii and material ends
+   already near their 300 caps there) but moves the game thread close to the frame budget. Not measured: shadow_scale 4 (the user's),
+   Gaur Plain (ma0301: radii 120 / 100 / 100 reach 300 already at x3, the largest grid of the game; no fixture).
 
 ## Root cause
 **Reopened 2026-12-14:** the dense ring is grid group 0 of each field map (level 7, kind 3, cell select 0): fn 0x6a3ba0 places it on
@@ -198,13 +212,17 @@ Not the cell pool, the radius-40 cell switch or a per-model LOD (finding 5).
 **Performance at x6 / x8 (proposals, each to be measured with the walking script below at the user's shadow_scale 4):**
 - a. Cap the layer distances (`grass_layer`, gfx_ns2.cpp:1245, uncapped today): ma0101's rock layer 300 becomes 2400 at x8, every
   layer's static instances are BVH-culled and appended per frame (fn 0x6a6d80 -> 0x6a70a0, finding 14: the growth x1 -> x4 -> x8
-  is in these per-frame instance lists, not in the cell walks). Cap at max(v0, 300) x min(f, 4) or at max(v0, 600): beyond ~600
-  units a grass model is a few pixels.
-- b. Separate factors: x6 / x8 today change only the sparse groups (radii already at 300 for some maps), layers and nothing else
-  visible; with the ring fixed (d), offer x6 / x8 only if a measured walk shows a visible gain worth its cost, else drop them from F1.
-- c. The game thread is the limiter on the user's machine at x8 (finding 15: render idle up to 1.9 ms). The sandbox profile shows
-  the grass share of the game thread rising 7 % -> 13-14 % (finding 14); a walking profile at x8 (pending, see Evidence 16) decides
-  whether the walk (0x6a3ba0 / 0x6a2fc0 / 0x6a46e0) or the per-frame lists dominate while moving.
+  is in these per-frame instance lists, not in the cell walks; finding 16: the 0x742de0 -> 0x6a6ec0 chain 114 -> 501 samples x1 -> x8).
+  Cap at max(v0, 600) (or v0 x min(f, 4)): beyond ~600 units a grass model is a few pixels. Expected gain: part of the ~0.3 ms a
+  frame of that chain at x8.
+- b. Cap the sparse groups' radius growth at x4 (radius x min(f, 4), still <= 300): the fn 0x6a00c0 -> 0x6a87e0 per-frame cost
+  (65 -> 489 -> 646 samples, finding 16) follows the placed cells, which grow with radius^2; past x4 the sparse tufts beyond 120
+  units are tiny. With both caps, x6 / x8 would cost what x4 costs; then x6 / x8 differ from x4 only by the dense factor d.
+- c. Drop x6 / x8 from F1 and the launcher unless d (Fix step 3) is tied to them: today they add the game-thread time of
+  finding 16 and a visible gain only in the far sparse tufts.
+- d. Not proposed: the cell walks (2..7 samples at every factor) and the instance arena are not where the time goes.
+- Next measurement (one run per variant, walk_0037.tt): x4 and x8 with `-Set gfx.shadow_scale=4` (the user's setting), and the same
+  with caps a + b once implemented; report render idle and the 0x6a87e0 / 0x6a6ec0 samples.
 
 First round, implemented (gfx_ns2.cpp section 3): `foliage_layout` also finds the material table (MT = chunk + [chunk+4], records at MT + [MT+0x10],
 count [MT+0x14] <= 256, 0x34 bytes, start/end finite, 0 <= start <= end <= 100000; otherwise `nmats` = 0 and the materials are left alone).
@@ -244,6 +262,8 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+- Reopened investigation (2026-12-14): none added in code; existing debug keys `[xc1de] grass_probe`, `[prof] sample_hz` and the D1 poke
+  file only. Proposed: grass_probe free-bytes (Fix step 0).
 - None added in this change. The investigation used the existing D1 poke file (`XC1DE_GFX_POKE_FILE`, debug mode) with a scratch script and
   watcher outside the repo.
 
@@ -273,3 +293,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
   there) and any cheap optimisation of the grass path (instances, cull, arena), measured. Perf runs need OBS closed or noted.
 - 2026-12-14 10:29: status resolved -> reopened
 - 2026-12-14 10:29: status reopened -> in-progress; branch feature/grass-ring -> feature/grass-ring-2
+- 2026-12-14 12:00: investigated (xc1de-investigator): the ring is grid group 0 (kind 3, cell select 0) whose radius fn 0x6a3ba0 hard-codes to 50; measured by poke (run 20261214-105019, dense carpet to the shore, cell pool then empty half the time); perf x1/x4/x8 turning and walking measured (game-thread grass 0.4 / 1.0 / 1.25 ms a frame, in per-frame lists 0x6a87e0 / 0x6a6ec0); fix proposed (convert the group at load to 10-unit cells, pool room, layer/radius caps) for xc1de-feature
