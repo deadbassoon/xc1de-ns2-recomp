@@ -2,11 +2,11 @@
 id: 0040
 title: 16 runtime unit-test groups fail on this machine (svc, gfx, play, launcher)
 type: chore
-status: triaged
+status: in-progress
 severity: S2
 area: tooling
 found_in: dev@ec43153
-branch:
+branch: feature/unit-tests
 plan:
 reports: []
 soak:
@@ -66,3 +66,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-14 00:00: new
+- 2026-12-14 00:00: status triaged -> in-progress; branch  -> feature/unit-tests
