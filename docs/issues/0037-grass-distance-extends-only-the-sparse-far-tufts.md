@@ -7,7 +7,7 @@ severity: S4
 area: gfx
 found_in: dev@3f9ad4b
 branch: feature/grass-ring-2
-plan:
+plan: docs/plans/grass-ring-2.md
 reports: []
 soak:
 ---
@@ -114,9 +114,57 @@ map's foliage chunk from F:\Games\XB\nup_dump\romfs\map with a scratch reader)
    cells of the group (radius test, bitmap) and fills the empty ones: cost ~ cells + new samples. Instances are binned per cell by
    height (<= 5 bins, fn 0x6a2d54..) and flushed into pool nodes of count*32+0x60 bytes (first fit on the free list [X+0x120],
    0x6a2e90..0x6a2f28); an empty pool ends the walk (fn 0x6a3b10) and retries next frame.
+11. [measured] Same camera at x1 / x4 / x8 (grass factor set at load, one run each; all runs below: DLL dev @ 55194a0 from
+   `<repo>\build\rt` (the installed DLL; this branch has no code change on top), tests/ini/reference.ini (4K, DLSS preset K at
+   render_quality native, no shadow_scale), `-DebugMode -Set xc1de.fps=120,xc1de.grass_distance=N,xc1de.grass_probe=1,prof.sample_hz=250`,
+   fixture film-0027 slot 2, scratch script ring_0037.tt (perf_rotate_grass's load, a still shot `flat`, two camera tilts, then
+   perf_rotate's turns). Runs `F:\Games\XB\work\sandbox\grass-ring-2\runs\` 20261214-103724 (x1), -104150 (x4), -105011 (x8).
+   Shots `flat.png` (3840x2160): x1 has tall dense grass up to a crisp edge a little past Shulk, then flat meadow to the shore. That
+   edge is what the user calls the ring. At x4 and x8 the edge is softened (medium grass and flowers now reach the shore, the material
+   ends at work), but the tall dense carpet does not reach further, and the near grass is a little shorter than at x1. Edge density
+   (mean |dx|, x 2100..3100, 40-px bands) x1 / x4 / x8: y 1200: 4.5 / 9.7 / 13.2 (mid distance: the sparse grass and materials),
+   y 1400..1520: 17.5..18.3 / 15.7..16.0 / 16.2..17.0 (near: lower than console at x4 and x8). The x4 run of the poke test below
+   (pre-poke shot) reproduces x4 within 0.2 on every band.
+12. [measured] The hard-coded 50 is the ring. Run 20261214-105019: same setup at x4, and at 152 s (XC1DE_GFX_POKE_FILE, written by a
+   scratch watcher on the script's POKE_NOW marker) ma0101's group 0 record at chunk 0x23a5510000 + 0x3620 was changed live:
+   level 7 -> 14, cell select 0 -> 1, radius 40 -> 150 (log: `poke: '0x23a5513620 u8 = 14' ... 7 -> 14`, `... 0 -> 1`, `... 40 -> 150`).
+   10-unit cells with side 14 keep the 0.71-unit sample spacing. Shot `flat_poked` (after a camera turn; the view moved a little):
+   the dense carpet reaches the shoreline; `top_poked` shows the inner 50 doubled (the old 5-unit cells stay and the bitmap no
+   longer covers them: why a live switch of the cell select is not a fix, only a test).
+13. [measured] The cell pool does not hold a bigger dense ring. grass_probe after load + 20 s: x1 / x4 / x8 pool empty in 0 of ~53k
+   samples (free nodes 2..24 / 2..41 / 14..52); poke run (dense radius 150 from 152 s): **pool empty in 39044 of 75153 samples**,
+   free nodes 0..2. Radius 150 is 9x the console's dense cells; the 0x380000-byte pool (X0 + 0x2000) runs dry and every walk ends
+   early (finding 10), so the far part of a larger ring fills in only as cells free up. The pool's free list is doubly linked
+   (+0x28 / +0x30, head [X+0x120], tail [X+0x128]); freeing coalesces with physical neighbours through +0x38 / +0x40 and sums sizes
+   at +0x1c (fn ~0x6a0980..0x6a0a68) [read in code].
+14. [measured] Performance, turning in place (perf_rotate's measured turns, 3 x 10 s windows each; sampler on at 250 Hz in all
+   runs; no frame over 50 ms and 0..2 frames over 2x the median in the measured windows; the 3-4 s frames are the shot writes,
+   outside them; OBS: not known whether it was attached, no stall signature seen):
+   x1: 113.4 / 113.1 / 113.5 fps, 1% low 66.8 / 66.6 / 68.3, replay 5.6, present 3.1 ms, gprof rec 6.7 ms (11.8k cmds/f);
+   x4: 114.6 / 114.7 / 113.1, 1% low 72.9 / 75.7 / 70.8, replay 6.1, rec 8.6 ms (13.9k cmds/f);
+   x8: 116.0 / 116.0 / 116.0, 1% low 94.3 / 94.2 / 93.5, replay 5.0, rec 6.9 ms (12.6k cmds/f);
+   poke run (x4 + dense radius 150): 115.8 / 115.8, 1% low 80.2 / 80.6, replay 4.4, rec 8.8 ms (pool starved: the ring was
+   incomplete, so this is not the cost of a full radius-150 ring).
+   All at the 120 cap (~116 presented): on this machine and setup the grass at x8 costs nothing measurable while turning in place.
+   Sampler (game thread guest-83, label `rotate`, non-wait samples): grass functions (0x69e000..0x6a8800) inclusive x1 247 of 3421
+   (7.2 %), x4 543 of 4293 (12.6 %), x8 477 of 3400 (14.0 %); the growth is in 0x6a6ec0 -> 0x6a6f60 -> 0x6a73c0 and 0x6a87e0 (per-frame
+   instance lists; 0x6a73c0 is the per-instance append of the layer path, fn 0x6a70a0..) rather than in the cell walks (0x6a3ba0 /
+   0x6a2fc0: 1..4 samples).
+15. [measured, user log] play-1797269070.log, Colony 9, the user's ini (4K DLAA, shadow_scale 4; `draw_distance = 4` in the ini is a
+   removed key and does nothing): x4 115.4..116.0 fps with render-thread idle 0.0..0.1 ms; after the live x8 at 3423 s: 112.8, 112.7,
+   108.6, 104.7 fps, render idle 0.4..1.9 ms (the render thread waits for the game thread: CPU-bound on the game side), x6 at 3527 s:
+   107.4, 111.9. One 58 ms frame at 3461 s. The user was moving (camera crossing cells, unlike the sandbox turns), and has
+   shadow_scale 4 (grass also draws into the shadow cascades), so the sandbox's flat numbers do not contradict the user.
 
 ## Root cause
-The dense ring's radius is the **fade range of the foliage chunk's grass materials**, a third table of the same chunk that
+**Reopened 2026-12-14:** the dense ring is grid group 0 of each field map (level 7, kind 3, cell select 0): fn 0x6a3ba0 places it on
+5-unit cells with its radius replaced by the constant 50.0 (0x6a3c6c), so neither the data radius (scaled by 0032/0039) nor anything
+else in the chunk can move it [read in code, finding 8; measured, finding 12]. The material fade ends (below, the first round's cause)
+are real but only soften what lies inside and beyond that square: they made the sparse groups and the dense group's far blades
+taller, which is the "noticeable" change the user first reported and then found was not the ring. Making the ring bigger also needs
+cell-pool room: the console pool is sized for the radius-50 square (finding 13).
+
+First round (2026-12-13, superseded as the ring's cause): the dense ring's radius was taken to be the **fade range of the foliage chunk's grass materials**, a third table of the same chunk that
 gfx_ns2.cpp section 3 (`foliage_layout` / `foliage_write`, gfx_ns2.cpp:1170 / :1276) does not know: MT = chunk + [chunk+4],
 records at MT + [MT+0x10], count [MT+0x14], 0x34 bytes, fade start at +0x18 and **end at +0x1c** (2..20/40/50/80 on every map).
 fn 0x69f8e0 hands (start, 1/(end-start)) to the grass shader each frame grass is drawn (findings 1-3), so blades fade out by the
@@ -125,7 +173,40 @@ so at x4 more cells are placed, but beyond 20..80 units their blades are shrunk 
 Not the cell pool, the radius-40 cell switch or a per-model LOD (finding 5).
 
 ## Fix
-Implemented (gfx_ns2.cpp section 3): `foliage_layout` also finds the material table (MT = chunk + [chunk+4], records at MT + [MT+0x10],
+**Proposed (reopened, for xc1de-feature), data only, no re-lift.** In gfx_ns2.cpp section 3 (`foliage_layout` / `foliage_write`):
+0. First step, a probe (debug key, extend `[xc1de] grass_probe`, gfx_ns2.cpp ~1640): sum the free list's sizes ([node+0x1c], walking
+   +0x28 from [X+0x120]) and log min/max free **bytes** per second, plus the count of walks that ended on an empty pool if it can be
+   read cheaply. That gives the console ring's real pool use (finding 13 only knows "empty or not") and sizes step 2.
+1. At chunk load (the hook, before the game parses the grid), for each group with kind (+1) == 3 and cell select (+5) not 1 or 2, when
+   the dense factor d > 1: write +5 = 1 (10-unit cells: fn 0x6a3ba0 then reads the data radius), level (+0) = 2 x (level + bias) - bias
+   (same 0.71-unit sample spacing; bias = [[main+0xc0fd10]+0x3b18], 0 in Colony 9; level + bias is capped at 60 by fn 0x69fc60) and
+   radius (+8) = 50 x d. Live changes then only rewrite the radius of a converted group (50 x d, 50 at x1, which is the console's ring
+   on 10-unit cells). Never change +5 or the level live (finding 12: the group's placed cells keep 5-unit indices and the bitmap stops
+   covering them); a chunk loaded at x1 keeps its 5-unit group until the next area load (one log line, like the held groups). Bitmap:
+   n = 2 x (int)(R/10) + 1, R <= 300 -> n <= 61, 3721 bits, inside the 0x2000 bytes.
+2. Pool room: a ring of radius 50 x d needs about d^2 times the dense group's console pool use. Add a second free block to the cell
+   pool when X is seen (fx_arena already tracks X: `xc1de_fx_arena::last_x()`): one node from a host-reserved guest block, its own
+   physical chain (+0x38 / +0x40 = 0), size at +0x1c, linked at the free list's tail ([X+0x128], +0x28 / +0x30). The node header
+   (0x60 bytes) and the split path in the allocator (0x6a2e90..0x6a2f28) must be read in full first; X is per area (re-add per X).
+   Without it, cap d so the probe of step 0 shows the pool never empty in a dense field.
+3. The dense factor: not grass_distance itself. Suggested d = min(f, 2) at first (x2 -> radius 100, 4x the dense cells; x4..x8 -> 100),
+   raised once step 0/2 and a walking perf run with the user's shadow_scale 4 show room. The user said x4 would be enough if the
+   ring grew: x4 -> d = 2 already doubles the visible ring.
+4. Material ends: keep them, but cap each at the larger of its console value and the dense ring radius (50 x d) or 300: at x4..x8
+   they are already at the 300 cap, so this changes nothing there; it keeps x1.5..x3 consistent with the ring.
+
+**Performance at x6 / x8 (proposals, each to be measured with the walking script below at the user's shadow_scale 4):**
+- a. Cap the layer distances (`grass_layer`, gfx_ns2.cpp:1245, uncapped today): ma0101's rock layer 300 becomes 2400 at x8, every
+  layer's static instances are BVH-culled and appended per frame (fn 0x6a6d80 -> 0x6a70a0, finding 14: the growth x1 -> x4 -> x8
+  is in these per-frame instance lists, not in the cell walks). Cap at max(v0, 300) x min(f, 4) or at max(v0, 600): beyond ~600
+  units a grass model is a few pixels.
+- b. Separate factors: x6 / x8 today change only the sparse groups (radii already at 300 for some maps), layers and nothing else
+  visible; with the ring fixed (d), offer x6 / x8 only if a measured walk shows a visible gain worth its cost, else drop them from F1.
+- c. The game thread is the limiter on the user's machine at x8 (finding 15: render idle up to 1.9 ms). The sandbox profile shows
+  the grass share of the game thread rising 7 % -> 13-14 % (finding 14); a walking profile at x8 (pending, see Evidence 16) decides
+  whether the walk (0x6a3ba0 / 0x6a2fc0 / 0x6a46e0) or the per-frame lists dominate while moving.
+
+First round, implemented (gfx_ns2.cpp section 3): `foliage_layout` also finds the material table (MT = chunk + [chunk+4], records at MT + [MT+0x10],
 count [MT+0x14] <= 256, 0x34 bytes, start/end finite, 0 <= start <= end <= 100000; otherwise `nmats` = 0 and the materials are left alone).
 `FoliageChunk` keeps `mstart`, `mend0`, `mend_now`; `foliage_write` stores `grass_mat_end` (= `grass_radius`: end * f, capped at max(end, 300);
 a (0, 0) record is left alone) at +0x1c, the same plain stores under the same ownership rules; `foliage_unchanged` checks them. No line to
@@ -148,6 +229,16 @@ and both live changes (x4 -> x1, x1 -> x4) to change them.
   x1 run 20261213-220719: 115.9 / 115.6 fps, replay 5.5 / 5.4 ms, present 3.1 / 3.2, 1% low 96.0 / 93.1, gpuWait 0.
   x4 run 20261213-221019: 115.7 / 115.9 fps, replay 5.4 / 5.4 ms, present 3.2 / 3.2, 1% low 93.6 / 95.4, gpuWait 0.
   No measurable cost at 120 fps pacing on this GPU (settings: xc1de.fps=120, xc1de.grass_distance=1 / 4 (-Set)).
+
+Proposed for the reopened fix (the first round's check stays):
+- Log check (extend field_0032_check.py): the ma0101 load line at x4 reports the dense group converted ("1 dense group(s): 5-unit ->
+  10-unit cells, radius 50 -> 100" or similar); live x4 -> x1 -> x4 changes its radius only (never +5 / level); a chunk loaded at x1
+  says its dense ring waits for the next load. Fails today (no such line).
+- Pool check (grass_probe with free bytes, step 0): after load + 20 s at the chosen top factor in Colony 9, pool empty in 0 samples
+  while walking (scratch walk script below, to be committed as tests/tt/walk_grass.tt). Today's poke at radius 150 fails it (finding 13).
+- Look (reported): `flat` shot x1 vs x4 from ring_0037.tt (commit it as tests/tt/ring_grass.tt): the tall dense carpet reaches past the
+  x1 edge (bands y 1160..1280 of finding 11 rise, the near bands do not fall below x1's by more than the wind noise).
+- Perf: walking runs x1 / x4 / top factor, with `-Set gfx.shadow_scale=4` (the user's setting), one each.
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
 

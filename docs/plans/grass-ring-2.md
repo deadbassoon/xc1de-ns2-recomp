@@ -1,25 +1,88 @@
-﻿# grass-ring-2
+# grass-ring-2
 
-Issue(s): docs/issues/NNNN-<slug>.md Â· Branch: `feature/grass-ring-2` Â· Worktree: `.claude/worktrees/grass-ring-2`
-
-A plan is for work too big for one issue's sections: research, several steps, several sessions. It is the agent's
-memory between sessions: whoever picks it up next reads only this file and the issue.
+Issue(s): docs/issues/0037-grass-distance-extends-only-the-sparse-far-tufts.md · Branch: `feature/grass-ring-2` · Worktree: `.claude/worktrees/grass-ring-2`
 
 ## Goal
-<!-- what done looks like, in one paragraph; the acceptance criteria are the issue's definition of done -->
+The dense grass ring (grid group 0, kind 3, radius hard-coded 50 in fn 0x6a3ba0) grows with grass_distance, with cell-pool room for it, at a measured cost; x6 / x8 cheaper or dropped. Acceptance: the issue's Regression check.
 
 ## Context and pointers
-<!-- what is known, with file:line, log names, findings; mark each finding [measured], [read in code] or [guess] -->
+All findings are in the issue (Evidence 8-16, Root cause, Fix). The investigation scripts below were scratch files; they are kept here so the next agent can commit them as tests.
+
+### ring_0037.tt (same camera at a load-time factor: still shot, tilts, perf_rotate turns)
+```
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press UP for 12
+@sleep 1500
+press A for 12
+@sleep 6000
+press A for 12
+@log ring: load confirmed
+@sleep 45000
+@shot flat
+@rate 60
+stick right 0 1 for 90
+@sleep 3000
+@shot tilt_a
+stick right 0 -1 for 180
+@sleep 3000
+@shot tilt_b
+stick right 0 1 for 90
+@sleep 2000
+@rate 0
+@log SCENE start rotate
+@log PERF_WARMUP
+stick right 1 0 for 1200
+@log PERF_MEASURE
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@log PERF_END
+@shot end
+@sleep 2000
+@pass
+```
+
+### walk_0037.tt (walking perf: replace the part after `@sleep 45000` of ring_0037.tt with)
+```
+@shot loaded
+@log SCENE start walk
+@log PERF_WARMUP
+stick left 0 1 for 720
+stick left 0 -1 for 720
+@log PERF_MEASURE
+stick left 0 1 for 720
+stick left 0 -1 for 720
+stick left 0 1 for 720
+stick left 0 -1 for 720
+@log PERF_END
+@shot end
+@sleep 2000
+@pass
+```
+
+### Poke test of finding 12 (debug mode, env XC1DE_GFX_POKE_FILE = a file written after the script logs POKE_NOW)
+ring_0037.tt with `@log POKE_NOW` after the first shot, 30 s wait, a turn right/left at @rate 60, then shots. Poke file, with base = the chunk address of the log line `ma0101/bin at 0x... loaded` (0x23a5510000 in every sandbox run with this fixture), group 0 record = base + 0x3620:
+```
+0x23a5513620 u8 = 14
+0x23a5513625 u8 = 1
+0x23a5513628 f32 = 150
+```
 
 ## Steps
-1.
+1. Probe: pool free bytes (issue Fix step 0).
+2. Dense group conversion at load + live radius (Fix step 1), log line.
+3. Pool extension (Fix step 2) or a dense-factor cap from the probe.
+4. Layer distance cap (Fix, perf a), measured walking with shadow_scale 4.
 
 ## Out of scope
-<!-- what this branch will not do; new problems become new issues -->
+Shader-side fade formula of the materials (why near blades are shorter at x4 / x8 than x1, finding 11): a follow-up if it shows after the ring fix.
 
 ## Diagnostics added
-<!-- probes, keys, log lines added on this branch: removed or promoted before the issue is resolved -->
+None yet (step 1 adds one).
 
 ## Status / Resume here
-<!-- updated at the end of every session: what was done, what is installed, what the next session does first -->
-
+2026-12-14: investigation done (xc1de-investigator), cause found; next: xc1de-feature from step 1.
