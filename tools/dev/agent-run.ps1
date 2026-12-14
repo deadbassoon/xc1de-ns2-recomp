@@ -9,7 +9,7 @@
   -Seconds (only the process this script started is stopped) and a summary is printed and written as summary.json in
   the run folder.
 
-  Refuses while any xc1de_boot.exe runs (the user's game or another agent's run). One run at a time machine-wide (a lock
+  Refuses while any xc1de_boot.exe runs (the user's game or another agent's run).  -Wait <s> waits for another run and for a sandbox game to end (never for a game outside work\sandbox: the user's). One run at a time machine-wide (a lock
   file), with the 25 s gap after the previous exit that the runtime's lazy unmapping needs.
 
 .EXAMPLE
@@ -41,6 +41,7 @@ param(
     [string]$Install = '',
     [string]$Exe = '',
     [switch]$Sound,
+    [int]$Wait = 0,    # seconds to wait for another run's lock and for a sandbox game to end (0: refuse at once)
     [switch]$UserIni   # run on the install's nxrt.ini instead of tests\ini\reference.ini
 )
 . "$PSScriptRoot\common.ps1"
@@ -51,8 +52,9 @@ $dll = Join-Path $Build 'xc1de_rt.dll'
 if (-not (Test-Path -LiteralPath $dll)) { throw "no DLL at $dll (run tools\dev\build-dll.ps1)" }
 $info = Get-BuildInfo $Build
 if (-not $Topic) {
-    $b = $info['branch']
-    if (-not $b) { $b = (Get-GitInfo $script:RepoRoot).Branch }
+    # the calling worktree's branch (this script's repo), not the build's: -Build <other tree>\build\rt would file the run under that tree's topic
+    $b = (Get-GitInfo $script:RepoRoot).Branch
+    if (-not $b -or $b -eq 'HEAD') { $b = $info['branch'] }
     $Topic = ($b -replace '^feature/', '' -replace '[^A-Za-z0-9-]', '-')
 }
 
@@ -77,11 +79,30 @@ $run = Join-Path $box "runs\$stamp"
 New-Item -ItemType Directory -Force -Path $run | Out-Null
 
 # ---- one run at a time, never beside the user's game ----
-if (Test-GameRunning) { throw 'xc1de_boot.exe is already running (the user''s game or another run): not starting.' }
+# -Wait <s>: wait (saying so once) for another run's lock and for a sandbox game to end. A game that is not under work\sandbox is the
+# user's: never waited on, always a refusal.
+$deadline = (Get-Date).AddSeconds($Wait)
+$script:waitNoted = $false
+function Write-WaitNote([string]$What) { if (-not $script:waitNoted) { $script:waitNoted = $true; Write-Host ("agent-run: waiting up to {0} s for {1}" -f $Wait, $What) } }
+$sandPrefix = ($sandRoot.TrimEnd('\') + '\').ToLower()
+function Test-ForeignGame { return [bool](Get-Process -Name 'xc1de_boot' -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or -not $_.Path.ToLower().StartsWith($sandPrefix) }) }
+while (Test-GameRunning) {
+    if (Test-ForeignGame) { throw 'xc1de_boot.exe is already running (not a sandbox run: the user''s game): not starting.' }
+    if ((Get-Date) -ge $deadline) { throw 'xc1de_boot.exe is already running (another run): not starting.' }
+    Write-WaitNote 'the running sandbox game to end'
+    Start-Sleep -Seconds 2
+}
 $lock = Join-Path $sandRoot '.lock'
 $lastExit = Join-Path $sandRoot '.last-exit'
 $fs = $null
-try { $fs = [System.IO.File]::Open($lock, 'OpenOrCreate', 'ReadWrite', 'None') } catch { throw "another agent-run holds $lock" }
+while (-not $fs) {
+    try { $fs = [System.IO.File]::Open($lock, 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch {
+        if ((Get-Date) -ge $deadline) { throw "another agent-run holds $lock" }
+        Write-WaitNote 'the other agent-run to finish'
+        Start-Sleep -Seconds 2
+    }
+}
 try {
     if (Test-Path -LiteralPath $lastExit) {
         $t = [datetime]::Parse((Get-Content -LiteralPath $lastExit -Raw).Trim())
