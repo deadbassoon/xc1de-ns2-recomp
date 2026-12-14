@@ -21,6 +21,7 @@
 #include <chrono>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "api_dlss.h"
@@ -540,52 +541,67 @@ void maybe_dump(Frame& f, NetGpu& n, const DlssEval& e, const Region& c, const R
                   static_cast<double>(e.p.mv_scale[1]), mv.width, mv.height, (e.net->flags & kDlssFlagMvLowRes) ? 1 : 0, e.p.reset);
     const VkExtent2D out{result.extent.width, result.extent.height};
     f.defer([bi, bo, bm, bf, final_ok, in, out, mv, name = std::string(base), text = std::string(info)]() mutable {
+        // The GPU is done: copy the readbacks out and free the buffers here, then write everything (the PNG encode takes more than
+        // 10 s at 4K and tripped the watchdog on the render thread, issue 0045) on a worker.
         device().invalidate_buffer(bi);
         device().invalidate_buffer(bo);
         if (bm.buffer) device().invalidate_buffer(bm);
-        auto write = [](const std::string& path, const void* data, size_t size) {
-            if (FILE* fp = std::fopen(path.c_str(), "wb")) {
-                std::fwrite(data, 1, size, fp);
-                std::fclose(fp);
-            }
+        auto take = [](const gfx::Buffer& b, size_t size) {
+            const uint8_t* p = static_cast<const uint8_t*>(b.mapped);
+            return b.buffer ? std::vector<uint8_t>(p, p + size) : std::vector<uint8_t>();
         };
-        write(name + "_in.bin", bi.mapped, static_cast<size_t>(in.width) * in.height * 8);
-        if (bm.buffer) write(name + "_mv.bin", bm.mapped, static_cast<size_t>(mv.width) * mv.height * 4);
-        write(name + "_frame.txt", text.data(), text.size());
-        const uint16_t* a = static_cast<const uint16_t*>(bi.mapped);
-        double sum = 0;
-        for (size_t i = 0; i < static_cast<size_t>(in.width) * in.height; ++i) {
-            const double l = 0.25 * half_to_float(a[i * 4]) + 0.5 * half_to_float(a[i * 4 + 1]) + 0.25 * half_to_float(a[i * 4 + 2]);
-            if (std::isfinite(l) && l > 0) sum += l;
-        }
-        const double mean = sum / std::max<size_t>(1, static_cast<size_t>(in.width) * in.height);
-        const float k = mean > 1e-12 ? static_cast<float>(0.18 / mean) : 1.0f;
-        auto encode = [k](const gfx::Buffer& buf, VkExtent2D ext, const std::string& path) {
-            const uint16_t* src = static_cast<const uint16_t*>(buf.mapped);
-            std::vector<uint8_t> px(static_cast<size_t>(ext.width) * ext.height * 4);
-            for (size_t i = 0; i < static_cast<size_t>(ext.width) * ext.height; ++i) {
-                for (int ch = 0; ch < 3; ++ch) {
-                    float v = std::max(0.0f, half_to_float(src[i * 4 + ch]) * k);
-                    v = v / (1.0f + v);
-                    v = v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
-                    px[i * 4 + ch] = static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
-                }
-                px[i * 4 + 3] = 255;
-            }
-            return gfx::save_png_rgba(path, px.data(), ext.width, ext.height);
-        };
-        const bool wi = encode(bi, in, name + "_in.png"), wo = encode(bo, out, name + "_out.png");
-        const bool wf = final_ok && encode(bf, out, name + "_final.png");
-        double weight = 0;   // the history's accumulated sample weight (taau): low where it was clipped away
-        const uint16_t* o = static_cast<const uint16_t*>(bo.mapped);
-        for (size_t i = 0; i < static_cast<size_t>(out.width) * out.height; ++i) weight += half_to_float(o[i * 4 + 3]);
-        weight /= std::max<size_t>(1, static_cast<size_t>(out.width) * out.height);
-        NXLOG_I(kTag, "dumped %s: input %ux%u %s, result %ux%u %s, motion %ux%u, exposure x%.4g (input mean luma %.4g), mean history weight %.2f",
-                name.c_str(), in.width, in.height, wi ? "written" : "not written", out.width, out.height, wo ? "written" : "not written", mv.width, mv.height,
-                static_cast<double>(k), mean, weight);
+        std::vector<uint8_t> di = take(bi, static_cast<size_t>(in.width) * in.height * 8);
+        std::vector<uint8_t> dm = take(bm, static_cast<size_t>(mv.width) * mv.height * 4);
+        std::vector<uint8_t> dout = take(bo, static_cast<size_t>(out.width) * out.height * 8);
+        std::vector<uint8_t> dfin = final_ok ? take(bf, static_cast<size_t>(out.width) * out.height * 8) : std::vector<uint8_t>();
+        const bool has_mv = bm.buffer != nullptr;
         for (gfx::Buffer* b : {&bi, &bo, &bm, &bf})
             if (b->buffer) device().destroy_buffer(*b);
-        (void)wf;
+        gfx::png_job_begin();   // wait_screenshot_writes holds the exit for it
+        std::thread([di = std::move(di), dm = std::move(dm), dout = std::move(dout), dfin = std::move(dfin), has_mv, in, out, mv, name = std::move(name),
+                     text = std::move(text)]() {
+            auto write = [](const std::string& path, const void* data, size_t size) {
+                if (FILE* fp = std::fopen(path.c_str(), "wb")) {
+                    std::fwrite(data, 1, size, fp);
+                    std::fclose(fp);
+                }
+            };
+            write(name + "_in.bin", di.data(), di.size());
+            if (has_mv) write(name + "_mv.bin", dm.data(), dm.size());
+            write(name + "_frame.txt", text.data(), text.size());
+            const uint16_t* a = reinterpret_cast<const uint16_t*>(di.data());
+            double sum = 0;
+            for (size_t i = 0; i < static_cast<size_t>(in.width) * in.height; ++i) {
+                const double l = 0.25 * half_to_float(a[i * 4]) + 0.5 * half_to_float(a[i * 4 + 1]) + 0.25 * half_to_float(a[i * 4 + 2]);
+                if (std::isfinite(l) && l > 0) sum += l;
+            }
+            const double mean = sum / std::max<size_t>(1, static_cast<size_t>(in.width) * in.height);
+            const float k = mean > 1e-12 ? static_cast<float>(0.18 / mean) : 1.0f;
+            auto encode = [k](const std::vector<uint8_t>& buf, VkExtent2D ext, const std::string& path) {
+                const uint16_t* src = reinterpret_cast<const uint16_t*>(buf.data());
+                std::vector<uint8_t> px(static_cast<size_t>(ext.width) * ext.height * 4);
+                for (size_t i = 0; i < static_cast<size_t>(ext.width) * ext.height; ++i) {
+                    for (int ch = 0; ch < 3; ++ch) {
+                        float v = std::max(0.0f, half_to_float(src[i * 4 + ch]) * k);
+                        v = v / (1.0f + v);
+                        v = v <= 0.0031308f ? 12.92f * v : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
+                        px[i * 4 + ch] = static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+                    }
+                    px[i * 4 + 3] = 255;
+                }
+                return gfx::save_png_rgba(path, px.data(), ext.width, ext.height);
+            };
+            const bool wi = encode(di, in, name + "_in.png"), wo = encode(dout, out, name + "_out.png");
+            if (!dfin.empty()) encode(dfin, out, name + "_final.png");
+            double weight = 0;   // the history's accumulated sample weight (taau): low where it was clipped away
+            const uint16_t* o = reinterpret_cast<const uint16_t*>(dout.data());
+            for (size_t i = 0; i < static_cast<size_t>(out.width) * out.height; ++i) weight += half_to_float(o[i * 4 + 3]);
+            weight /= std::max<size_t>(1, static_cast<size_t>(out.width) * out.height);
+            NXLOG_I(kTag, "dumped %s: input %ux%u %s, result %ux%u %s, motion %ux%u, exposure x%.4g (input mean luma %.4g), mean history weight %.2f",
+                    name.c_str(), in.width, in.height, wi ? "written" : "not written", out.width, out.height, wo ? "written" : "not written", mv.width,
+                    mv.height, static_cast<double>(k), mean, weight);
+            gfx::png_job_end();
+        }).detach();
     });
 }
 
