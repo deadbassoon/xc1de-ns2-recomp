@@ -138,3 +138,10 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-13 22:10: investigated (xc1de-investigator): cause = the foliage materials' fade end (chunk+[chunk+4], +0x1c), measured by poke in run 20261213-215656; fix proposed for xc1de-feature
 - 2026-12-13 22:30: implemented (xc1de-feature): material fade ends scaled in the chunk hook and live writer; field_0032 check extended; fix-ready
 - 2026-12-13 22:14: status in-progress -> fix-ready
+- 2026-12-13 22:45: review fixes. (1) Live: while any group is held at radius 40 (its cell routine would change), the chunk's material ends
+  are capped at the largest group radius in effect (the material -> group link is not in the data), and the live line says "dense ring: full
+  at next area load". Held groups occur in areas whose level + [[main+0xc0fd10]+0x3b18] reaches 6 with a radius crossing 40 live; Colony 9
+  (level bias 0) has none, only the title map's ma0000 line held some (seen in the log). (2) Material records are validated one by one (bad
+  ones skipped, one warning "N of M material record(s) rejected" with the map's chunk name). Proof: build-dll ok, check.ps1 ok, field_0032
+  PASS (run F:\Games\XB\work\sandbox\grass-ring\runs\20261213-221638, same settings as 20261213-220327; load 6 raised, live 6/6).
+
