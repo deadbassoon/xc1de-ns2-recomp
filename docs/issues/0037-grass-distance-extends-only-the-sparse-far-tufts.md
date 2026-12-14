@@ -2,11 +2,11 @@
 id: 0037
 title: Grass distance extends only the sparse far tufts, not the dense grass ring
 type: feature
-status: reopened
+status: in-progress
 severity: S4
 area: gfx
 found_in: dev@3f9ad4b
-branch: feature/grass-ring
+branch: feature/grass-ring-2
 plan:
 reports: []
 soak:
@@ -161,3 +161,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
   find what actually bounds the ring, propose the fix. Also: where the frame time goes at x6 / x8 (the user cannot hold 120 fps
   there) and any cheap optimisation of the grass path (instances, cull, arena), measured. Perf runs need OBS closed or noted.
 - 2026-12-14 10:29: status resolved -> reopened
+- 2026-12-14 10:29: status reopened -> in-progress; branch feature/grass-ring -> feature/grass-ring-2
