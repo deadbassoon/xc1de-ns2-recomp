@@ -274,8 +274,9 @@ switch ($Cmd) {
             $save = Join-Path $fxRoot "$($r.name)\save"
             if (-not (Test-Path -LiteralPath $save)) { "FAIL $($r.name): no folder $save"; $bad++; continue }
             try {
-                $uid = Get-Account $save
-                if ($r.account -and ($r.account -split '\+')[0] -ne $uid) { "FAIL $($r.name): account folder $uid, manifest says $($r.account)"; $bad++ }
+                $want = if ($r.account) { ($r.account -split '\+')[0] } else { '' }
+                $uid = Get-Account $save $want
+                if ($r.account -and $want -ne $uid) { "FAIL $($r.name): account folder $uid, manifest says $($r.account)"; $bad++ }
                 $dir = Join-Path $save "account\$uid"
                 if (-not (Test-Path -LiteralPath (Join-Path $dir 'bfssystem.sav'))) { "FAIL $($r.name): no bfssystem.sav"; $bad++ }
                 if (-not (Get-ChildItem -LiteralPath $dir -Filter 'bfsgame*.sav')) { "FAIL $($r.name): no bfsgame*.sav"; $bad++ }
