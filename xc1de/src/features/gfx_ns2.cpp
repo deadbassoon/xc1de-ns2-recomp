@@ -1434,7 +1434,7 @@ inline void foliage_forget(uint64_t a, uint64_t n) {
 // u8 kind, .., u8 cell select at +5, .., f32 radius at +8}; fn 0x69fc60 adds the level bias and caps the sum at 60, so the level is
 // set to 2 x (level + bias) - bias: twice the samples a side on twice the cell, the console's spacing. Returns the converted count;
 // *why says why none was (no dense group: nullptr).
-inline int foliage_dense(FoliageChunk &c, uint8_t *d, float f, const char **why) {
+inline int foliage_dense(FoliageChunk &c, uint8_t *d, float f, const char **why, int *lv_from, int *lv_to) {
     int bias = 0, n = 0;
     const bool bias_ok = grass_level_bias_read(&bias);
     *why = nullptr;
@@ -1448,6 +1448,7 @@ inline int foliage_dense(FoliageChunk &c, uint8_t *d, float f, const char **why)
         else if (!bias_ok) *why = "console (level bias not readable)";
         else if (lv <= 0 || 2 * lv > 0x3c || lv2 > 255) *why = "console (level out of range)";
         else {
+            *lv_from = d[rec], *lv_to = lv2;
             d[rec] = static_cast<uint8_t>(lv2);
             d[rec + 5] = 1;
             c.dense[i] = kDenseConverted;
@@ -1481,11 +1482,13 @@ inline void foliage_record(uint64_t dest, uint64_t size, const FoliageLayout &la
                      name, static_cast<int>(bad), static_cast<int>(lay.nmats));
     c.layer_now = c.layer0, c.radius_now = c.radius0, c.mend_now = c.mend0;
     const char *kept = nullptr;
-    const int dn = foliage_dense(c, d, f, &kept);
+    int lv_from = 0, lv_to = 0;
+    const int dn = foliage_dense(c, d, f, &kept, &lv_from, &lv_to);
     GrassWrite w;
     if (f != 1.f) foliage_write(c, f, false, &w);
     char dense[160] = "none";
-    if (dn) std::snprintf(dense, sizeof dense, "radius %.0f (%d group(s) to 10-unit cells, console 50)", static_cast<double>(grass_dense_radius(f)), dn);
+    if (dn) std::snprintf(dense, sizeof dense, "radius %.0f (%d group(s) to 10-unit cells, level %d -> %d, console 50)",
+                          static_cast<double>(grass_dense_radius(f)), dn, lv_from, lv_to);
     else if (kept) std::snprintf(dense, sizeof dense, "%s", kept);
     NXLOG_I("xc1de", "graphics: grass: %s: x%.2g: %d of %d grid radius(es), %d of %d fade distance(s) raised, %d of %d material fade end(s) raised; "
             "dense ring: %s", name, static_cast<double>(f), w.groups, static_cast<int>(lay.groups), w.layers, static_cast<int>(lay.layers), w.mats,
