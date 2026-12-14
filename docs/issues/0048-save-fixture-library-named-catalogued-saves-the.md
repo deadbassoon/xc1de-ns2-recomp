@@ -2,11 +2,11 @@
 id: 0048
 title: Save-fixture library: named, catalogued saves the tests swap in, not the user's current saves
 type: feature
-status: triaged
+status: in-progress
 severity: S3
 area: tooling
 found_in: dev@55194a0
-branch:
+branch: feature/save-fixtures
 plan:
 reports: []
 soak:
@@ -78,3 +78,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-14 12:11: new
 - 2026-12-14 (main session): filed at the user's request; next: fix (xc1de-feature), phase 1.
 - 2026-12-14 12:11: status new -> triaged
+- 2026-12-14 12:11: status triaged -> in-progress; branch  -> feature/save-fixtures
