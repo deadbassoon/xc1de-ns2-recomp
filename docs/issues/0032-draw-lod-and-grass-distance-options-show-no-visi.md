@@ -52,6 +52,46 @@ Findings:
 3. [measured] Why, from the data (`work/gfx/maps_survey.py` layouts over `F:\Games\XB\nup_dump\romfs\map\ma0101.wismda`): Colony 9 has 3 prop chunks; the far distance of each prop is 6060..90060 in 00000.te (15 props) and 2060..5060 in 00001.te (12 props), so they are never reached in view and scaling them changes nothing; only 00002.te (91 props, min 34, median 228, max 1560) has distances a camera meets, and those are small props (town clutter). Most of what is seen far away is the map's terrain/model (MapModel, MapLowModel, MapChildModel cull_distance), which the hook does not touch (work/gfx/FINDINGS.md "Not covered"). All maps (props with far distance <300 / 300-2000 / >=2000): ma0101 50/41/27, ma0301 (Gaur Plain) 1/28/28, ma0401 57/68/39, ma0501 14/62/19, ma0601 39/66/22, ma1001 2/15/62, ma1401 16/100/24, ma1901 0/0/38, ma2001 0/0/36, ma2501 0/0/66. So draw_distance can only show on the maps with many 300-2000 props, and then on individual props popping in, not on the skyline.
 4. [read in code] The grass grid radii are read every frame straight from the decompressed chunk: fn 0x6a0a80 / 0x69e940 store `[grid+8] = T + G[4]` (a pointer into the chunk buffer, no copy), and fn 0x69fc60 reads the radius at 0x69fdf0 (`ldr s8, [rec, #8]`) for each group each frame. So rewriting the radii in that buffer later would take effect without an area load (the hook would need to keep the buffer address; a group only rebuilds its cells when the camera moves into a new cell, 0x6a30c4..0x6a30e8, or after the pool reset below).
 5. [read in code] Cell memory for grass comes from a free-block pool of the grass manager (`[[grp+0x168]+0x120]`, allocator fns 0x6a0a00 / 0x6a1040). When it is empty (0x6a3538 / 0x6a3550 `cbz x1, 0x6a3b10`) the group's last camera cell is set to -10000 (0x6a3b14..0x6a3b24, 0xc61c4000) and the function returns 0: the group is rebuilt from scratch the next frame. Raising radii grows the cells needed with (r/cell)^2, so if the pool is fixed-size, larger grass_distance values could hit this every frame: grass appearing and disappearing. [guess] This is a candidate mechanism for issue 0022 (grass flicker; the user had grass_distance 4 when reporting it). Not measured: needs the probe in Fix step 3. Hand to the 0022 investigator.
+6b. Foliage unload path (xc1de-investigator, 2026-12-13 afternoon; static, work/fps120 tools on main_ns2.bin, no new game run).
+   Names: M = the map streaming object (vtable 0xbbaef8, made in fn 0x6c43e0 from fn 0x67ced0); F = one foliage model of M
+   (pooled inside M, lists at [M+0x1058/0x1060] free and [M+0x1068/0x1070] loaded); B = F's block handle in M's stream pool.
+   - [read in code] Load: fn 0x6c5a00 (M vtable slot 2, the per-frame map update) -> bl fn 0x6c6200 -> `blr x8` at 0x6c62cc through
+     the member-function table at 0xbf5580 (GOT 0xbe3b90), entry 3 = fn 0x6d0e50 = the foliage load-complete callback: x0 = M,
+     x1 = request, F = [x1+8], w2 bit 0 = success, buffer = [[F+0x18]+0x18]; it calls fn 0x742660(F, [M+0x38], .., buffer), which
+     stores the buffer at [F+0x30] and reads T = buffer + [buffer+8] (the grid setup of finding 4). So buffer = chunk_hook's dest.
+     Called only through that table (no B/BL to 0x6d0e50 / 0x6d0e54).
+   - [read in code] Unload of one foliage model: fn 0x6ce890(M, F): clears F's bit in [M+0x18c8], [M+0x1984] -= [F+0xe8],
+     fn 0x6cea00(M, [F+0x70]) (frees F's sub-objects), fn 0x742a40(F, M) (grass teardown, counterpart of 0x742660), [M+0x193e]--,
+     F moved to the free list, `str xzr, [F+0x18]`, then tail call fn 0x72fb40(M+0x1418, B) = the free: B goes back to M's
+     stream pool (coalescing free list at [pool+0x18], block size +0x20, used flag +0x24). The memory is NOT unmapped here: the
+     block is handed to the next chunk load (decompressed into on a loader thread, guest-87..90).
+   - [read in code] Callers of fn 0x6ce890: fn 0x6c60c0 (from 0x6c5a00 slot 2 and 0x6c6520 slot 3), fn 0x6ceba0 (from 0x6c5a00),
+     fn 0x6c44c0 "unload all" (from the destructor 0x6c4450 slot 0, which the deleting destructor 0x6c45e0 slot 1 calls, and from
+     the thunk 0x6c47e0 slot 8 `b 0x6c44c0`). 0x6ce890, 0x72fb40, 0x6c44c0, 0x6c60c0, 0x6ceba0 are reached by direct calls only;
+     the slot methods 0x6c4450, 0x6c45e0, 0x6c5a00, 0x6c6520, 0x6c47e0 have no B/BL callers (except D0 -> D1) and one data ref each
+     (vtable 0xbbaef8): every way into an unload goes through one of those five vtable slots.
+   - [read in code] Area change (the crash case): M's teardown (slot 0/1/8 -> 0x6c44c0) unloads every F as above; M's pool then goes
+     back to the general allocator (main's malloc/free 0x76f0/0x7760 -> fn 0x967170; VAMM pages: nn::os::AllocateMemoryPages /
+     FreeMemoryPages from fn 0x969a40..0x96a400) -> svcUnmapPhysicalMemory, RT `unmap_physical_memory`
+     (RT/src/kernel/svc_memory.cpp:842). [guess] that M's pool is freed in that teardown (pool owner not traced).
+     [measured] run 20261213-135647: ma0000's buffer 0x23a2588000 lies in the VAMM alias region, and after the move to ma0101 the
+     live write faulted at 0x23a258858c (xc1de_boot_crash.txt: AV writing, foliage_write <- grass_apply_live, watcher thread).
+     In run 20261213-140011 the same record read changed values instead (block reused or remapped).
+   - [measured] Thread: in work/prof/samples-o2.folded (2026-12-10) fn 0x6c5a00 runs on guest-83 (the game loop) under
+     f_710067a040 -> 0x67a2c0 -> 0x67a640, with 0x6ceba0 / 0x6c60c0 (the unload callers) below it. f_710067a040 is the frame that
+     fx_arena already wraps (fn_register on 0x653c10). The thread of slots 0/1/3/8 was not sampled (rare): unknown.
+   - [read in code] Grass per frame: 0x6c5a00 -> fn 0x6ced60 -> fn 0x742de0(F, ...) -> fn 0x69fc60([F+0xc8], .., [F+0xc0], [F+0x20]):
+     the radius reads of finding 4 run on the same thread, inside the same slot-2 call, as load-complete and unload.
+   Answers: (1) fn 0x6ce890 -> tail fn 0x72fb40 frees F's block into M's pool, on the thread running M's slot 2/3 (slot 2 =
+   guest-83, measured) or M's destructor; whole-area unmap follows M's teardown. (2) 0x6ce890 / 0x72fb40 themselves need a re-lift,
+   but all their callers are behind M's vtable slots 0, 1, 2, 3, 8 and the load callback is behind the 0xbf5580 table: all six are
+   fn_register-wrappable like fx_arena's 0x653c10, no re-lift. The RT seam (a callback from unmap_physical_memory / unmap_memory /
+   SetHeapSize shrink, address-range check under the svc's g_mu, rare calls) is feasible and cheap, but it only sees the area-change
+   unmap, not the pool reuse of a stream-out, so it is a backstop at most. (3) Yes: M's slot 2 (0x6c5a00) on guest-83, before the
+   original runs: load-complete, grass reads and stream-out all happen inside that call on that thread. (4) Not from chunk_hook
+   (it sees the xbc1 header and dest; nothing points back from the buffer). F is x1+8 in the load callback and x0 of
+   0x742660 / 0x742de0 / 0x742a40; the grid state is [F+0xc0] / [F+0xc8] (args of 0x69fc60); the group's "last cell" slot that
+   0x6a3b14 sets to -10000 is reached through a stack pointer in 0x69fc60's callees, offset not resolved.
 6. [measured, tooling] A testtools script whose last step is `@shot` ends in a watchdog FREEZE: `tt::end_run` runs on the render thread and calls `wait_screenshot_writes()` (RT/src/gfx/vk_renderer.cpp:99, up to 15 s) for a shot that is only captured on the next presented frame, which that wait blocks (freeze report in runs 20261213-094117/094916: `wait_screenshot_writes <- tt::end_run <- present_on_render_thread`). The last shot is lost and the verdict is FAIL. Workaround: a `@sleep` after the last `@shot` (run 20261213-103158: PASS). Worth its own tooling issue.
 
 ## Root cause
@@ -60,6 +100,35 @@ Not a broken hook: the data path works, the options promise more than they can s
 - draw_distance / lod_distance: scale only the per-prop LOD tables of `/seamwork/inst/out/*.te` (gfx_ns2.cpp:1127 `scale_prop_lods`). In Colony 9 those props either already reach 2000-90000 units or are small clutter, and the far scenery is terrain / map models the hook does not touch [measured, findings 2-3]. So on most maps the option has no visible effect.
 
 ## Fix
+NEXT (investigator, 2026-12-13, finding 6b): replace the watcher-thread writes with writes on the game thread that owns the
+foliage. Hook M's vtable slots and the foliage load callback with fn_register (as fx_arena wraps 0x653c10; no sites, no re-lift);
+unload drops records under g_fol_mu before the memory goes, and only M's own update writes.
+1. Records keyed by (M, F, B, dest) plus the console / current values. Validation (cheap, no ReadProcessMemory needed on the owning
+   thread): [F+0x18] == B && [B+0x18] == dest && [F+0x30] == dest. F is pooled inside M, so its fields are readable while M lives.
+2. Load callback 0x6d0e50 (table 0xbf5580 entry 3; wrap with fn_register at main+0x6d0e50): if w2 & 1, F = [x1+8], B = [F+0x18],
+   dest = [B+0x18]; scale the buffer before calling the original (it is decompressed and not yet parsed: 0x742660 runs inside), then
+   record under g_fol_mu. This can replace chunk_hook and its two entry-hook sites (sites-main.txt) entirely; or keep chunk_hook for
+   the at-load scaling and use the callback only to bind dest -> (M, F, B).
+3. Slot 2 (0x6c5a00, the per-frame update, guest-83): x0 = M. Before the original, under g_fol_mu: if no other unload-capable call
+   of M is in progress (per-M busy count, see 4), validate M's records and apply the pending factor (an atomic set by F1 /
+   grass_apply_live / the config watcher, which no longer write themselves) with plain stores. Then busy[M]++, unlock, original,
+   lock, busy[M]--, validate M's records again (drops what this frame streamed out), unlock. Writes happen only here, so they
+   never overlap a stream-out (same thread) nor the grass reads of 0x69fc60 (same call). g_fol_mu is never held across the original.
+4. Slot 3 (0x6c6520): busy[M]++ / original / busy[M]-- + validate, as in 3 without the writes. Slots 0 (0x6c4450), 1 (0x6c45e0),
+   8 (0x6c47e0): under g_fol_mu drop every record of M, then call the original (teardown, M's pool goes and may be unmapped).
+   Thread of these slots is unknown: the scheme does not depend on it (the writer holds g_fol_mu while writing; a teardown waits
+   for it, drops, then frees).
+5. Optional backstop (RT, logged in MODIFICATIONS.md): `nxrt::mem::on_unmap(fn)` called from unmap_physical_memory / unmap_memory /
+   SetHeapSize shrink with the range, before decommit; xc1de drops overlapping records under g_fol_mu. Not needed if 1-4 hold.
+6. Optional, enables "applies while standing still": F is in hand at the write, so the group's last cell (grid state under
+   [F+0xc0] / [F+0xc8]) can be set to -10000 (0xc61c4000) as 0x6a3b14 does, forcing a rebuild next frame; the offset needs
+   reading 0x69fc60 -> 0x6a2fc0's use of [sp+0x68] first.
+First step for xc1de-feature: a debug log (once per slot) of the thread and M for each wrapped slot, to confirm slot 2 = guest-83
+and see where 0/1/3/8 run on an area change (title ma0000 -> ma0101 with film-0027 is enough).
+Regression check: field_0032 (live x1 -> x4 -> x1 still applied, now logged from the slot-2 wrapper) plus an area change after a
+live raise with grass x4 (`event_theater_0026.tt` or field_0032 extended by a warp): no crash, a "dropped at teardown" log line for
+the old map's record, and the new map's chunk raised at load; and no live write logged from a non-game thread.
+
 Done on feature/map-distances-visible (xc1de-feature, 2026-12-13):
 - `xc1de/src/features/gfx_ns2.cpp` section 3 (now "Grass distance"): the chunk hook keeps every loaded foliage chunk (buffer,
   layout, console radii / fade distances, what was written last). A watcher thread polls `config_generation()` (100 ms) and the
@@ -140,3 +209,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - SEH on the CAS (coordinator request): the swap is now in a noinline `cas_f32` helper called inside `__try/__except(EXECUTE_HANDLER)` in foliage_write (fault = mismatch, chunk dropped); is_mapped stays in front as the cheap filter. Crash handlers checked: crash.cpp installs an unhandled-exception filter (runs only if no __except handles it) and a vectored handler that returns CONTINUE_SEARCH for everything but EXCEPTION_STACK_OVERFLOW; the other VEHs (memory.cpp heap_fault lazy commit, write_watch) only act on their own pages. Same pattern as tt_game.cpp write_mem. A fault could not be provoked on demand, so the handler path itself is unexercised; the regression run proves no regression: `...\runs\20261213-140631` agent-run PASS 0 errors, field_0032 check result above.
 - 2026-12-13 (main session): the 3.5 s worst frames and 63-79 fps windows in runs 140011/140631 are the test script, not the grass code: each 3840x2160 HDR @shot stalls 2.4-3.6 s (the same stalls occur at 83-110 s, before any grass change) and the script holds @rate 60 during the live phase. Steady state 116 fps in both. No regression.
 - 2026-12-13 (main session): review of 9b629d9..74a6353 found five more races in the live write (SEH handler may be optimised away without /EHa; a setting change during decompression is lost; the fast path reads the setting twice; a failed write leaves a chunk half-written and untracked; is_mapped drops write-watched pages). Root problem: we write area data from our own thread with no notice of the area's unload. User wants live if possible. Next: investigate the foliage unload path (which thread frees/unmaps the chunk buffer, through which function, hookable without a re-lift?) so that unload drops our record under g_fol_mu before the memory goes, or the writes run on a thread/point where unload cannot. If no such point exists without a re-lift, fall back to applying at area load.
+- 2026-12-13 (xc1de-investigator): foliage unload path found (finding 6b): stream-out fn 0x6ce890 -> fn 0x72fb40 frees the block into the map's pool inside the map update (vtable slot 2 0x6c5a00, guest-83); teardown via slots 0/1/8 -> 0x6c44c0, then the pool is unmapped. No re-lift needed: wrap the map vtable slots 0/1/2/3/8 and the load callback 0x6d0e50 with fn_register, write only from slot 2 (Fix, NEXT). RT unmap callback is a backstop only (misses pool reuse).
