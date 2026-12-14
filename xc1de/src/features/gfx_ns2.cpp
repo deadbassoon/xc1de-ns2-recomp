@@ -1207,16 +1207,15 @@ struct FoliageChunk {
 };
 inline std::mutex g_fol_mu;                            // everything below (never held across game code or a decompression)
 inline std::vector<FoliageChunk> g_fol;                // the latest few (a map has one)
-// A map seen by the wrappers: its calls in progress that can stream foliage out (slots 2, 3, teardown), the generation its update
-// last settled its chunks for, and when its update last ran (a map that stops updating has its chunks aged out, see grass_age).
+// A map seen by the wrappers: its calls in progress that can stream foliage out (slots 2, 3, teardown) and the generation its update
+// last settled its chunks for. Removed at its teardown (slots 0/1/8). A map whose update stops costs nothing: its chunks wait for it
+// (they are checked to be owned before any write).
 struct MapState {
     uint64_t m = 0;
     int busy = 0;
     uint64_t done = 0;
-    std::chrono::steady_clock::time_point seen;
 };
 inline std::vector<MapState> g_maps;
-constexpr auto kMapStale = std::chrono::seconds(10);
 inline std::atomic<int> g_fol_count{0}, g_fol_bound{0};
 inline std::atomic<float> g_grass_want{1.f};           // the setting, posted by grass_post (F1, watcher)
 inline std::atomic<uint64_t> g_grass_gen{1};           // bumped after each post and bind
@@ -1233,8 +1232,12 @@ inline void fol_counts() {   // g_fol_mu held
 inline MapState &map_of(uint64_t m) {   // g_fol_mu held; the reference lasts until g_maps changes
     for (MapState &e : g_maps)
         if (e.m == m) return e;
+    if (g_maps.size() >= 16)   // bound the list (maps gone by a path the wrappers do not see): idle ones without chunks go
+        g_maps.erase(std::remove_if(g_maps.begin(), g_maps.end(), [](const MapState &e) {
+                         return e.busy <= 0 && std::none_of(g_fol.begin(), g_fol.end(), [&](const FoliageChunk &c) { return c.m == e.m; });
+                     }), g_maps.end());
     MapState n;
-    n.m = m, n.seen = std::chrono::steady_clock::now();
+    n.m = m;
     g_maps.push_back(n);
     return g_maps.back();
 }
@@ -1330,7 +1333,12 @@ inline void foliage_record(uint64_t dest, uint64_t size, const FoliageLayout &la
             gc, static_cast<int>(lay.groups), lc, static_cast<int>(lay.layers));
     if (g_fol.size() >= 8) {   // the oldest one not bound to a map (bound ones go when their map drops them), else the oldest
         auto it = std::find_if(g_fol.begin(), g_fol.end(), [](const FoliageChunk &o) { return o.m == 0; });
-        g_fol.erase(it != g_fol.end() ? it : g_fol.begin());
+        if (it == g_fol.end()) {
+            it = g_fol.begin();
+            NXLOG_W("xc1de", "graphics: grass: %s at 0x%llx of map 0x%llx dropped (more than 8 chunks kept): no live change for it until "
+                    "the next area load", it->name.c_str(), static_cast<unsigned long long>(it->dest), static_cast<unsigned long long>(it->m));
+        }
+        g_fol.erase(it);
     }
     g_fol.push_back(std::move(c));
     fol_counts();
@@ -1395,36 +1403,12 @@ inline void grass_trace_once(int slot, uint64_t m) {
             vt - g_grass_main == kMapVtable ? "" : ", not the map's");
 }
 
-// Drops bound chunks whose map has not run its update for kMapStale (a map gone by a path the wrappers do not see, or never updated
-// again): they would never be written, and a map's chunks are only written by its own update. Forgets such maps. g_fol_mu held.
-inline void grass_age(std::chrono::steady_clock::time_point now) {
-    static std::atomic<bool> told{false};
-    bool changed = false;
-    for (auto it = g_fol.begin(); it != g_fol.end();) {
-        const auto st = std::find_if(g_maps.begin(), g_maps.end(), [&](const MapState &e) { return e.m == it->m; });
-        if (it->m && (st == g_maps.end() || (st->busy == 0 && now - st->seen > kMapStale))) {
-            if (!told.exchange(true))
-                NXLOG_W("xc1de", "graphics: grass: %s at 0x%llx: map 0x%llx has not updated for %lld s: record dropped (no live change for "
-                        "it until the next area load)", it->name.c_str(), static_cast<unsigned long long>(it->dest),
-                        static_cast<unsigned long long>(it->m), static_cast<long long>(kMapStale.count()));
-            it = g_fol.erase(it), changed = true;
-        } else ++it;
-    }
-    g_maps.erase(std::remove_if(g_maps.begin(), g_maps.end(), [&](const MapState &e) { return e.busy == 0 && now - e.seen > kMapStale; }),
-                 g_maps.end());
-    if (changed) fol_counts();
-}
-
 inline void map_update(::Ctx *c) {   // slot 2
     const uint64_t m = c->x[0];
     grass_trace_once(2, m);
     {
         std::lock_guard<std::mutex> lk(g_fol_mu);
-        const auto now = std::chrono::steady_clock::now();
-        static std::chrono::steady_clock::time_point aged;
-        if (now - aged > std::chrono::seconds(1)) aged = now, grass_age(now);
         MapState &st = map_of(m);   // grass_apply leaves g_maps alone
-        st.seen = now;
         const uint64_t gen = g_grass_gen.load(std::memory_order_acquire);
         if (st.busy == 0 && gen != st.done && g_fol_bound.load(std::memory_order_relaxed)) grass_apply(m), st.done = gen;
         ++st.busy;
@@ -1500,7 +1484,7 @@ inline void foliage_loaded(::Ctx *c) {
             return;
         }
         ch.m = m, ch.f = f, ch.b = b;
-        map_of(m);   // known from now on (aged out if it never updates)
+        map_of(m);
         fol_counts();
         g_grass_gen.fetch_add(1, std::memory_order_acq_rel);   // the setting may have changed since it was decompressed
         NXLOG_I("xc1de", "graphics: grass: %s at 0x%llx loaded by map 0x%llx (foliage 0x%llx): applies live", ch.name.c_str(),
