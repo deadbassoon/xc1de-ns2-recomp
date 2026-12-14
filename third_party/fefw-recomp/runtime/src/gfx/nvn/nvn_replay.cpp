@@ -44,6 +44,7 @@
 #include "nvn_format.h"
 #include "nvn_mask_clear.h"
 #include "nvn_gpu_internal.h"
+#include "nvn_capture_order.h"
 #include "nvn_tess_gen.h"
 #include "nxrt/lowlat.h"
 #include "extras/hdr_live.h"
@@ -3341,8 +3342,16 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
                             // where the GPU runs long enough to overlap). The write-back went from ~65 to ~1 MB per second.
                             static const bool gfx_wb = nxrt::config_get_bool("nvn", "mirror_gfx_storage_writeback", true);
                             const bool gpu_written = !(ro_cap && d.nvn_stage != kCompute && !b.written);
-                            const bool wr = gpu_written && (gfx_wb || d.nvn_stage == kCompute);
-                            const bool gfx_no_wb = gpu_written && !wr;
+                            // [nvn] mirror_gfx_wb_shaders: graphics shaders whose storage writes go the compute way (write-back + in-flight
+                            // exclusion) even with the switch above off, because the game reads them on the CPU or resets them there: XC1DE
+                            // NS2's draw-once gate vs 1c5c6103b8077dba (writes 100000.0f to all 16 B of its binding; the save-slot pictures and
+                            // the DLC movies, issue 0011). The ordering this gives: nvn_capture_order.h.
+                            static const std::string wb_shaders = nxrt::config_get_str("nvn", "mirror_gfx_wb_shaders", "");
+                            const bool listed = gpu_written && d.nvn_stage != kCompute && d.shader && capord::shader_listed(wb_shaders, d.shader->hash);
+                            const capord::StorageWrite sw = capord::storage_write(gpu_written, d.nvn_stage == kCompute, gfx_wb, listed);
+                            const bool wr = sw == capord::StorageWrite::WriteBack;
+                            const bool gfx_no_wb = sw == capord::StorageWrite::CopyOnly;
+                            if (gpu_written && d.nvn_stage != kCompute) mirror_gfx_write_probe(bind.addr, bind.size, d.shader ? d.shader->hash.c_str() : "?", wr, host_ptr(bind.addr));
                             br = mirror_capture_bind(bind.addr, bind.size, wr, gfx_no_wb);
                             if (br.ok && br.snapped) {
                                 bi = {br.buffer, br.offset, std::min<VkDeviceSize>(bind.size ? bind.size : br.avail, br.avail)};

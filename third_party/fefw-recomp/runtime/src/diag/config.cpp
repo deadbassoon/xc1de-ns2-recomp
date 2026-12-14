@@ -100,7 +100,7 @@ struct Found {
 // [xc1de] ui_lerp interpolation, workaround switches) are not here, nor is [nvn] dump_missing: the launcher and Set up's
 // shader prefill use it to collect the shaders the cache still lacks. docs/CONFIG.md lists the same keys under "Debug mode".
 constexpr const char* kDebugKeys[][2] = {
-    {"nvn", "trace_tex_size"}, {"nvn", "trace_tex_events"}, {"nvn", "trace_tex_heal"}, {"nvn", "trace_frame"},
+    {"nvn", "trace_tex_size"}, {"nvn", "trace_gfx_wb"}, {"nvn", "trace_tex_events"}, {"nvn", "trace_tex_heal"}, {"nvn", "trace_frame"},
     {"nvn", "trace_after_fs"}, {"nvn", "trace_min_sec"}, {"nvn", "trace_sec"}, {"nvn", "trace_dump_tex"}, {"nvn", "trace_snap"},
     {"nvn", "trace_snap_fs"}, {"nvn", "trace_snap_sampled"}, {"nvn", "trace_snap_cs"}, {"nvn", "draw_log_vs"}, {"nvn", "draw_bt"},
     {"nvn", "frame_csv"}, {"nvn", "shot_dir"}, {"nvn", "shot_frames"}, {"nvn", "log_first_calls"},

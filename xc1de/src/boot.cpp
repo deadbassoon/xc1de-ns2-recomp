@@ -140,6 +140,10 @@ static void apply_launch_defaults() {
     // The effects' particle updates (vertex shaders writing storage) stay in the capture's copy: written back, their whole ranges
     // went over the CPU's next-frame words and the waterfall mist blinked (nvn_replay.cpp, [nvn] mirror_gfx_storage_writeback).
     if (!nxrt::config_has("nvn", "mirror_gfx_storage_writeback")) nxrt::config_set("nvn", "mirror_gfx_storage_writeback", "0");
+    // ...except the draw-once gate (vs 1c5c6103b8077dba writes 100000.0f into its 16 B; the save-slot pictures and the DLC movies): the
+    // game must see the GPU's set and its resets must reach the GPU in submission order, so it is written back with the in-flight
+    // exclusion like a compute write. Without it the save-slot pictures stay black or stale (issue 0011).
+    if (!nxrt::config_has("nvn", "mirror_gfx_wb_shaders")) nxrt::config_set("nvn", "mirror_gfx_wb_shaders", "1c5c6103b8077dba");
     if (!nxrt::config_has("nvn", "early_fragment_tests")) nxrt::config_set("nvn", "early_fragment_tests", "early");
     NXLOG_I("xc1de", "present_ahead = %s (auto = 1 while [nvn] mirror_capture is on, else 0; [nvn] present_ahead overrides this default)",
             nxrt::config_get_str("nvn", "present_ahead", "").c_str());
