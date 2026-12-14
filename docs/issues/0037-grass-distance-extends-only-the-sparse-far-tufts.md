@@ -2,11 +2,11 @@
 id: 0037
 title: Grass distance extends only the sparse far tufts, not the dense grass ring
 type: feature
-status: triaged
+status: in-progress
 severity: S4
 area: gfx
 found_in: dev@3f9ad4b
-branch:
+branch: feature/grass-ring
 plan:
 reports: []
 soak:
@@ -67,3 +67,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-13 21:18: new
+- 2026-12-13 21:18: status triaged -> in-progress; branch  -> feature/grass-ring
