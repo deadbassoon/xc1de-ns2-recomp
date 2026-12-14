@@ -51,6 +51,7 @@
 #include "features/fx_arena.h"
 #include "features/gfx_ns2.h"
 #include "features/input.h"
+#include "features/prompts.h"
 #include "features/shader_prepare.h"
 #include "features/ui_lerp.h"
 #include "xc1dens2/xc1dens2_game.h"
@@ -432,6 +433,7 @@ int main(int argc, char **argv) {
         po.window = !headless;
         po.overlay = !headless;
         nxrt::play::start(po);
+        if (!headless) xc1de::prompts::install();   // the button icons follow [prompts] style (features/prompts.cpp)
     }
     // Input (features/input.cpp): the live source plus XC1DE_PRESS / XC1DE_ROUTE. Must be set after play::start, which
     // installs its own source.

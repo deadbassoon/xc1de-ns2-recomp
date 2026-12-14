@@ -2,7 +2,7 @@
 id: 0042
 title: Merge upstream 0dd8e91 (Xbox/PlayStation button icons) into dev
 type: chore
-status: in-progress
+status: fix-ready
 severity: S3
 area: input
 found_in: dev@ec43153
@@ -41,8 +41,10 @@ merge conflicts. The user verified upstream's glyph swap in the PR #16 test buil
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+Upstream 0dd8e91 (button icons, `confirm` following) was not in dev; dev had split xc1de_boot.cpp (issue 0028) so it could not merge as is.
 
 ## Fix
+Real merge of origin/main. Upstream prompt code lives in the new module `xc1de/src/features/prompts.{h,cpp}` + `prompts_live.h` (watcher thread started by `xc1de::prompts::install()` in boot.cpp after `play::start`, window mode only; dev has no HUD callback to tick from). `features/input.cpp` takes upstream's `swap_confirm_active()` mapping. CMake lists prompts.cpp; MODIFICATIONS.md rows merged (tex_patch as is).
 Next: fix (xc1de-feature). Merge origin/main into feature/upstream-icons (from dev) with a real merge commit (history stays
 mergeable with upstream). Resolve: upstream's prompt code goes where dev keeps the equivalent (find dev's prompt/glyph code first;
 a new features/prompts.cpp module if there is none, registered like the other modules in boot.cpp); keep dev's structure, take
@@ -54,14 +56,19 @@ menus and prompts, confirm button follows [prompts] confirm.
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+No automated check: it needs the game window. Smoke `agent-run.ps1 -Seconds 60 -UserIni`: PASS, errors 0, run F:\Games\XB\work\sandbox\upstream-icons\runs\20261214-004112; nxrt.log shows `xc1de.prompts: active prompt style -> Xbox`, `tracked/patched icon_button.wilay (tex 2222/2256 ...) -> Xbox`. build-dll ok, check.ps1 ok. Before the merge those lines cannot appear.
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+None.
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
+1. Xbox/PlayStation pad: menus and prompts show Xbox/PlayStation glyphs; F1 > Controller style Switch puts the Switch ones back.
+2. Pad bottom button confirms by default; F1 "Confirm button" East gives the Switch layout.
 1.
 
 ## History
 - 2026-12-14 00:38: new
 - 2026-12-14 00:38: status triaged -> in-progress; branch  -> feature/upstream-icons
+- 2026-12-14 00:42: status in-progress -> fix-ready
