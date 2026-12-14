@@ -997,10 +997,10 @@ inline constexpr nxrt::play::GameOption kGfxOptions[] = {
      "themselves. Applies live.",
      kOffValues, kOffZh, kOffEn, 2, true},
     {"xc1_grass_distance", "xc1de", "grass_distance", "草地距离", "Grass distance",
-     "草、花与散落小石块在离镜头更远处仍会生成。差别在中远距离的稀疏草丛，近处的草不变；4 倍最明显。越高越费 GPU，草多的地方尤甚。"
+     "草、花与散落小石块延伸到离镜头更远处：身边茂密的高草范围更大，远处的稀疏草丛也延伸得更远；4 倍最明显。越高越费 GPU，草多的地方尤甚。"
      "实时生效：移动或转动镜头后，草会铺到新的距离。",
-     "Grass tufts, flowers and small scattered rocks are placed further from the camera. The difference is in the sparse tufts in "
-     "the middle distance; the grass near you stays the same, and 4x shows it most. Higher costs GPU time, most in grassy areas. "
+     "Grass, flowers and small scattered rocks reach further from the camera: the dense, tall grass around you extends further "
+     "out and the sparse tufts reach further into the distance; 4x shows it most. Higher costs GPU time, most in grassy areas. "
      "Applies live: move or turn the camera and the grass fills out to the new distance.",
      kDistValues, kDistZh, kDistEn, 7, true},
     {"xc1_cloud_shadows", "xc1de", "cloud_shadows", "云影", "Cloud shadows", "地面上移动的云影。重启后生效。",
@@ -1017,7 +1017,7 @@ inline constexpr bool kGfxVerified[] = {
     true,    // bloom (user verified 2026-12-13)
     false,   // god_rays
     false,   // post_aa
-    false,   // grass_distance (issue 0032: the user has not seen it work yet)
+    true,    // grass_distance (user verified 2026-12-13, issues 0032/0037)
     false,   // cloud_shadows
 };
 static_assert(sizeof kGfxVerified / sizeof kGfxVerified[0] == sizeof kGfxOptions / sizeof kGfxOptions[0], "one flag per option");
