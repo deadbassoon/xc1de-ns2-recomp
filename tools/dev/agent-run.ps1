@@ -20,7 +20,8 @@
   powershell -File tools\dev\agent-run.ps1 -Script tests\tt\title.tt -Save title-fixture -Seconds 300
 
 .NOTES
-  Sound is muted ([audio] volume = 0) unless -Sound is given.
+  The sandbox nxrt.ini is empty (built-in defaults) unless -UserIni; summary.json records ini / ini_keys and a baseline
+  run with any key in its ini FAILs. Sound is muted ([audio] volume = 0) unless -Sound is given.
   Verdict: FAIL on a crash, freeze, fatal or device-lost report, or no presented frames; otherwise PASS (errors in
   the log are counted and listed, not judged: compare with a baseline run). With -Script the testtools verdict
   (result.json) decides.
@@ -38,7 +39,8 @@ param(
     [switch]$DebugMode,
     [string]$Install = '',
     [string]$Exe = '',
-    [switch]$Sound
+    [switch]$Sound,
+    [switch]$UserIni
 )
 . "$PSScriptRoot\common.ps1"
 
@@ -104,7 +106,10 @@ try {
     Copy-Item -LiteralPath $dll -Destination (Join-Path $box 'xc1de_rt.dll') -Force
     $map = Join-Path $Build 'xc1de_rt.map'
     if (Test-Path -LiteralPath $map) { Copy-Item -LiteralPath $map -Destination (Join-Path $box 'xc1de_rt.map') -Force }
-    Copy-Item -LiteralPath (Join-Path $Install 'nxrt.ini') -Destination (Join-Path $box 'nxrt.ini') -Force
+    # The sandbox ini is empty (every key at its built-in default; paths and the run's switches come from the environment
+    # and -Set), so a run does not depend on what the user has tuned. -UserIni copies the install's nxrt.ini instead.
+    if ($UserIni) { Copy-Item -LiteralPath (Join-Path $Install 'nxrt.ini') -Destination (Join-Path $box 'nxrt.ini') -Force }
+    else { Set-Content -LiteralPath (Join-Path $box 'nxrt.ini') -Value '; agent-run baseline: built-in defaults (-UserIni inherits the install nxrt.ini)' -Encoding ascii }
     # -Unset sec.key,...: drop those keys from the sandbox copy of nxrt.ini (the install's is never written), to run with a key's built-in default
     if ($Unset.Count) {
         $drop = @(); foreach ($u in $Unset) { $drop += ($u -split ',') | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ } }
@@ -238,7 +243,10 @@ $test = $null
 $resultJson = Join-Path $run 'test\result.json'
 if (Test-Path -LiteralPath $resultJson) { $test = Get-Content -LiteralPath $resultJson -Raw | ConvertFrom-Json }
 
+$iniKeys = @(Get-Content -LiteralPath (Join-Path $box 'nxrt.ini') | Where-Object { $_.Trim() -match '^[^;#\[=][^=]*=' }).Count
+$iniMode = 'baseline'; if ($UserIni) { $iniMode = 'user' }
 $verdict = 'PASS'; $why = @()
+if (-not $UserIni -and $iniKeys -gt 0) { $verdict = 'FAIL'; $why += "baseline run has $iniKeys keys in its nxrt.ini (the user's ini leaked in)" }
 if ($reports.Count) { $verdict = 'FAIL'; $why += "reports: $($reports -join ', ')" }
 if ($frames -eq 0) { $verdict = 'FAIL'; $why += 'no presented frames (no hitch summary in the log)' }
 if (-not $stopped -and -not $Script) { $verdict = 'FAIL'; $why += "the game exited by itself after less than $Seconds s (code $code)" }
@@ -251,7 +259,7 @@ $summary = [ordered]@{
     seconds = $Seconds; stopped_by_script = $stopped; exit_code = $code; frames = $frames
     last_hitch = ($hitch | Select-Object -Last 2); errors = $errors.Count; warnings = $warnCount
     top_errors = @($distinctErr | ForEach-Object { "$($_.Count)x $($_.Name)" }); missing_shader_files = $missing
-    reports = $reports; run_dir = $run; log = $log; sets = $sets
+    ini = $iniMode; ini_keys = $iniKeys; reports = $reports; run_dir = $run; log = $log; sets = $sets
 }
 $summary | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $run 'summary.json') -Encoding utf8
 Write-Host ''
