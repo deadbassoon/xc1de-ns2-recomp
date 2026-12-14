@@ -1,0 +1,11 @@
+# Fixture check (issue 0048): opens the title's Load Game list and shots it, to count the entries of a composed fixture.
+#   powershell -File tools\dev\agent-run.ps1 -Save compose-2slots -Script tests\tt\fixture_list.tt -Seconds 130 -Wait 1800
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+@shot load_list
+@sleep 2000
+@pass
