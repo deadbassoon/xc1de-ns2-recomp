@@ -224,6 +224,19 @@ Not the cell pool, the radius-40 cell switch or a per-model LOD (finding 5).
   -> 4.8 / 9.6 / 9.2 / 11.4 (the dense carpet reaches further); near bands y 1400..1520: 18.9..17.9 -> 15.6..16.5 (near grass a little
   shorter at x4: finding 11, out of scope, see the plan).
 
+**Review round 2 (xc1de-feature), one rule:** a dense group is converted only when the factor can actually be applied, and a
+converted group always has its radius written by us.
+- `foliage_dense` converts when grass_dense(want) > 1 and `xc1de_fx_arena::can_enlarge()` (new: armed and the whole block pool reserved,
+  the fixed parts of fx_arena rule 5); otherwise "console (the enlarged effect arena cannot come: grass stays at the console's)". A held
+  load (arena only late) still converts.
+- `foliage_record` now always calls `foliage_write`, also at f = 1: a converted group gets grass_dense_radius(f) (50 while held; before,
+  the raw data radius 10 stayed, which fn 0x6a3ba0 reads on 10-unit cells). If want drops back to 1 before the arena arrives, the chunk
+  stays at factor 1 with radius 50 on 10-unit cells at the doubled level = the console's ring.
+- Bias re-level independent of the factor: `grass_relevel_due` (converted group, bias >= 0, bias != bias0) makes `grass_apply` write a
+  chunk whose factor is unchanged; the watcher posts a pass when grass_level_bias() changes. Live line: ", N dense group(s) re-levelled
+  for bias A -> B". Still not exercised (the bias is 0 from 6 s on in every run).
+- Load line: `...; dense ring: ...; setting xW[, held (the console's until the enlarged effect arena is in place)]` (f stays first).
+
 **Proposed (reopened, for xc1de-feature), data only, no re-lift.** In gfx_ns2.cpp section 3 (`foliage_layout` / `foliage_write`):
 0. First step, a probe (debug key, extend `[xc1de] grass_probe`, gfx_ns2.cpp ~1640): sum the free list's sizes ([node+0x1c], walking
    +0x28 from [X+0x120]) and log min/max free **bytes** per second, plus the count of walks that ended on an empty pool if it can be
@@ -305,11 +318,27 @@ Proposed for the reopened fix (the first round's check stays):
 - Look (reported): `flat` shot x1 vs x4 from ring_0037.tt (commit it as tests/tt/ring_grass.tt): the tall dense carpet reaches past the
   x1 edge (bands y 1160..1280 of finding 11 rise, the near bands do not fall below x1's by more than the wind noise).
 - Perf: walking runs x1 / x4 / top factor, with `-Set gfx.shadow_scale=4` (the user's setting), one each.
+Review round 2: `tests/tt/field_0037_boot_check.py` reads every load line (written factor, setting, held); a held load with a dense
+group (forced by the debug key `[xc1de] grass_hold_s = 120` in field_0037_boot.tt) must say radius 50, the probe must read 50 in the
+chunk (radii now read from guest memory, not the record) while it is at x1, and the live raise after the hold must move it 50 -> 75;
+no load with the setting > 1 may keep a dense group. `field_0032_check.py` flags "dense ring: console (" on any load with factor > 1.
+- Before (fix not in, test infra in, 174d169): `F:\Games\XB\work\sandbox\grass-ring-2\runs\20261214-134812`: agent-run PASS (errors 0),
+  field_0037_boot FAIL: "ma0101/bin held: probe read dense radius ['10'] in the chunk, want 50", "live raise ... (10, 75), want 50 -> 75".
+- After (f739057): `...\runs\20261214-135437`: agent-run PASS (errors 0), field_0037_boot PASS (held ma0101 at 100.6 s: radius 50, probe 50,
+  raise 50 -> 75 at 124 s; bias -1 -> 0, constant). Settings both: xc1de.fps=120, grass_distance=4, grass_probe=1, grass_hold_s=120 (-Set),
+  debug.enabled (agent-run -DebugMode); rest tests/ini/reference.ini.
+- field_0032 (f739057): `...\runs\20261214-141506`: agent-run PASS (errors 0), field_0032 PASS (load 75 / 1 group, live 75 -> 50, 50 -> 75,
+  materials 6/6/6, arena 8192 KiB, no overflow). Settings: xc1de.fps=120 (-Set), grass_distance unset (script @config).
+- fx_arena_kb = 0 (f739057): `...\runs\20261214-141837`: agent-run PASS (errors 0); ma0101 loads "x1: 0 of 4 grid radius(es) ...; dense ring:
+  console (the enlarged effect arena cannot come ...); setting x4, held", no live write at all. Settings: xc1de.fps=120, grass_distance=4,
+  grass_probe=1, fx_arena_kb=0 (-Set), -DebugMode.
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+- Review round 2: debug key `[xc1de] grass_hold_s` (kDebugKeys, key-docs.tsv, MODIFICATIONS.md): holds grass for N s as if the enlarged
+  arena were late. Kept (promoted): field_0037_boot.tt needs it to reach the held path. grass_probe's radii are now read from the chunk.
 - Reopened round (xc1de-feature): `[xc1de] grass_probe` (existing debug key) now also logs the cell pool's free KiB (sum of [node+0x1c]) and
   the smallest largest free node per second. Kept (promoted: key-docs.tsv text updated): it is how the dense factor cap was chosen and how
   a larger one would be checked. No other probe.
@@ -386,3 +415,6 @@ golden compare), with both run results; or why it cannot be automated + its entr
   a held load logs "x1:" and the x4 regex skips it; log want and f on the load line, check the held chunk's dense line and radius,
   with a real held load (forced by a debug key if needed). (5) field_0032_check.py:74: the kept-dense check matches text never
   logged and misses x1.5; match "dense ring: console (" on any load whose factor > 1.
+- 2026-12-14 (xc1de-feature, review round 2): all five findings fixed (Fix "Review round 2"); before FAIL 20261214-134812, after PASS
+  20261214-135437; field_0032 PASS 20261214-141506; fx_arena_kb=0 run 20261214-141837 shows no conversion. build-dll ok, check.ps1 ok.
+- 2026-12-14 14:22: status fix-ready -> fix-ready
