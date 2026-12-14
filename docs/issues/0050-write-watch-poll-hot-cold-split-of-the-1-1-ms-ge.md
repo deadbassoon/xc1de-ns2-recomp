@@ -152,7 +152,7 @@ Unit tests for the page-set rules plus the poll time before/after and the render
   PASS, 0 errors: poll **0.39-0.44 ms** (per region poll 12.3-13.6 calls over 1.1-1.2 MiB; cold 15.2-17.1k pages; 30-63 cold
   writes and 37-86 pages made cold per 10 s while turning). The builder saves ~1.6 ms. **But the frame is worse**: 112.1-115.3
   fps, 1% low 66.3-78.4, guestWait 1.2-1.6 ms; standing before the turn also worse. Same signature as 0047's `hcfff` run (a
-  faster builder alone); filed as **issue 0052**. Not judged as this feature's fault yet, but it is what a player would get.
+  faster builder alone); filed as **issue 0055**. Not judged as this feature's fault yet, but it is what a player would get.
 - Not run yet: the rendering guards (save_pictures_0011, film_0027 + film_slots.py at present_ahead=1 render_scale=3,
   event_theater_0026 at max multipliers), the 20-minute soak.
 
@@ -173,8 +173,8 @@ Unit tests for the page-set rules plus the poll time before/after and the render
 ## History
 - 2026-12-14 (xc1de-feature): design written and committed (0b085a8), then implemented behind `[memory] ww_hot_cold` (e32f084):
   unit tests and check green, 3 perf_rotate runs. The split works (poll 2.04 -> 0.40 ms, no errors, no unclaimed faults) but
-  frames at the cap get worse with it (issue 0052); poll is above the 0.15 ms goal (pinned imported pages and the 1-word gap
-  coalescing leave ~160 calls a capture). Left at in-progress; key stays default off. Next, for whoever continues: (1) 0052
+  frames at the cap get worse with it (issue 0055); poll is above the 0.15 ms goal (pinned imported pages and the 1-word gap
+  coalescing leave ~160 calls a capture). Left at in-progress; key stays default off. Next, for whoever continues: (1) 0055
   first (why a faster builder loses frames), then rerun key on/off; (2) for the remaining 0.4 ms: coalesce watched words across
   wider gaps (a call costs ~2 us, a span page far less), or skip regions with no watched page; (3) then the rendering guards and
   the soak with the key on.
