@@ -41,7 +41,7 @@ last shot is never written.
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
-The  step already waited 3 frames after a @shot (tt_runner.cpp), but the end-of-script path (`script finished`, tt_runner.cpp ~219) did not: end_run ran on the frame thread in the same frame as the shot request, and its wait_screenshot_writes (vk_renderer.cpp:100, up to 15 s) blocked the render path that would take the capture on the next frame: watchdog FREEZE, no PNG. (c) the late nxrt.log was the same wait: the log was flushed only in default_exit, after it.
+The @pass step already waited 3 frames after a @shot (tt_runner.cpp), but the end-of-script path (`script finished`, tt_runner.cpp ~219) did not: end_run ran on the frame thread in the same frame as the shot request, and its wait_screenshot_writes (vk_renderer.cpp:100, up to 15 s) blocked the render path that would take the capture on the next frame: watchdog FREEZE, no PNG. (c) the late nxrt.log was the same wait: the log was flushed only in default_exit, after it.
 
 ## Fix
 Fix: end-of-script waits 3 frames after the last @shot like @pass (tt_runner.cpp); end_run calls log_flush() before the shot wait (tt_core.cpp). (b) agent-run takes the topic from the calling worktree's branch, not the build-info of -Build. (d) `-Wait <s>` (default 0): waits for the lock and for a running sandbox game, says so once; a game outside work\sandbox is refused at once. (a)-(c) of the brief below as found:
