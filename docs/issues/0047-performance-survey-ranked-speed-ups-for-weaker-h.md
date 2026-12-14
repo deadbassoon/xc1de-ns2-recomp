@@ -160,6 +160,50 @@ All shares below are of wall time in R2's window t160 (`r2.folded`, 4970 samples
 - `play::busy_pump` (`gfx/play/play.cpp:82`) 4.2 % of main's wall time (0.36 ms/frame): `keyboard_service()` reads
   `SDL_GetTicks` (3.5 % inclusive) before every SVC, and a spinning main makes many SVCs.
 
+**Leg 2 runs** [measured] All: DLL dev@55194a0 clean, reference ini, fixture film-0027, `tests/tt/perf_rotate.tt`, sandbox
+`work\sandbox\perf-survey\runs\<stamp>`, PASS, place checked by the `mpfmap/ma0101` load and the script marks. Settings off default
+besides the reference ini: `debug.enabled=1`, `prof.sample_hz=500`, `prof.sample_window_s=10`, `prof.sample_out=<tag>.folded`,
+`nvn.replay_stats=600`, `xc1de.fps` as listed (all -Set). Pinned runs: `sched.host_cpus=<mask>` (-Set) and the process affinity
+set to the same mask by a scratch watcher 0.06-0.2 s after the process started (read back; the runtime logged
+`host_cpus ff: using processors ff of ff`). Masks on the 7900X3D: processors 0-11 are the six V-cache cores (one CCD, 96 MB L3),
+12-23 the six frequency cores (32 MB L3). `ff` = 4 cores with SMT, `55` = 4 cores without, `fff` = 6 cores with SMT, `f` = 2 with.
+Other agents' games ran between these runs, never during one (the machine-wide lock); their builds may have. Today's scene has
+1800-1880 draws/frame in the measured turns; R2 had 1640-1730, so compare R2 per draw, not per frame.
+
+| run (stamp) | variant | fps, measured windows | 1% low | replay ms (us/draw) | builder: other / rec / submit (poll) ms | present wait ms |
+|---|---|---|---|---|---|---|
+| R2 123140 | unpinned, 120 | 115.8 / 115.9 | 90.8 / 93.9 | 6.1-6.2 (3.7) | 5.0 / 7.3 / 1.19 (1.10) | 2.2 |
+| o3 132316 | unpinned, 120, `-O3` exe | 115.7 / 114.5 | 90.1 / 80.6 | 6.2-6.8 (3.5) | 5.1-5.4 / 7.6-7.8 / 1.19 (1.09) | 1.9-2.1 |
+| p6c12t 131631 | `fff`, 120 | 115.8 / 115.9 | 94.9 / 98.7 | 4.95-5.14 (2.75) | 3.1-3.3 / 4.5 / 0.78 (0.73) | 4.3-4.6 |
+| p4c8t 130509 | `ff`, 120 | 116.0 / 115.9 | 97.1 / 94.7 | 5.8-6.2 (3.3) | 3.8-3.9 / 5.1 / 0.93 (0.88) | 3.2 |
+| p4c4t 133042 | `55`, 120 | 116.0 / 116.0 | 93.5 / 95.6 | 4.94-5.04 (2.7) | 3.6 / 4.35 / 0.78 (0.73) | 4.1-4.2 |
+| p4c8t60 132645 | `ff`, 60 | 60.0 x4 | 53.7-55.5 (worst 19-20 ms) | 6.2-6.8 | 5.4 rec / 0.81 (0.75) | idle 5-7 |
+| exp1 133411 | unpinned, 120, `nvn.push_uniforms=1`, `nvn.ubo_only_rebind=1`, `nvn.mirror_valid_s=5` | 114.9 / 115.7 | 85.7 / 93.5 | 5.8-6.15 (3.25) | 4.9-5.0 / 7.4-7.5 / 0.90 (0.83) | 2.6-2.8 |
+| u240 133744 | unpinned, `xc1de.fps=240` | 111.1 / 112.2 | 66.9 / 67.1 | 6.3-6.4 (3.4) | 4.9 / 7.7 / 1.24 (1.15) | 2.4-2.5 |
+
+- **Core count is not the limit on this CPU class**: four V-cache cores, with or without SMT, hold 116 fps with the same lows as
+  all 24 processors, and 60 fps on 4 cores has the same 1% low (54-55) as earlier unpinned 60 fps runs (53-56, sandboxes
+  `measure`, `next`). The sampler sees 1.8-2.6 busy cores of registered threads. What a weaker CPU lacks is **single-thread
+  speed** on two chains: the render thread's replay and the frame builder (guest-83). No pinned run made either the limit at
+  120: both still wait in present. The stand-in cannot slow a core down: the estimates above (0.6x speed -> ~84 fps) are arithmetic.
+- **Confining the game to the V-cache CCD is the largest gain measured in this survey** (this PC and other two-CCD X3D parts
+  only): replay 6.2-6.8 -> 5.0 ms (-20 to -25 % per draw), the builder's own work 5.0 -> 3.1-3.6 ms and `rec` 7.3 -> 4.4 ms,
+  the write-watch poll 1.10 -> 0.73 ms; present wait (slack) doubles from 2.2 to 4.1-4.6 ms. Unpinned the runtime puts the six
+  console cores on processors 12,10,8,6,4,2 (`sched: console cores ... mask 1554`: one of them a frequency core) and leaves
+  every other thread, the render thread included, to Windows on all 22. Not separated yet: how much comes from `sched.host_cpus`
+  alone (guest threads) and how much from the process affinity (render thread, driver threads): run `hcfff` below.
+- `ff` (4 cores, SMT) is slower on the render thread than `55` (5.8-6.2 vs 5.0 ms): with `ff` the console cores' ideal
+  processors are 7,6,5,4,3,2, three SMT pairs, so the render thread shares physical cores with guest threads, main's job
+  polling among them [guess for the cause; the 1 ms is measured].
+- **`-O3`: no gain** (builder 5.1-5.4 vs 5.0 ms, guest busy cores 2.90 vs 2.82, fps and lows equal or worse). Dropped, like
+  `-O2 -march=native` before it. The lifted code's profile is flat; the compiler level is exhausted.
+- **Existing keys, exp1**: `push_uniforms` + `ubo_only_rebind` cut the descriptor zone from 0.89 to 0.70 us/draw (alloc+update
+  0.30 -> 0.13; 153 draws/frame take the uniform-only path): **-0.35 ms/frame on the render thread** at no code cost; no
+  pipeline compiles in the warm-up turn, 0 errors. Picture not compared. `mirror_valid_s=5` did nothing for the poll: the valid
+  set stayed 46 MiB (it is the working set, all in use), poll 0.83 ms (inside the unpinned spread 0.83-1.15).
+- `xc1de.fps=240` does not uncap: presents stay at 111-115/s with both threads waiting in present, and the 1% low drops to
+  67. The ~116/s ceiling is presentation, so no run here can show a gain as fps; gains are stated as ms of the two chains.
+
 ## Root cause
 Not a defect: a survey.
 
