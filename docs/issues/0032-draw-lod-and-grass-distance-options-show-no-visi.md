@@ -191,7 +191,7 @@ found changed; ma0000 not written after Colony 9 loaded; every live write on the
 - 0026 at grass x4 (`event_theater_0026.tt -DebugMode -Seconds 420 -Set xc1de.fps=120,xc1de.fx_arena_probe=1,xc1de.grass_distance=4,xc1de.grass_trace=1`):
   `...\runs\20261213-200640` PASS, 0 errors, no `fx arena overflow/full`; ma0000 -> ma1401 -> ma0101 -> ma0000, each old record
   dropped by stream-out on guest-83 before the next map bound.
-- Smoke 60 s, no -Set (the sandbox ini has grass_distance 4): `...\\runs\\20261213-201330` PASS, 0 errors, 116 fps steady.
+- Smoke 60 s, no -Set (the sandbox ini has grass_distance 4): `...\runs\20261213-201330` PASS, 0 errors, 116 fps steady.
 
 Earlier (watcher design):
 `tests/tt/field_0032.tt` + `tests/tt/field_0032_check.py <run dir>`: loads fixture film-0027 slot 2 (Colony 9 outskirts), x1 at
