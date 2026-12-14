@@ -205,35 +205,11 @@ static const nxrt::play::GameDefaultChange kXc1deChanges[] = {
     {13, "display", "anisotropy", "0", "16"},
 };
 
-// SDL3: the pad state (and newly plugged pads) only move when its event queue is pumped, which nothing does for this
-// game; the live source pumps it below. No SDL header here, only the two calls that are needed.
-extern "C" void SDL_UpdateGamepads(void);
-
-// Nothing pumps SDL's queue for this game, so window and pad events would pile up forever. Pump it from the input
-// source on a 5 ms rhythm: it keeps the pad state fresh, opens pads that were plugged in, and makes the close button and
-// Alt+F4 work. XC1DE_NO_SDL_PUMP=1 leaves it alone (then only the keyboard is live).
-void pump_platform_events(bool any_pad) {
-    static const bool off = std::getenv("XC1DE_NO_SDL_PUMP") != nullptr;
-    if (off) return;
-    static std::chrono::steady_clock::time_point next{};
-    const auto now = std::chrono::steady_clock::now();
-    if (now < next) return;
-    next = now + (any_pad ? std::chrono::milliseconds(5) : std::chrono::milliseconds(500));   // discovery can be slow
-    nxrt::platform::pump_events(false, 0);
-    if (nxrt::platform::quit_requested()) {
-        NXLOG_I("input", "window close requested: exiting");
-        nxrt::log_flush();
-        std::_Exit(0);
-    }
-}
-
 // ---- live input: keyboard and the first gamepad ---------------------------------------------------------------
-// The base runtime puts its real input into the hid service from play mode, and play mode pumps the SDL queue on the
-// game's main thread - a site XC1DE never declares ("the game lists no frame-step sites", docs/FORK-PLAN). So the SDL
-// queue is never pumped and its input source never updates: the window shows a game that ignores the keyboard.
 // The hid service samples an InputSource every 5 ms from its own thread, so this source reads the state itself:
 //   keyboard  Win32 GetAsyncKeyState (thread safe, needs no SDL; only while the window has the focus)
-//   gamepad   platform::gamepad_poll (SDL's cached pad state, refreshed here with SDL_UpdateGamepads)
+//   gamepad   platform::gamepad_poll (SDL's cached pad state; play mode pumps SDL's event queue on the window-owning
+//             main thread, see the gamepad comment in LiveInput::live)
 // XC1DE_PRESS presses stay on top of it, so a scripted run and a human can drive one process. XC1DE_NO_INPUT=1 turns the
 // live part off (a scripted run that must not see the keyboard).
 void route_record(const nxrt::hid::InputSnapshot &s);   // XC1DE_ROUTE_OUT (see "replay routes" below)
@@ -256,8 +232,8 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
     if (off) return;
     int kx = 0, ky = 0, klx = 0, kly = 0;       // keyboard sticks (full deflection)
     uint64_t kb = 0;
-    // Keys belong to the window that has the focus. SDL's own focus flag never changes here (nothing pumps its event
-    // queue), so ask Win32 for the foreground window: the same answer without needing an event pump.
+    // Keys belong to the window that has the focus: ask Win32 for the foreground window, which is thread safe from the
+    // hid sampling thread (SDL's focus flag is only current on the thread that pumps its queue).
     const HWND own = static_cast<HWND>(nxrt::platform::native_hwnd());
     const HWND fg = ::GetForegroundWindow();
     const bool focused = own && fg == own;
