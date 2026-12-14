@@ -1,0 +1,59 @@
+---
+id: 0045
+title: DLSS dump PNG encode on the render thread trips the watchdog at 4K
+type: bug
+status: triaged
+severity: S4
+area: tooling
+found_in: dev@ec43153
+branch:
+plan:
+reports: []
+soak:
+---
+
+<!--
+type:     bug | feature | chore
+status:   new | triaged | in-progress | fix-ready | verifying | resolved | wontfix | duplicate | cant-repro | reopened
+severity: S1 crash, softlock or save risk | S2 wrong in normal play | S3 minor | S4 polish
+area:     gfx | fps | ui | input | audio | media | load | launcher | setup | tooling | runtime
+found_in: the commit in F:\Games\XB\INSTALLED.txt when it was seen
+reports:  F:\Games\XB\work\reports\<stamp> folders (evidence stays there, never committed: it is game content)
+soak:     intermittent issues only: how long without a recurrence before it can be resolved ("3 sessions", "2 h")
+The lifecycle and the definition of done: docs/ISSUES.md.
+-->
+
+## Summary
+Found by issue 0024's investigation (run F:\Games\XB\work\sandbox\far-birds\runs\20261214-013134, FAIL): a 4K
+DLSS dump pair (`[dlss] dump_max`, -DebugMode) encodes its PNGs on the render thread for more than 10 s, so the watchdog
+reports a freeze and agent-run fails the run. Workaround today: `-Set diag.watchdog_seconds=60` on dumping runs.
+Next: fix (small): hand the encode to a worker thread (as screenshots do; see issue 0034's wait_screenshot_writes), or
+pause the watchdog while a dump encodes. Find the dump writer with `rg -n dump_max third_party/fefw-recomp/runtime/src`.
+
+## Repro
+1.
+
+## Expected / Actual
+- Expected:
+- Actual:
+
+## Evidence
+
+## Root cause
+<!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+
+## Fix
+
+## Regression check
+<!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
+golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+
+## Diagnostics added
+<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+
+## Verify steps
+<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
+1.
+
+## History
+- 2026-12-14 01:57: new
