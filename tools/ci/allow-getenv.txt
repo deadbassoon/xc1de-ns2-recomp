@@ -17,7 +17,6 @@ xc1de/src/features/gfx_ns2.cpp|XC1DE_GFX_FADE_PROBE
 xc1de/src/features/gfx_ns2.cpp|XC1DE_GFX_POKE_FILE
 xc1de/src/features/input.cpp|XC1DE_MOUSE_DEBUG
 xc1de/src/features/input.cpp|XC1DE_NO_INPUT
-xc1de/src/features/input.cpp|XC1DE_NO_SDL_PUMP
 xc1de/src/features/input.cpp|XC1DE_NO_TOUCH
 xc1de/src/features/input.cpp|XC1DE_PAD_ALL
 xc1de/src/features/input.cpp|XC1DE_PAD_DEBUG
