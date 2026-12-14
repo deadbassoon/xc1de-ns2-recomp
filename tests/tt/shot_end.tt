@@ -1,0 +1,6 @@
+# Issue 0034: a script whose last step is @shot must end PASS with the shot written (before the fix: FREEZE, no shot).
+#   powershell -File tools\dev\agent-run.ps1 -Script tests\tt\shot_end.tt -Seconds 90
+# Check: summary.json verdict PASS and <run>\shots\last.png exists.
+@timeout 0
+@sleep 20000
+@shot last

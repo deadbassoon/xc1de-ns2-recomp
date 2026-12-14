@@ -217,6 +217,7 @@ void Runner::frame(uint64_t k, const GameState& s, bool valid, ::Ctx* c) {
             if (done_) return;
         }
         if (idx_ >= script_.steps.size()) {
+            if (shot_frame_ && k + 1 - shot_frame_ < 3) return;   // a script ending on @shot: let the capture frames present first (issue 0034)
             done_ = true;
             end_run(0, "pass", "script finished");
             return;
@@ -481,7 +482,7 @@ void Runner::frame(uint64_t k, const GameState& s, bool valid, ::Ctx* c) {
             case StepKind::Shot: {
                 std::string why;
                 if (!take_shot(st.text, &why) && require_shots()) { fail(st, "@shot " + st.text + ": " + why); return; }
-                shot_frame_ = k;
+                shot_frame_ = k + 1;   // frame + 1: 0 means no shot (a shot on frame 0 counts)
                 advance();
                 continue;
             }
@@ -513,7 +514,7 @@ void Runner::frame(uint64_t k, const GameState& s, bool valid, ::Ctx* c) {
             }
             case StepKind::Timeout: default_timeout_ = st.count; advance(); continue;
             case StepKind::Pass:
-                if (shot_frame_ && k - shot_frame_ < 3) return;   // the shot is taken at the end of a later frame on the thread that ends the run
+                if (shot_frame_ && k + 1 - shot_frame_ < 3) return;   // the shot is taken at the end of a later frame on the thread that ends the run
                 done_ = true; end_run(0, "pass", "@pass at " + script_.path + ":" + std::to_string(st.line)); return;
             case StepKind::Fail: fail(st, st.text.empty() ? "@fail" : st.text); return;
             case StepKind::Key:
