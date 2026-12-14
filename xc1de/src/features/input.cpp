@@ -373,7 +373,7 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
             acc_y *= 0.55;
         }
     }
-    xc1de_debug_keys::poll(focused);   // F4, F9 / Ctrl+F11, F12 (debug_keys.cpp)
+    xc1de_debug_keys::poll(focused);   // F9 / Ctrl+F11, F12 (debug_keys.cpp)
     // mouse -> touch (HANDOVER 86.14): the 3.0.0 guest ignores the pad's button bits, so the menu can still be driven by clicking
     // it. Left button down = one finger at the pointer, scaled from the window's client area to the 1280x720 touch screen.
     // XC1DE_NO_TOUCH=1 turns it off.
@@ -549,21 +549,9 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
     }
     const uint64_t b_all = kb | pb;
     const int sx = kx ? kx : px, sy = ky ? ky : py, rx = klx ? klx : prx, ry = kly ? kly : pry;
-    // Gamepad chord for the destination picker (conflict-free with the field controls and Minus+Plus F1 menu):
-    //   ZL + R3 = open/close the picker (F4)
-    static uint64_t nav_pad_prev = 0;
-    static uint64_t nav_pad_mask = 0;
-    {
-        const uint64_t chord_f4 = btn(kBtnZL) | btn(kBtnStickR);
-        const uint64_t fresh_pb = pb & ~nav_pad_prev;
-        if ((pb & chord_f4) == chord_f4 && (fresh_pb & chord_f4)) {
-            nxrt::play::toggle_picker();
-            nav_pad_mask |= chord_f4;
-        }
-        nav_pad_mask &= pb;
-        nav_pad_prev = pb;
-    }
-    const uint64_t menu_mask = nxrt::play::note_external_pad(b_all, sx, sy, rx, ry) | nav_pad_mask;
+    // No destination picker hotkey (F4 / ZL+R3, issue 0025): XC1 DE registers no picker callbacks, so the runtime's
+    // picker would open empty; ZL+R3 reaches the game.
+    const uint64_t menu_mask = nxrt::play::note_external_pad(b_all, sx, sy, rx, ry);
     if (menu_blocked) return;
     const uint64_t b = b_all & ~menu_mask;
     if (!b && !sx && !sy && !rx && !ry) return;
