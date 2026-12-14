@@ -1,0 +1,17 @@
+# Fixture layout check (issue 0048): loads slot 1 of a single-slot fixture (tools\dev\fixture.ps1 capture) through the title's
+# Load Game menu, the same presses as perf_rotate.tt. The check is the log: the fixture's map loads (area load line) and the
+# shot `loaded` shows the scene. Any fixture with a bfsgame00 slot works.
+#   powershell -File tools\dev\agent-run.ps1 -Save <fixture> -Script tests\tt\fixture_slot1.tt -Seconds 150
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 40000
+@shot loaded
+@sleep 2000
+@pass
