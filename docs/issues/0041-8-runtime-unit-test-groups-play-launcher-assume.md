@@ -88,3 +88,7 @@ None (temporary debug prints removed).
 - 2026-12-14 02:25: status triaged -> in-progress; branch  -> feature/unit-vocab
 - 2026-12-14: fix-ready (xc1de-feature). Candidate for 0028 upstream set: test_framework/test_main hook + play_test_game.h; the expectation updates are fork-specific.
 - 2026-12-14 02:52: status in-progress -> fix-ready
+- 2026-12-14 (main session): review (dev...feature/unit-vocab), four findings, all test-only; next leg fresh (the first leg passed ~100 turns). Decisions:
+  1. test_play_ui.cpp ~305 gamepad nav: do not lean on the tab left by earlier cases (draw_settings_page keeps a static Page). Put the page on a known tab first (click category 0 / L1 until Display), then the exact R1 count the comment names. Must pass both in the group and alone (`nxrt_gfx_tests play_ui.gamepad_dpad_nav_stays_in_rows_pane`): run both.
+  2. test_play_ui.cpp ~402 draw_all_tabs / click_category_tab: confirm each click opened the tab (active tab id, or a tab-specific widget) and return false (CHECK) when not, also when the window is not found.
+  3. test_play_pad_live.cpp ~313: set the device filter through SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT) (not _putenv_s, which SDL may never see once it started), and reset it when the group ends. Make sure the PadKind probe pads (054C:0CE6, 045E:02EA) stay visible: virtual joysticks may be exempt; if not, add their ids. Prove it with `nxrt_gfx_tests --all` (SDL started by earlier groups) as well as ctest.
