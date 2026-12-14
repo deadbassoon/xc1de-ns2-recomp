@@ -105,6 +105,7 @@ void rest_offset() {   // measured from the calibrated rest: a worn stick restin
     Sample p[2] = {pad(1, kXbox), pad(2, kPS)};
     const int rest[6] = {10000, 0, 0, 0, 0, 0};
     p[0].axes[0] = 10000;
+    update(st, p, 2, rest);   // first poll: arms the pads (a first sample is never a press)
     press(p[1], kSouth);
     CHECK(update(st, p, 2, rest).icon_kind == kPS);
     p[1] = pad(2, kPS);
@@ -117,6 +118,7 @@ void rest_offset() {   // measured from the calibrated rest: a worn stick restin
 void last_active_leaves() {   // the last-active pad leaves the list: back to the fallback; no pads: none
     State st;
     Sample p[3] = {pad(9, kXbox, true), pad(1, kXbox), pad(2, kPS)};
+    update(st, p, 3, kRest);   // first poll arms the pads
     press(p[2], kNorth);
     CHECK(update(st, p, 3, kRest).icon_kind == kPS);
     CHECK(update(st, p, 2, kRest).icon_kind == kXbox);   // pad 2 gone: first non-synthetic = pad 1
@@ -127,12 +129,13 @@ void last_active_leaves() {   // the last-active pad leaves the list: back to th
     CHECK(update(st, r, 3, kRest).icon_kind == kPS);
     CHECK(update(st, r, 0, kRest).icon_kind == -1);
     CHECK(!st.has_last && st.last_kind == -1 && st.n == 0);
-    CHECK(update(st, p, 3, kRest).icon_kind == kPS);   // pads back: pad 2's north is still down, and to a fresh memory that is an edge
+    CHECK(update(st, p, 3, kRest).icon_kind == kXbox);   // pads back: pad 2's north is still down, but a first sample is never a press
 }
 
 void unpolled_keeps_last() {   // a pad whose poll fails this tick is still listed: it keeps being the last-active one
     State st;
     Sample p[2] = {pad(1, kXbox), pad(2, kPS)};
+    update(st, p, 2, kRest);   // first poll arms the pads
     press(p[1], kSouth);
     CHECK(update(st, p, 2, kRest).icon_kind == kPS);
     p[1].polled = false;
@@ -196,6 +199,21 @@ void latch_per_id() {   // the latch belongs to the pad (instance id): a re-atta
 
 }  // namespace
 
+void first_sample_bits_are_not_a_press() {   // a pad listed again under a new id with a bit always set does not take the icons
+    State st;
+    Sample p[2] = {pad(1, kPS), pad(2, kXbox, true)};
+    press(p[0], kSouth);
+    CHECK(update(st, p, 2, kRest).icon_kind == kPS);
+    p[0] = pad(1, kPS);
+    CHECK(update(st, p, 2, kRest).icon_kind == kPS);   // the PlayStation pad was pressed: it is last-active
+    Sample q[2] = {pad(1, kPS), pad(7, kXbox, true)};   // the synthetic pad re-listed under id 7, a raw bit stuck on
+    q[1].raw_buttons = 0x10;
+    CHECK(update(st, q, 2, kRest).icon_kind == kPS);
+    CHECK(update(st, q, 2, kRest).icon_kind == kPS);   // still no edge on later polls
+    q[1].raw_buttons = 0x30;                            // a real new bit: that is a press
+    CHECK(update(st, q, 2, kRest).icon_kind == kXbox);
+}
+
 int main() {
     fallback();
     follows_press_same_poll();
@@ -207,6 +225,7 @@ int main() {
     face_per_pad();
     latch_while_held();
     latch_per_id();
+    first_sample_bits_are_not_a_press();
     if (g_failed) {
         std::printf("%d check(s) failed\n", g_failed);
         return 1;

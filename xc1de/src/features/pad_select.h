@@ -78,8 +78,10 @@ inline Result update(State &st, const Sample *s, size_t n, const int rest[6]) {
             if (st.pads[j].id == p.id) { m = st.pads[j]; known = true; break; }
         m.id = p.id;
         if (!p.polled) { next[i] = m; continue; }
-        // Activity: a new button edge, or an axis crossing its threshold from below (a fresh pad's first sample only arms the axes).
-        bool active = ((p.buttons & ~m.prev_buttons) | (p.raw_buttons & ~m.prev_raw)) != 0;
+        // Activity: a new button edge, or an axis crossing its threshold from below. A fresh pad's first sample only arms its
+        // buttons and axes: a bit that is always set (a neutral hat bit, a synthetic pad) must not count as a press when a pad is
+        // listed again under a new instance id.
+        bool active = known && ((p.buttons & ~m.prev_buttons) | (p.raw_buttons & ~m.prev_raw)) != 0;
         for (int a = 0; a < 6; ++a) {
             const int on = a < 4 ? kStickOn : kTrigOn, off = a < 4 ? kStickOff : kTrigOff;
             const int d = std::abs(p.axes[a] - rest[a]);
