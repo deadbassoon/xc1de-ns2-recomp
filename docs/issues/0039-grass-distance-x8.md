@@ -44,13 +44,14 @@ gfx_ns2.cpp: setting clamp 1..8; new grass_grid_cap(f) = 300 * max(1, f/4) (x8: 
 
 ## Regression check
 tests/tt/grass_x8_check.py <run dir>: PASS when ma0101 loads at x8 with all radii raised and no arena overflow. Before (clamp to 4, the log says x4): run 20261213-235115 (settings xc1de.fps=120 (-Set), xc1de.grass_distance=4 (-Set), rest ini) exits 1. After: run 20261213-235417 (xc1de.grass_distance=8 (-Set)) exits 0, agent-run PASS, 18666 frames, 0 errors. Both: F:\Games\XB\work\sandbox\grass-x8\runs\. Script perf_rotate_grass.tt, save film-0027.
+PERF NUMBERS BELOW ARE NOT USABLE (coordinator, 2026-12-14: since 23:06 an OBS window capture attaches to every game window, ~70 ms present stalls, issue 0038 Evidence). Perf comparison x4 vs x8 is PENDING a clean re-measure with OBS closed (tests/tt/perf_rotate_grass.tt, one run per variant).
 Perf (reference.ini + fps=120, Colony 9 grass field turn): x4 measured turns 111.0 / 111.8 fps (1% low 57 / 33, warm-up 109); x8 98.1 / 102.0 fps (1% low 23-26, warm-up 101.8): about 8-10% lower mean, lows similar to the long hitches (~70 ms present stalls) seen in both. Single runs each. Not measured: x8 in Gaur Plain (r0 120 -> 600, 4x the cells of x4), Tephra Cave.
 
 ## Diagnostics added
 None (grass_probe pre-exists).
 
 ## Verify steps
-1. F1 > Grass distance: pick 8x (also 6x); look across a grass field (Colony 9 outskirts / Gaur Plain).
+1. F1 or the launcher > Grass distance: pick 8x (also 6x); look across a grass field (Colony 9 outskirts / Gaur Plain).
 2. Grass reaches visibly farther than 4x; frame rate drops only slightly; no crash. In big grass fields (Gaur Plain) check for slowdown and say so if it is bad.
 
 ## History
