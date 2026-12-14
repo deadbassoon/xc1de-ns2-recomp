@@ -96,9 +96,9 @@ VkPresentModeKHR to_vk(PresentMode m) {
 // ---- PNG helpers ------------------------------------------------------------------------------------------------------
 std::atomic<int> g_png_writes{0};   // screenshots requested and not yet written to disk
 
-// Waits (at most 15 s) for screenshot files still being written; called before the test runner exits.
+// Waits (at most 60 s) for screenshot files still being written; called before the test runner exits.
 void wait_screenshot_writes() {
-    for (int i = 0; i < 1500 && g_png_writes.load() > 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    for (int i = 0; i < 6000 && g_png_writes.load() > 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
 }
 
 bool save_png_rgba(const std::string& path, const uint8_t* rgba, uint32_t w, uint32_t h) {
