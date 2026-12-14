@@ -1,0 +1,40 @@
+# Issue 0037: the dense grass ring, same camera at a load-time grass factor. Loads save slot 2 of fixture film-0027 (Colony 9
+# outskirts by day), takes a still shot `flat` (the field towards the shore: the tall dense carpet ends at the ring), two camera
+# tilts, then perf_rotate's turns.
+#   powershell -File tools\dev\agent-run.ps1 -Save film-0027 -Script tests\tt\ring_grass.tt -Seconds 240 -Set xc1de.fps=120,xc1de.grass_distance=N
+# Compare `flat` at x1 and x4 (4K: edge density, mean |dx| over x 2100..3100 in 40-px bands, issue 0037 finding 11): the mid bands
+# (y 1160..1280) rise when the ring grows; the near bands (y 1400..1520) should not fall below x1's by more than the wind noise.
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press UP for 12
+@sleep 1500
+press A for 12
+@sleep 6000
+press A for 12
+@log ring: load confirmed
+@sleep 45000
+@shot flat
+@rate 60
+stick right 0 1 for 90
+@sleep 3000
+@shot tilt_a
+stick right 0 -1 for 180
+@sleep 3000
+@shot tilt_b
+stick right 0 1 for 90
+@sleep 2000
+@rate 0
+@log SCENE start rotate
+@log PERF_WARMUP
+stick right 1 0 for 1200
+@log PERF_MEASURE
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@log PERF_END
+@shot end
+@sleep 2000
+@pass
