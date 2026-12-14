@@ -366,7 +366,8 @@ inline std::vector<uint8_t> render_cell(uint32_t cell, const Art &art, int look,
     }
     return rgba;
 }
-inline Style resolve_style(const nxrt::play::LivePadConfig &pcfg) {
+// pad_kind: the nxrt::input::PadKind Auto follows, -1 for no pad.
+inline Style resolve_style(const nxrt::play::LivePadConfig &pcfg, int pad_kind) {
     switch (pcfg.prompt_style) {
         case 0: return kStyleSwitch;
         case 1: return kStyleXbox;
@@ -375,7 +376,7 @@ inline Style resolve_style(const nxrt::play::LivePadConfig &pcfg) {
         default: break;               // Auto (4)
     }
     // Auto: match the pad in use (PlayStation -> PlayStation, Switch -> Switch, Xbox/Other -> Xbox); no pad -> Switch.
-    switch (g_pad_kind.load(std::memory_order_relaxed)) {
+    switch (pad_kind) {
         case static_cast<int>(nxrt::input::PadKind::PlayStation): return kStylePlayStation;
         case static_cast<int>(nxrt::input::PadKind::Switch): return kStyleSwitch;
         case -1: break;
@@ -383,15 +384,19 @@ inline Style resolve_style(const nxrt::play::LivePadConfig &pcfg) {
     }
     return kStyleSwitch;
 }
+// The icons: Auto follows the pad features/input.cpp notes (the last-active one).
+inline Style resolve_style(const nxrt::play::LivePadConfig &pcfg) { return resolve_style(pcfg, g_pad_kind.load(std::memory_order_relaxed)); }
 
 // True when a Xbox / PlayStation pad confirms with its bottom button ([prompts] confirm = south): the pad's labels then match the game's
-// letters. The pad mapping in features/input.cpp and the icons below read this one answer. A Switch pad keeps the console's diamond.
-inline bool confirm_swap(const nxrt::play::LivePadConfig &pcfg) {
+// letters. The pad mapping in features/input.cpp asks it for the kind of the pad pressed, the icons below for the last-active pad; with one
+// pad in use the two agree. A Switch pad keeps the console's diamond.
+inline bool confirm_swap(const nxrt::play::LivePadConfig &pcfg, int pad_kind) {
     if (pcfg.prompt_confirm != 0) return false;
     if (pcfg.prompt_style == 0) return false;
     if (pcfg.prompt_style == 1 || pcfg.prompt_style == 2 || pcfg.prompt_style == 3) return true;
-    return resolve_style(pcfg) != kStyleSwitch;
+    return resolve_style(pcfg, pad_kind) != kStyleSwitch;
 }
+inline bool confirm_swap(const nxrt::play::LivePadConfig &pcfg) { return confirm_swap(pcfg, g_pad_kind.load(std::memory_order_relaxed)); }
 
 inline const char *style_name(Style s) {
     switch (s) {
