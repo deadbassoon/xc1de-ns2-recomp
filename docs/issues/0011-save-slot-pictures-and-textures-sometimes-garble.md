@@ -2,11 +2,11 @@
 id: 0011
 title: Save-slot pictures and textures sometimes garble
 type: bug
-status: triaged
+status: in-progress
 severity: S2
 area: gfx
 found_in: dev@2b8dbda
-branch: feature/xc1de-tex-garble
+branch: feature/save-pictures
 plan: docs/plans/xc1de-tex-garble.md
 reports: []
 soak: 3 sessions
@@ -62,3 +62,4 @@ N times with a pixel check of the slot pictures.
 - 2026-12-14 (main session): the user reports the pictures load wrong each time and a save sometimes fixes them (Evidence).
   Next action: xc1de-investigator tries the repro in a sandbox (agent-run, a fixture with several saves, debug mode,
   `nvn.trace_tex_size`), comparing the open-screen path with the after-save path; the user's capture is no longer needed first.
+- 2026-12-14 10:29: status triaged -> in-progress; branch feature/xc1de-tex-garble -> feature/save-pictures
