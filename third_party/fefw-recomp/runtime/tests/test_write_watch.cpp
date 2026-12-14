@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "nxrt/config.h"
 #include "nxrt/memory.h"
 #include "nxrt/write_watch.h"
 #include "test_framework.h"
@@ -228,4 +229,153 @@ NXTEST(writers_race_for_the_same_armed_pages) {
     CHECK_EQ(failed.load(), 0);
     CHECK(ww::faults() > faults0);
     teardown(r);
+}
+
+// ---- [memory] ww_hot_cold (issue 0050): VAMM pages, watched by GetWriteWatch, cold (read-only) when no write was seen for a while ----------
+namespace {
+constexpr uint64_t kGran = 64 * 1024;
+constexpr uint64_t kVammGrans = 4;                     // one reservation per 64 KiB, as MapPhysicalMemory makes them
+constexpr uint64_t kVammPages = kVammGrans * kGran / kPg;
+
+// A write-watched alias-window pool of kVammPages pages and a region over it (null when the window cannot be had).
+ww::Region* setup_vamm(uint64_t* base) {
+    mem::shutdown();
+    if (!mem::init()) return nullptr;
+    mem::release_alias_guard();
+    *base = mem::alias_base();
+    for (uint64_t g = 0; g < kVammGrans; ++g) {
+        void* a = reinterpret_cast<void*>(*base + g * kGran);
+        if (VirtualAlloc(a, kGran, MEM_RESERVE | MEM_WRITE_WATCH, PAGE_READWRITE) != a) return nullptr;
+        if (!VirtualAlloc(a, kGran, MEM_COMMIT, PAGE_READWRITE)) return nullptr;
+    }
+    return ww::region_create(*base, kVammPages * kPg);
+}
+
+void teardown_vamm(ww::Region* r, uint64_t base) {
+    ww::region_destroy(r);
+    for (uint64_t g = 0; g < kVammGrans; ++g) VirtualFree(reinterpret_cast<void*>(base + g * kGran), 0, MEM_RELEASE);
+    mem::shutdown();
+}
+
+std::vector<uint64_t> poll(ww::Region* r) {
+    std::vector<uint64_t> v;
+    ww::capture_poll(r, v);
+    std::sort(v.begin(), v.end());
+    return v;
+}
+}  // namespace
+
+NXTEST(vamm_hot_cold_pages) {
+    nxrt::config_set("memory", "ww_hot_cold", "1");     // read once per process: no other test polls a VAMM region
+    nxrt::config_set("memory", "ww_hot_polls", "4");
+    uint64_t base = 0;
+    ww::Region* r = setup_vamm(&base);
+    REQUIRE(r != nullptr);
+    REQUIRE(ww::region_is_vamm(r));
+    ww::set_capture_owns_vamm(true);
+    auto at = [&](uint64_t pg) { return reinterpret_cast<volatile uint32_t*>(base + pg * kPg + 16); };
+    CHECK(ww::arm(r, 0, kVammPages));
+    CHECK(poll(r).empty());
+    *at(5) = 1;                                         // a watched page: no fault, reported by the next poll
+    CHECK(poll(r) == std::vector<uint64_t>{5});
+    for (int i = 0; i < 16; ++i) {                      // page 5 is written every poll; the others go cold after 4 quiet polls (decay every 8th)
+        *at(5) = 2 + i;
+        CHECK(poll(r) == std::vector<uint64_t>{5});
+    }
+    CHECK_EQ(prot_of(base + 5 * kPg), static_cast<DWORD>(PAGE_READWRITE));
+    CHECK_EQ(prot_of(base + 20 * kPg), static_cast<DWORD>(PAGE_READONLY));
+    CHECK_EQ(prot_of(base + 63 * kPg), static_cast<DWORD>(PAGE_READONLY));
+    ww::CaptureDiag d;
+    ww::capture_diag(&d);
+    CHECK(d.hot_cold);
+    CHECK_EQ(d.armed, kVammPages);
+    CHECK_EQ(d.cold, kVammPages - 1);
+
+    // a write to a cold page faults once, the page is watched again and still armed and valid, and the next poll reports it once
+    const uint64_t f0 = ww::faults();
+    *at(20) = 77;
+    CHECK_EQ(*at(20), 77u);
+    CHECK_EQ(ww::faults(), f0 + 1);
+    CHECK_EQ(prot_of(base + 20 * kPg), static_cast<DWORD>(PAGE_READWRITE));
+    CHECK(ww::all_valid(r, 20, 1));
+    CHECK(poll(r) == std::vector<uint64_t>{20});
+    CHECK(poll(r).empty());
+    *at(20) = 78;                                       // watched now: no fault
+    CHECK_EQ(ww::faults(), f0 + 1);
+    CHECK(poll(r) == std::vector<uint64_t>{20});
+
+    // a kernel write (ReadFile) into cold pages: fails without the scope, works with it (the pages are released: written, not armed)
+    char tmp[MAX_PATH], path[MAX_PATH];
+    GetTempPathA(MAX_PATH, tmp);
+    GetTempFileNameA(tmp, "nwv", 0, path);
+    std::vector<uint8_t> data(2 * kPg, 0x5a);
+    FILE* f = std::fopen(path, "wb");
+    REQUIRE(f != nullptr);
+    std::fwrite(data.data(), 1, data.size(), f);
+    std::fclose(f);
+    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    REQUIRE(h != INVALID_HANDLE_VALUE);
+    uint8_t* dst = reinterpret_cast<uint8_t*>(base + 30 * kPg);
+    CHECK_EQ(prot_of(base + 30 * kPg), static_cast<DWORD>(PAGE_READONLY));
+    DWORD got = 0;
+    CHECK(!ReadFile(h, dst, static_cast<DWORD>(data.size()), &got, nullptr));
+    {
+        const ww::OsWriteScope ws(dst, data.size());
+        SetFilePointer(h, 0, nullptr, FILE_BEGIN);
+        CHECK(ReadFile(h, dst, static_cast<DWORD>(data.size()), &got, nullptr) && got == data.size());
+    }
+    CloseHandle(h);
+    DeleteFileA(path);
+    CHECK(std::memcmp(dst, data.data(), data.size()) == 0);
+    CHECK(!ww::page_valid(r, 30) && !ww::page_valid(r, 31));
+    CHECK_EQ(prot_of(base + 31 * kPg), static_cast<DWORD>(PAGE_READWRITE));
+
+    // the owner gives a cold page back (release_written): writable, not armed
+    CHECK_EQ(prot_of(base + 40 * kPg), static_cast<DWORD>(PAGE_READONLY));
+    ww::release_written(r, 40);
+    CHECK_EQ(prot_of(base + 40 * kPg), static_cast<DWORD>(PAGE_READWRITE));
+    CHECK(!ww::all_armed(r, 40, 1));
+    *at(40) = 1;                                        // not armed: a plain write
+    CHECK_EQ(ww::faults(), f0 + 1);
+
+    // a GPU import over cold pages: writable at once, and never cold while it lives; cold again after it is freed
+    ww::import_pin(base + 48 * kPg, 16 * kPg);
+    CHECK_EQ(prot_of(base + 48 * kPg), static_cast<DWORD>(PAGE_READWRITE));
+    CHECK_EQ(prot_of(base + 63 * kPg), static_cast<DWORD>(PAGE_READWRITE));
+    ww::import_pin(base + 56 * kPg, 8 * kPg);           // an overlapping import (a span over a chunk)
+    for (int i = 0; i < 16; ++i) poll(r);
+    CHECK_EQ(prot_of(base + 50 * kPg), static_cast<DWORD>(PAGE_READWRITE));
+    ww::capture_diag(&d);
+    CHECK_EQ(d.armed_pinned, 16u);
+    ww::import_unpin(base + 48 * kPg, 16 * kPg);        // pages 56..63 are still under the second import
+    for (int i = 0; i < 16; ++i) poll(r);
+    CHECK_EQ(prot_of(base + 50 * kPg), static_cast<DWORD>(PAGE_READONLY));
+    CHECK_EQ(prot_of(base + 60 * kPg), static_cast<DWORD>(PAGE_READWRITE));
+    ww::import_unpin(base + 56 * kPg, 8 * kPg);
+    for (int i = 0; i < 16; ++i) poll(r);
+    CHECK_EQ(prot_of(base + 60 * kPg), static_cast<DWORD>(PAGE_READONLY));
+
+    // forget (Map/UnmapPhysicalMemory) and destroy leave no page read-only
+    ww::forget(base + 60 * kPg, kPg, false);
+    CHECK_EQ(prot_of(base + 60 * kPg), static_cast<DWORD>(PAGE_READWRITE));
+    ww::set_capture_owns_vamm(false);
+    teardown_vamm(r, base);   // VirtualFree after region_destroy: check the protection between the two
+}
+
+NXTEST(vamm_destroy_makes_cold_pages_writable) {
+    nxrt::config_set("memory", "ww_hot_cold", "1");
+    nxrt::config_set("memory", "ww_hot_polls", "4");
+    uint64_t base = 0;
+    ww::Region* r = setup_vamm(&base);
+    REQUIRE(r != nullptr);
+    ww::set_capture_owns_vamm(true);
+    CHECK(ww::arm(r, 0, kVammPages));
+    for (int i = 0; i < 16; ++i) poll(r);
+    CHECK_EQ(prot_of(base + 7 * kPg), static_cast<DWORD>(PAGE_READONLY));
+    ww::region_destroy(r);
+    CHECK_EQ(prot_of(base + 7 * kPg), static_cast<DWORD>(PAGE_READWRITE));
+    *reinterpret_cast<volatile uint32_t*>(base + 7 * kPg) = 3;   // no region: a plain write
+    ww::set_capture_owns_vamm(false);
+    for (uint64_t g = 0; g < kVammGrans; ++g) VirtualFree(reinterpret_cast<void*>(base + g * kGran), 0, MEM_RELEASE);
+    mem::shutdown();
 }

@@ -59,6 +59,26 @@ void release_written(Region* r, uint64_t page);
 // not query.
 void capture_stats(uint64_t* forgot_pages, uint64_t* poll_fail);
 
+// [memory] ww_hot_cold (issue 0050, default off): VAMM pages with no write seen for [memory] ww_hot_polls polls become read-only ("cold")
+// and leave the poll's GetWriteWatch spans; the first write to one faults and makes it watched ("hot") again, still armed and valid, and the
+// next capture_poll reports it. Only capture_poll makes pages cold (and only while the capture owns the VAMM regions); every release path
+// above makes a cold page writable first.
+// The poll's statistics since the last call (then reset), and the page counts of the VAMM regions now (armed: tracked; armed_pinned: of
+// them under a GPU import, never cold; recent: armed pages written (or armed) in the last `window` polls, the size of the watched set;
+// cold: read-only now).
+struct CaptureDiag {
+    uint64_t polls = 0, queries = 0, span_pages = 0, returned = 0, cold_faults = 0, decayed = 0, protects = 0;
+    uint64_t armed = 0, armed_pinned = 0, recent = 0, cold = 0;
+    uint32_t window = 0;
+    bool hot_cold = false;
+};
+void capture_diag(CaptureDiag* d);
+// Any thread: a GPU import of guest memory at its own address [addr, addr + size) is about to be made / was freed. No page under a live
+// import ever changes protection (cold pages there become writable at import_pin, and none becomes cold until every import over it is
+// gone). One import_unpin per import_pin with the same range.
+void import_pin(uint64_t addr, uint64_t size);
+void import_unpin(uint64_t addr, uint64_t size);
+
 // Any thread: the operating system is about to write [p, p + n) (a file read into guest memory): armed pages in the range become writable
 // and count as written. Cheap when no region exists.
 void before_os_write(const void* p, uint64_t n);
