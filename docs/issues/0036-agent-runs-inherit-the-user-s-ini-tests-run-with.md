@@ -2,11 +2,11 @@
 id: 0036
 title: Agent runs inherit the user's ini: tests run with unintended settings
 type: chore
-status: new
+status: in-progress
 severity: S3
 area: tooling
 found_in: next@70be97c
-branch:
+branch: feature/sandbox-ini
 plan:
 reports: []
 soak:
@@ -52,3 +52,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-13 20:23: new
+- 2026-12-13 20:23: status new -> in-progress; branch  -> feature/sandbox-ini
