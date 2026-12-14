@@ -38,8 +38,107 @@ every `.tmb` through another path) makes the runtime upload them all again, whil
 first opens writes memory the runtime is never told about (or tells it before the writes finish). Check with the trace: the
 init / CPU-write / flush / upload lines of every slot texture, on opening the screen vs right after a save.
 
+### Investigator, 2026-12-14 (sandbox runs, dev@55194a0 DLL = this branch's code; fixture film-0027)
+Run A `F:\Games\XB\work\sandbox\save-pictures\runs\20261214-103102` (script: title -> load list, out, in again, load, PLUS;
+`-DebugMode -Set nvn.trace_tex_size=320x180`; settings off their defaults, from summary.json: tests\ini\reference.ini
+(`nvn.mirror_capture=auto`, `nvn.present_ahead=auto`, `nvn.mirror_gfx_storage_writeback=0`, DLSS K, 3840x2160),
+agent-run `xc1de.fps=120`, `system.language=Japanese`, launch.env defaults).
+- [measured] Reproduces every time, no save needed: the load list (both openings, 1.5 s and 6.5 s after it opens) shows
+  slot 1 (AutoSave, `bfsgame00a`) and slot 2 (`bfsgame00`) **black**, slot 3 (`bfsgame01`, the newest save, Colony 9 at
+  night) **correct**, slot 4 (`bfsgame02`) the Xenoblade logo. The four `.tmb` files decode cleanly (two field views, Colony 9,
+  a sky). Black, not noise: a fresh sandbox has no older content in that memory; the user's noise fits the same miss with
+  stale memory under it [guess].
+- [measured] Opening the list creates **three** RGBA8 320x180 block-linear textures (t2594-t2596; reopened: t2653-t2655 at
+  the same addresses, pool offsets 0xac1a000 / 0xac6c000 / 0xacbe000, 0x52000 apart), from game code
+  `0x71007618ec <- 0x71007ac2dc <- 0x71007a346c <- 0x7100677a70`. Not coherent (CPU-cached pool). Each gets exactly two
+  events: `init`, then `gpu_drawn` ~8 ms later (first GPU write: a render pass with it as colour target, or a clear), then
+  `finalize` when the list closes. **No** `cpu_wrote` (no flush overlaps it), no `write_texels`, no `copy_buffer_to_texture`,
+  no upload, no `readback_landed`, and no "is drawn from" line (the draw into it samples no texture).
+- [read in code] The "memory changed since the upload" check (`tev_check_unreported`, nvn_gpu_texture.cpp) only runs for a
+  texture that was uploaded; these never are (GPU-written from the start), so the check is blind to them.
+- [measured] t378 (RGBA8 320x180, created at boot, offset 0x89b14000) has no event after `init`.
+- Run B (`...\runs\20261214-103656`, 60 `@shot nvntrace_<n>` one frame apart): useless. Each HDR `@shot` holds the present
+  ~2.6 s, the list never opened in time, and no `nvn.trace` frame fired. Do not trace frames that way.
+- Run C (`...\runs\20261214-111000`, `-Set nvn.pool_mirror=off`): DEVICE LOST at 16.7 s (before the title; a 240x138 pass,
+  fs 7f43f36e5aa00367), while the log still says `mirror_capture: on (auto ...)`. pool_mirror=off with mirror_capture=auto is
+  not a usable variant [measured]; a side finding, not this issue.
+- **Run D (`...\runs\20261214-113132`, `-Set nvn.mirror_capture=false`, else as run A): all three pictures correct**
+  (slots 1-3 show their `.tmb`; slot 4 still the logo, so the logo is the game's own choice for that save) [measured].
+  Same three textures, same addresses, same `init` + `gpu_drawn` events: the textures are made the same way; what differs
+  is what the GPU reads while it renders them. **The miss is in the `mirror_capture` path** (pool copies the GPU reads
+  instead of the pool, CPU writes copied in at each submit, `nvn_gpu_pool.cpp` "[nvn] mirror_capture").
+- Run E (`...\runs\20261214-113817`, as run A plus a frame trace of presents 9050-9550 given as the environment variable
+  `NXRT_NVN_TRACE_FRAME` in the shell that started agent-run (inherited by the game; `-Set` splits on commas), and
+  `-Set nvn.trace_targets=999999` so no target PNGs are written) [measured]:
+  - each picture texture is cleared to 0 once, then **redrawn every frame** by draw `vs e8d2e97fefaacd4b fs ba3df9cb52953aa0`
+    (a 320x180 quad, blend SRC_ALPHA/1-SRC_ALPHA), followed by `vs 1c5c6103b8077dba fs e66bea550a81c984` (1 vertex). The
+    fragment shader samples no texture: it reads the picture from **fs ssbo0, 172800 bytes = the raw RGB `.tmb`**, plus
+    ssbo1 (48 B: 0x30 0x2d 0x3c0 0x21c ...) and ssbo2 (76800 B, 0x218b99a200).
+  - ssbo0 cycles over three buffers per picture, one per frame, 0x2A400 apart in one alias-window (VAMM) pool
+    (0x218c452f00 .. 0x218c5a4f00). In guest memory exactly one of each three holds the `.tmb` bytes (t2595 <- `bfsgame00a`
+    at 0x218c4a7700, t2596 <- `bfsgame00` at 0x218c4fbf00, t2597 <- `bfsgame01` at 0x218c550700, first words match the
+    files); the other two start `f3f3f3f3 x4` then zeros (the shader presumably outputs alpha 0 for those, so the picture
+    survives the blend) [guess for the alpha]. `bfsgame02` gets no texture: slot 4's logo is the game's own fallback.
+  - The picture bytes are in guest memory from the first frame that binds them (frame 9091) and stay there; with capture on
+    the GPU still draws black for slots 1-2 (run A), so **the pool copy the GPU reads never receives those bytes**, while
+    slot 3's copy does.
+  - Each picture's draw pair also uses a 16-byte storage buffer per frame (vs ssbo2, a ring of three per picture in the
+    2 MiB pool 0x2144F80000: 0x2144f81b00/1c00/1d00 for t2595, ...): the point draw `vs 1c5c6103b8077dba` (mode 0, 1 vertex)
+    is bound to the slot that the picture's vertex shader `e8d2e97fefaacd4b` reads two frames later. That is the
+    "draw-once gate" shader the runtime already names (`nvn_gpu_pool.cpp`, the `mirror_gfx_subpage` comment: "movie
+    draw-once gate 1c5c6103b8077dba resetting 16 B from 100000.0f back to 0.0f"). In guest memory all those gate words stay 0
+    in every traced frame [measured]: what the GPU writes there never reaches the pool.
+- **Run F (`...\runs\20261214-114742`, capture on as run A, `-Set nvn.mirror_gfx_storage_writeback=1`): all three
+  pictures correct** [measured]. So the miss is the XC1DE NS2 default `[nvn] mirror_gfx_storage_writeback = 0`
+  (`xc1de/src/boot.cpp:142`; also in the user's `F:\Games\XB\nxrt.ini` line 49 and `tests\ini\reference.ini`).
+
 ## Root cause
-Unknown. Leading guess: a CPU write the runtime is never told about (no flush, or a flush of another range).
+Found (save/load pictures; the rare clothes-texture flash is not covered by these runs). With `[nvn] mirror_capture` on
+(XC1DE NS2 `auto`, on for every card with >= 1536 MiB of copy budget) and the XC1DE NS2 default
+`[nvn] mirror_gfx_storage_writeback = 0`, a storage write from a graphics stage stays in the pool's device-local copy and
+is never written back to the pool (`nvn_replay.cpp` ~3330: `gpu_written && !wr` -> `gfx_no_wb`; `mirror_capture_bind`
+records no write-back for it) [read in code]. The slot picture is drawn into its RGBA8 320x180 target each frame from the
+raw `.tmb` bytes in an SSBO, gated by a 16-byte draw-once flag that the point draw `vs 1c5c6103b8077dba` writes from the
+vertex stage [measured: trace]. With no write-back the flag the GPU sets lives only in the copy: the game never sees it in
+memory, so it never resets it, and the copy keeps saying "drawn" [guess: the game's side of the gate is not traced]. A
+picture whose first gated draws ran before its `.tmb` bytes were in place (slots 1-2 here; slot 3 was in place in time)
+stays as it was then: black in a fresh sandbox, stale bytes (noise, a part right) in a long session [guess for the noise].
+Variants: capture off -> right; capture on + write-back on -> right; capture on + write-back off (shipped) -> slots 1-2
+black, every time [measured, runs A/D/F]. A save that "fixes all slots" fits a path that rewrites the gates (or makes
+the pictures anew) on the CPU, which the capture then copies [guess, not run].
+
+## Fix
+For `xc1de-feature` (runtime, `nvn_replay.cpp` StorageBuffer bind + `nvn_gpu_pool.cpp` capture):
+1. Preferred: keep `mirror_gfx_storage_writeback = 0` for the big ranges it was made for (the ~300 KiB particle buffers,
+   waterfall mist) but write back **small** graphics-stage storage bindings: when `gfx_no_wb` and the bound range is
+   below a threshold (e.g. <= 4 KiB; the gate is 16 B), take the `wr` path (`cap_note_write`: write-back at the end of the
+   submission + in-flight exclusion), so the gate the GPU sets reaches the pool as on the console. A config key for the
+   threshold (`[nvn] mirror_gfx_wb_small_bytes`, 0 = off) in `config/key-docs.tsv`.
+2. Alternative (narrower, hackier): always write back the bindings of the gate shader `1c5c6103b8077dba`.
+3. Not: `mirror_gfx_storage_writeback = 1` for XC1DE NS2 as a whole: it brings back the waterfall-mist blink it was
+   turned off for (boot.cpp:141).
+Before coding, the feature agent may confirm the gate binding is the one: `-Set nvn.mirror_gfx_storage_writeback=0` plus a
+build where only ranges <= 4 KiB are written back; the pictures must come out right (one run).
+
+## Regression check
+`tests/tt/save_pictures_0011.tt` (= the scratch script of runs C/D/F: boot film-0027, title, A, A, wait 6 s, `@shot list1`)
+plus a check script that crops the three picture boxes (at 3840x2160: x 600-1200, rows of slots 1-3 as in run D's shot)
+and compares each with its `.tmb` (decoded 320x180 RGB, scaled): fails today with the reference ini (slots 1-2 black,
+runs A/E), passes with the fix. Also rerun the waterfall-mist case that motivated write-back off (boot.cpp:141; render
+scale 3, `present_ahead`) to show it stays fixed, and one `perf_rotate.tt` run if the threshold path costs anything.
+The script used (run with `-Save film-0027 -Seconds 110 -DebugMode`):
+```
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@log P0011: load list opened (1)
+@sleep 6000
+@shot list1
+@sleep 1000
+@pass
+```
 
 ## Fix
 
@@ -63,3 +162,8 @@ N times with a pixel check of the slot pictures.
   Next action: xc1de-investigator tries the repro in a sandbox (agent-run, a fixture with several saves, debug mode,
   `nvn.trace_tex_size`), comparing the open-screen path with the after-save path; the user's capture is no longer needed first.
 - 2026-12-14 10:29: status triaged -> in-progress; branch feature/xc1de-tex-garble -> feature/save-pictures
+- 2026-12-14 (xc1de-investigator, 6 sandbox runs): reproduced every time from film-0027 (slots 1-2 black); cause: the
+  pictures' draw-once gate is a graphics-stage storage write that `mirror_gfx_storage_writeback = 0` keeps out of the pool
+  (capture off or write-back on: right). Next action: xc1de-feature implements Fix 1 with the regression check. Side
+  finding: `nvn.pool_mirror=off` with `mirror_capture=auto` lost the device at 16.7 s (run C). No probes added; the
+  0011 trace keys (`trace_tex_size`, `trace_tex_heal`) can go with the fix.
