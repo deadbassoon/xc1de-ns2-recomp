@@ -63,7 +63,9 @@ Before: ctest -j4 (ASTC off, my build of 0040 base): 16 of 160 failed (log: scra
 ## Diagnostics added
 None (a temporary printf in tests/gfx/nvn_app.h was removed).
 
-$11. Nothing to check in game: run powershell -File tools\ci\unit-tests.ps1 (build + ctest, a few minutes); expect unit-tests: ok.
+## Verify steps
+
+1. Nothing to check in game: run powershell -File tools\ci\unit-tests.ps1 (build + ctest, a few minutes); expect unit-tests: ok.
 
 ## History
 - 2026-12-14 00:00: new
@@ -77,3 +79,4 @@ $11. Nothing to check in game: run powershell -File tools\ci\unit-tests.ps1 (bui
   4. runtime scripts/env.cmd:~21: `2>nul` on the vcvars call hides real failures; check `if not defined VCToolsInstallDir` (or errorlevel) after it and print an error.
   5. tests/gfx/test_platform.cpp:~273: identify the virtual pad by id / GamepadAdded event instead of count before/after with a fixed 1 s wait.
   6. This issue file: the `## Verify steps` heading became a literal `$11.` (regex replacement); restore the heading and `1. Nothing to check in game: ...`.
+- 2026-12-14 (review leg): all six findings fixed. 1/3: unit-tests.ps1 reads LastTestsFailed.log, checks ctest's exit code, finds ctest like env.cmd, fails clearly on missing ctest/build/"tests passed" line; shown catching a temporary crashing test and a missing exe (both reported as "fails and is not in known-unit-failures.txt", not committed) and a missing build folder. 2: PRESENT_AHEAD=0 only on groups whose source uses present_and_capture (gfx.cmake). 4: env.cmd errors if VCToolsInstallDir is unset after vcvars. 5: test_platform.cpp identifies the pad by id (no count compare). 6: Verify heading restored. Full `unit-tests.ps1` (with build): ok, 8 known failures; check.ps1 result in report.

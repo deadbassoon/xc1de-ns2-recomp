@@ -19,5 +19,9 @@ rem the lifted-code tests build their AArch64 guests with the same LLVM (recomp/
 if not defined LLVM_BIN set "LLVM_BIN=%NX_LLVM_BIN%"
 rem vcvars64 prints "vswhere.exe is not recognized" on stderr on some machines though it works; build.ps1 stops on any stderr text
 call "%NX_VCVARS%" >nul 2>nul
+if not defined VCToolsInstallDir (
+  echo env.cmd: vcvars64.bat did not set up the compiler environment ^(NX_VCVARS=%NX_VCVARS%^); set NX_VCVARS to a working vcvars64.bat 1>&2
+  exit /b 1
+)
 rem ninja's folder goes last: a folder that holds ninja may also hold another compiler or an older cmake
 set "PATH=%NX_LLVM_BIN%;%NX_CMAKE_BIN%;%PATH%;%NX_NINJA_BIN%"
