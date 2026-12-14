@@ -1,0 +1,4 @@
+# Issue 0034: a shot on runner frame 0 and nothing after it must still end PASS with the shot written.
+# Check: result.json verdict pass and shots\first.png exist (agent-run itself reports FAIL "no presented frames": the run is too short for a hitch summary).
+@timeout 0
+@shot first
