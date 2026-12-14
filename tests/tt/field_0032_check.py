@@ -5,7 +5,9 @@
 #   - it rewritten live at both later changes (`x4 -> x1 live`, `x1 -> x4 live`, N grid radius(es) > 0),
 #   - the title map's chunk (ma0000) dropped by its map (teardown or stream-out) before it could be written stale: no line says a
 #     chunk was found changed, and ma0000 is not written live after Colony 9's chunk is loaded,
-#   - (issue 0037) the load line reports the six material fade ends of ma0101 raised (the dense ring) and the live changes move them,
+#   - (issue 0037) the load line reports the six material fade ends of ma0101 raised and the live changes move them,
+#   - (issue 0037, reopened) the load line reports the dense grass group converted to 10-unit cells with radius 50 x min(F, 2), and
+#     the live changes move only its radius: x F -> x1 to 50 (the console's ring), x1 -> x F back,
 #   - every live write logged on the thread that bound the chunks (the map's update on the game thread: a guest thread), never on a
 #     host thread such as the old watcher (issue 0032 finding 6b; run 20261213-135647 crashed writing ma0000's freed buffer from it).
 # The shots are reported, not judged: the camera does not come back to exactly the same view after the turn.
@@ -39,6 +41,7 @@ def main():
     bind_threads, live_threads = set(), set()
     c9_loaded = None
     mat_load, mat_live = 0, {}
+    dense_load, dense_live = None, {}
     t0_dropped = False
     arena_kb, arena_full = None, []
     for line in open(log, encoding='utf-8', errors='replace'):
@@ -57,6 +60,8 @@ def main():
         if m: c9_loaded = m.group(1)
         m = re.search(r'grass: /seamwork/mpfmap/ma0101/bin: x\S+: .*, (\d+) of \d+ material fade end', line)
         if m: mat_load = int(m.group(1))
+        m = re.search(r'grass: /seamwork/mpfmap/ma0101/bin: x\S+: .*; dense ring: radius (\d+) \((\d+) group', line)
+        if m: dense_load = (int(m.group(1)), int(m.group(2)))
         m = re.search(r'grass: /seamwork/mpfmap/(\w+)/bin: x(\S+) -> x(\S+) live: (\d+) grid radius', line)
         if m:
             live_threads.add(thread)
@@ -64,12 +69,19 @@ def main():
             if m.group(1) == 'ma0101' and want and m.group(3) == want and int(m.group(4)) > 0: seen[m.group(2) + '->' + want] = line.strip()[:160]
             mm = re.search(r', (\d+) material fade end\(s\) changed', line)
             if m.group(1) == 'ma0101' and mm: mat_live[m.group(2) + '->' + m.group(3)] = int(mm.group(1))
+            mm = re.search(r', dense ring radius (\d+) -> (\d+)', line)
+            if m.group(1) == 'ma0101' and mm: dense_live[m.group(2) + '->' + m.group(3)] = (int(mm.group(1)), int(mm.group(2)))
             if m.group(1) == 'ma0000': print('title live: ' + line.strip()[:160])
     print('Colony 9 loaded at: x%s' % c9_loaded)
     for k in (F + '->1', '1->' + F): print('live x%s: %s' % (k, seen.get(k, 'not seen')))
     print('bind thread(s): %s, live write thread(s): %s, ma0000 dropped: %s' % (sorted(bind_threads), sorted(live_threads), t0_dropped))
     print('material fade ends: raised at load %d, changed live %s' % (mat_load, mat_live))
     if mat_load < 6: fails.append('Colony 9 load line: %d material fade ends raised (want 6)' % mat_load)
+    dense_r = int(50 * min(float(F), 2.0))
+    print('dense ring: load %s (radius, groups), live %s' % (dense_load, dense_live))
+    if dense_load != (dense_r, 1): fails.append('Colony 9 load line: dense ring %s, want radius %d on 1 converted group' % (dense_load, dense_r))
+    if dense_live.get(F + '->1') != (dense_r, 50): fails.append('live x%s->1: dense ring radius %s, want %d -> 50' % (F, dense_live.get(F + '->1'), dense_r))
+    if dense_live.get('1->' + F) != (50, dense_r): fails.append('live x1->%s: dense ring radius %s, want 50 -> %d' % (F, dense_live.get('1->' + F), dense_r))
     for k in (F + '->1', '1->' + F):
         if mat_live.get(k, 0) < 1: fails.append('live x%s moved no material fade end' % k)
     if os.path.exists(os.path.join(run, 'xc1de_boot_crash.txt')): fails.append('crashed (xc1de_boot_crash.txt; issue 0039: a grid radius past the cell bitmap)')

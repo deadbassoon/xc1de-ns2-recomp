@@ -997,12 +997,12 @@ inline constexpr nxrt::play::GameOption kGfxOptions[] = {
      "themselves. Applies live.",
      kOffValues, kOffZh, kOffEn, 2, true},
     {"xc1_grass_distance", "xc1de", "grass_distance", "草地距离", "Grass distance",
-     "草、花与散落小石块延伸到离镜头更远处：身边茂密的高草范围更大，远处的稀疏草丛也延伸得更远；4 倍最明显。越高越费 GPU，草多的地方尤甚。"
-     "6 倍与 8 倍更吃性能，尚未在最大的草原上测过。实时生效：移动或转动镜头后，草会铺到新的距离。",
-     "Grass, flowers and small scattered rocks reach further from the camera: the dense, tall grass around you extends further "
-     "out and the sparse tufts reach further into the distance; 4x shows it most. Higher costs GPU time, most in grassy areas. "
-     "6x and 8x are heavier still and not yet measured in the largest fields. "
-     "Applies live: move or turn the camera and the grass fills out to the new distance.",
+     "草、花与散落小石块延伸到离镜头更远处：身边茂密的高草从 2 倍起范围扩大一倍，远处的稀疏草丛最多延伸到 4 倍；6 倍与 8 倍让远处的草叶在更远处"
+     "保持原大小。越高越占用 CPU 与 GPU，草多的地方尤甚。实时生效：移动或转动镜头后，草会铺到新的距离；若区域以 1 倍载入，身边的茂密草地在下次载入区域时才扩大。",
+     "Grass, flowers and small scattered rocks reach further from the camera: the dense, tall grass around you reaches twice as "
+     "far from 2x, the sparse tufts reach further up to 4x, and 6x / 8x keep far blades full-size further out. Higher costs CPU "
+     "and GPU time, most in grassy areas. Applies live: move or turn the camera and the grass fills out to the new distance (the "
+     "dense grass widens from the next area load if the area was loaded at 1x).",
      kDistValues, kDistZh, kDistEn, 7, true},
     {"xc1_cloud_shadows", "xc1de", "cloud_shadows", "云影", "Cloud shadows", "地面上移动的云影。重启后生效。",
      "Moving cloud shadows on the ground. Takes effect after a restart.", kOffValues, kOffZh, kOffEn, 2, false},
@@ -1195,8 +1195,8 @@ inline uint64_t guest_u64(uint64_t a) { uint64_t v; std::memcpy(&v, reinterpret_
 // ..., -13 at +0x3c}, and per group a 12-byte record {u8 level, u8 kind, .., f32 radius at +8}. Around the camera, the cells
 // (10/20/40 units, from the level) within the radius are filled with grass (fn 0x6a2fc0, 0x6a3ba0, 0x6a46e0). Colony 9: 10, 30, 30,
 // 30; Gaur Plain: 120, 100, 100, 10 and 30 x6; the largest anywhere is 300. The cell walk grows with (radius / cell)^2, and the
-// smallest cell is 10, so a radius is raised to at most 300 at every factor (the largest grid the game draws on console; x6 / x8
-// raise fades, material ends and the groups still below 300). The cell bitmap is a fixed buffer (issue 0039): X0 = [X+0x7140] (X = [grid+0x168]) is the 0x3a5a20-byte block X's constructor
+// smallest cell is 10, so a radius is raised to at most 300 at every factor (the largest grid the game draws on console), and at
+// most x4 (issue 0037: x6 / x8 raise only the material ends). The cell bitmap is a fixed buffer (issue 0039): X0 = [X+0x7140] (X = [grid+0x168]) is the 0x3a5a20-byte block X's constructor
 // makes (main+0x6d91d0); the bitmap is its first 0x2000 bytes and the cell pool starts right after it ([X+0x130] = X0+0x2000,
 // one free node of 0x380000 bytes, up to the effect arena at X0+0x382000). Each cell function clears and indexes it for its own
 // group: n = 2 * (int)(radius / cell) + 1 cells a side, the memset rounded up to 32 bytes. fn 0x6a2fc0 (at 0x6a3194) and 0x6a3ba0
@@ -1204,7 +1204,8 @@ inline uint64_t guest_u64(uint64_t a) { uint64_t v; std::memcpy(&v, reinterpret_
 // 100, by level), 4 or 5 (above, by level: 5 when level + bias > 6). At radius 600 that is 121^2 x 5 bits, about 9150 bytes: past the
 // 0x2000 into the pool's first free node, whose link the set bits then corrupt (run 20261214-001745: the title map at x8 crashed
 // in fn 0x6a46e0 at 0x6a6370 following a link of 0x7f80000000). n^2 x 5 bits fit 0x2000 bytes for n <= 113: radius < 570
-// (kGrassBitmapRadius). 300 uses 2336 bytes. kind 3's 5-unit cells come only with its radius forced to 50.
+// (kGrassBitmapRadius). 300 uses 2336 bytes. kind 3's 5-unit cells come only with its radius forced to 50 (the dense ring: converted to
+// 10-unit cells at load, see kGrassDenseMax).
 // When the cell pool runs out, the cell function stops placing, marks the camera as moved (fn 0x6a3b10: -10000 into the saved
 // position) and walks again the next frame; cells already placed stay and nothing is written past the pool.
 // Which cell function runs a kind-2 group depends on its radius: fn 0x6a46e0 (10-unit cells) when level + [[main+0xc0fd10]+0x3b18]
