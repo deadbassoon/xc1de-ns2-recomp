@@ -2,7 +2,7 @@
 id: 0064
 title: Grass pool: link the extra cell-pool blocks from entry hooks on X's constructor and teardown (re-lift)
 type: chore
-status: fix-ready
+status: in-progress
 severity: S3
 area: gfx
 found_in: dev@0bd998f
@@ -268,3 +268,18 @@ Needs a re-lift with the new sites (`xc1de/sites/sites-main.txt`: 71006d8920, 71
   rewritten to match (and the wrong "the teardown walks X's free list" comment removed). Runs: x2.5 test exe 133817 PASS / check PASS,
   no-site default smoke 134446 PASS with the 6144 KiB stream. key-docs / keys.tsv updated, check.ps1 ok.
 - 2026-12-15 13:46: status in-progress -> fix-ready
+- 2026-12-15 (main session): review round 3 (`/code-review medium`, on b91cb48): two important findings, both edges. Direction:
+  1. `fx_arena.cpp` ~301 / ~443 `pool_clean_now`: only the set's own blocks are judged. First fit takes X0's nodes first, so with X0
+     cells still held (the ctx teardown 0x67c794 bypasses the refcount) the set looks clean while X's tail [X+0x128] still points
+     into it; a later free into the dead X (main+0x6a0a40..0x6a0a50, `str x8, [tail+0x28]`) would then write into the set X2 now
+     owns. (That later free would itself be a use-after-free of X in the game, so it may never happen; do not rely on that.)
+     **Direction:** judge "clean" as every cell of X returned: X0's pool free as well as the set (still before `g_dtor`, X0 is
+     readable then), or the tail [X+0x128] not inside the set. Log which caller path reached the teardown when it is not clean.
+     Rerun pool_grass.tt: if the title/area teardowns are now judged unclean (cells abandoned, never freed), record that under
+     Evidence with the caller, and say whether a set is lost per title return (then: release anyway only if the abandoned cells
+     are provably never freed later, with the code read as evidence).
+  2. `grass_draw.cpp` ~536 `list_count_high`: the guard only sets a flag; the same call still draws, and the ring shrinks frames
+     later. **Direction:** when the call's count is at or over `kListCountGuard`, skip the draw for that call (return handled,
+     no instances written) until the watcher has re-applied 1.5x. A few frames of missing grass in a debug-only mode is the safe
+     side. Extend `pool_count_guard` or add a test for the skip.
+- 2026-12-15 13:51: status fix-ready -> in-progress
