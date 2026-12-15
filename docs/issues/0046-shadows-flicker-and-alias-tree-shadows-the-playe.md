@@ -2,7 +2,7 @@
 id: 0046
 title: Shadows flicker and alias (tree shadows, the player's shadow redraws) at some angles
 type: bug
-status: in-progress
+status: fix-ready
 severity: S3
 area: gfx
 found_in: dev@55194a0
@@ -233,17 +233,54 @@ not the GPU (5.5 ms, of it DLSS 1.57 ms, shadows 0.63 ms at s4). shadow_scale 4 
 run-to-run noise here; it is not where 120 fps is lost, and the fix above adds no GPU work. No cheap shadow-side win found; s2 would
 save ~0.5 ms GPU and ~600 MB of VRAM.
 
+**Implemented (xc1de-feature, 2026-12-15, part 1 only; commits 6dfd6a9 + cf6f80a):**
+- Runtime: `nxrt::gfx::TexScaleRule` + `set_tex_scale_rules` / `apply_tex_scale_rule` (`RT/include/nxrt/gfx_tuning.h`,
+  `RT/src/gfx/gfx_tuning.cpp`): a game lists pairs of floats of a fragment shader's uniform block tied to a sampler's texture, with a
+  rule (`Mul` size, `Div` texel offset, `HalfTexel` translation). `build_set` (`nvn_replay.cpp`, `tex_scale_hits` next to the `ufs`
+  path) resolves each listed sampler's texture for the draw and, only when its own `tex_scale` is not 1, binds the block from a copy
+  in the upload ring with the rules applied; the game's memory is untouched and scale 1 takes the old path. One Info line per shader
+  and scale: `nvn: tex-scale constants: fs <hash> block 0: 12 rules, first fp_t_tcb_A x4 (game size 1024x1024)`.
+- Game data: `kShadowResolveRules` in `xc1de/src/features/gfx_ns2.cpp` section 4, registered in `install()`. Layouts read with
+  spirv-cross: a299a459f92d0361 (tcb_A: matrix row 7, taps 16-19, size [34].zw; tcb_C: 11, 20-23, [35].xy; tcb_E: 15, 24-27, [35].zw;
+  tcb_10: 40, 41-44, [34].xy: the [guess] about [35] is confirmed), 3bfd76e981a8a250 (same rows, sizes only for tcb_10),
+  477de85c14a28f96 and d1e33c5fce50011a (cascades only; d1e33c5f's tcb_10 is a plain texture with another layout, left alone).
+- Found on the way: the resolve's `fp_c3` is NVN uniform block **0** (N - 3), not 3; the first build listed block 3 and changed
+  nothing (run `20261214-224722`: no log line, mask still terraced). gfx_tuning.h says so now for `TexScaleRule::block`.
+- Not done: the forward shaders that sample the cascades with a compare sampler (32 draws in run I; hashes and constants not read),
+  the F1 label, part 2. The forward shaders need their own issue (not filed from this worktree: its issue numbers are behind dev's).
+
+**Step 0 result (presented frames at 1x during the turn)** [measured]: run `20261214-224102` (`-Shots 14300:14317:1` as proposed)
+shows Shulk in the building's shade at those frames, no sun shadow of him: not usable. Repeated as run `20261214-224818`
+(`-Shots 14900:14917:1`, `gfx.shadow_scale 1`, DLL 6dfd6a9 = no rewrite at 1x; shots are 1920x1080 copies of the presented frame):
+Shulk's shadow on the ground has the same shape and edge in all 18 consecutive frames (0.15 s of the turn, crop strip looked at);
+no doubling, no blur-then-sharpen. So the upscaler is not shown to disturb the shadow here; but the window is short, the camera
+moves under 1 px a frame at that spot, and the shadow's contrast in this scene is low. Part 2 stays open: it needs the user's
+place (Verify steps 1-3), not this fixture.
+
 ## Regression check
-<!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
-golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
-Proposed: (1) a runtime unit test of the table rewrite: a 720-byte block with run I's values and s = 4 gives `[34] = 4096`,
-`[35] = (8192, 4096)`, offsets `+-1/8192`, `+-1/16384`, the uv translation of `[7]`, `[11]`, `[15]`, `[40]` 0.375 console texel smaller, other floats unchanged; s = 1 leaves the block alone (fails before: no
-rewrite). (2) An agent-run: a tests/tt script on film-0027 slot 2 with `nvn.trace_sec` that logs the bound copy's values for
-a299a459 (fails before: the game's 1024 / 2048). Visual: a still + slow turn near Colony 9's trees at s1 vs s4 after the fix,
-shadow edges compared by a person (manual checklist).
+1. Unit test `tex_scale_rules` (`RT/tests/gfx/test_tex_scale_rules.cpp`, 5 cases): a 720-byte block with run I's values and the a299a459
+   rules at s = 4 gives `[34]` = 4096, `[35]` = (8192, 8192, 4096, 4096), taps +-1/8192 and +-1/16384 with their depth bias kept, the
+   uv translation of rows 7 / 11 / 15 / 40 smaller by 0.375 console texel, 48 floats changed and no other; s = 1 leaves the block
+   alone; a short block is not written past its end. Before the fix: does not build (no such function). After:
+   `ctest --test-dir third_party\fefw-recomp\runtime\build\release -R tex_scale_rules`: Passed.
+2. Raw mask, run K's method (fixture colony9-commercial-1022, `-UserIni -DebugMode`, `xc1de.fps 120 (-Set)`, `nvn.trace_compact 2`,
+   `trace_span 2`, `trace_snap_fs a299a459`, `trace_targets 388`, `NXRT_NVN_TRACE_FRAME=14900,14901,14902,14903` from the environment,
+   the user's ini otherwise: `gfx.shadow_scale 4`, DLSS K, native, `lock_render_size 1`; sandbox `shadow-flicker`). Metric: in a crop of
+   a party member's ground shadow in t388 (1680,1560-1960,1720, channel G), the share of penumbra pixels that sit on the three levels
+   a sum of four hard taps gives (140 / 178 / 217, +-1):
+   - before, s4: run K `20261214-221038` (dev cbe96c8) 29.7 % (crop 1300,1440-1580,1640), and run `20261214-224722` (6dfd6a9, the
+     build whose rules did not match) 24.1 % / 24.4 % (frames 14900 / 14903): terraces, most frequent penumbra levels 178, 140, 217.
+   - after, s4: run `20261215-024336` (cf6f80a clean, PASS, errors 0): **3.3 % / 3.1 %**, one smooth ramp about a quarter as wide,
+     the log has the `tex-scale constants ... 12 rules ... x4` line; the moire on the flat stone slab in the character channel is
+     gone as well.
+   - s1 unchanged: run L `20261214-222025` (dev) 4.9 %; run `20261214-224818` (6dfd6a9, `gfx.shadow_scale 1 (-Set)`, frames 14930 /
+     14931) 4.8 % / 4.7 %, no `tex-scale constants` line (the copy path is not taken).
+   The mask check is a manual run (a traced frame and a crop chosen by eye: the fixture is a fight, positions differ run to run);
+   the unit test is the automated part. Smoke: the three runs of the fixed DLLs PASS with 0 errors.
 
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+None left as a probe. The Info line `nvn: tex-scale constants: ...` (once per shader and scale, a state change) stays: it tells a
+log whether the resolve was rewritten.
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
@@ -255,7 +292,7 @@ Needs info from the user, on the installed build as it is (no fix yet), 5 minute
    place and the in-game time. A save there (slot + what to do) would let an agent reproduce it: the sandbox has no fixture in the
    residential area.
 3. Same place, `[dlss] upscaler = taau` (launcher: upscaler) instead of DLSS: same artefact, or gone?
-After the fix of part 1:
+After the fix of part 1 (this branch):
 1. Shadow resolution 4, same place: the notched double outline around Shulk's shadow is gone; edges are smooth and sharper than at 1.
 2. Shadow resolution 1: unchanged from before the fix.
 
@@ -288,3 +325,8 @@ After the fix of part 1:
   fix proposal extended (tap offsets, sizes and the half-texel bias in the matrices). At 1x the raw mask is smooth and steady: what
   the user sees at 1x is not reproduced; next: step 0 of Fix (one queued run), then the user's three checks in Verify steps
   (restart at 1x, where / when, DLSS vs TAAU). Status stays in-progress (needs-info for part 2; part 1 is ready for xc1de-feature).
+- 2026-12-15 (xc1de-feature): part 1 implemented (runtime rule table + the four resolve shaders), unit test, masks before / after
+  at s4 and at s1 (Regression check); step 0 run twice (Fix, "Step 0 result"): the presented shadow at 1x is steady over 18 frames
+  in this fixture, part 2 not reproduced, still needs the user's checks 1-3. Left: the forward shaders' cascade taps (new issue to
+  file), part 2.
+- 2026-12-15 03:00: status in-progress -> fix-ready
