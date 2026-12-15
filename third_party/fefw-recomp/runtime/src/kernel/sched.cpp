@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "host_place_pick.h"
 #include "nxrt/config.h"
 #include "nxrt/game.h"
 #include "nxrt/kernel.h"
@@ -297,11 +298,7 @@ SchedInfo sched_info() {
 uint64_t sched_slots_held_elsewhere() {
     std::lock_guard<std::mutex> lk(g_lock);
     if (!g_done || !g_slot_usable) return 0;
-    auto held = [](const char* name) {
-        HANDLE m = OpenMutexA(SYNCHRONIZE, FALSE, name);
-        if (m) CloseHandle(m);
-        return m != nullptr;
-    };
+    auto held = [](const char* name) { return nxrt_mutex_held(name); };     // a name that cannot be opened counts as held
     uint64_t out = 0;
     char name[64];
     const size_t n = static_cast<size_t>(g_info.cores);

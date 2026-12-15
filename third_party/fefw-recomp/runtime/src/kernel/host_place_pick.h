@@ -85,6 +85,16 @@ inline uint64_t pick_render_core(const PlaceInput& in, std::string* why) {
 
 // The registry: a named mutex per processor in use (console cores' physical cores, the render core), held while the process lives.
 // Another nxrt process sees the name and stays off the processor.
+// True when the named mutex exists. A name that cannot be opened for any reason but "not found" counts as held: ERROR_ACCESS_DENIED is the
+// mutex of an elevated nxrt process, and calling its processor free would make the caller pick a core it can never take (review 2).
+inline bool nxrt_mutex_held(const char* name) {
+    if (HANDLE m = OpenMutexA(SYNCHRONIZE, FALSE, name)) {
+        CloseHandle(m);
+        return true;
+    }
+    return GetLastError() != ERROR_FILE_NOT_FOUND;
+}
+
 inline void cpu_registry_name(int p, char* out, size_t n) { snprintf(out, n, "Local\\nxrt_cpu_%d", p); }
 
 struct CpuRegistry {
@@ -123,10 +133,7 @@ struct CpuRegistry {
             if (own >> p & 1) continue;
             char name[48];
             cpu_registry_name(p, name, sizeof name);
-            if (HANDLE m = OpenMutexA(SYNCHRONIZE, FALSE, name)) {
-                CloseHandle(m);
-                out |= 1ull << p;
-            }
+            if (nxrt_mutex_held(name)) out |= 1ull << p;
         }
         return out;
     }
