@@ -55,7 +55,7 @@ struct TexScaleRule {
     };
     uint64_t fs_hash;      // the fragment shader's hash (its 16 hex digits as a number)
     const char* sampler;   // the sampler's name in the translated shader ("fp_t_tcb_A")
-    uint8_t block;         // the uniform block (NVN index, the N of fp_cN)
+    uint8_t block;         // the uniform block: its NVN index, which is N - 3 for the translated shader's fp_cN (fp_c3 is block 0)
     Kind kind;
     uint16_t first;
     uint8_t rows;
