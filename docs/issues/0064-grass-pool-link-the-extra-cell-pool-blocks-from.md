@@ -111,8 +111,22 @@ not merged):
   judged before `g_dtor` (X0 readable). An unclean teardown keeps the set out and logs the caller (lr) and which part was in use.
 - Review 3.2: a dense draw call whose two lists hold >= `kListCountGuard` instances is not drawn (`rules::count_draws`; the hook
   returns it handled, nothing written) besides turning the ring back to 1.5x; each call is judged on its own count.
-- Rule 8, `dense_ring_ok()` = extension in place and the stream ours and no list near the u16 count and the constructor hook has run
-  and every X alive holds a set.
+- Review 4 (@ 080dc7a): (1) `dense_ok` also needs `xc1de_grass_draw::armed()` (the 0x6aa520 entry hook registered: the count guard
+  lives there; native_grass_draw = 0, no FMA or another build keep the ring at 1.5x). (2) A call at the guard draws nothing:
+  `rules::draw_nothing` writes u16 [L+0x20] = 0, the state the grid's update leaves for a group with nothing visible (fn 0x69f7c0 ->
+  0x69fa40 zeroes it each update); the readers of L read in the lift check it first and pass over the group (builder 0x6a00c0 at
+  main+0x6a0198, the draw itself at 0x6aa554, submit paths 0x6a0580 at 0x6a065c and 0x6a0720 at 0x6a07dc); W untouched. (3) The guard
+  runs only when `dense_extended()` (cap > 1.5 and the stream ours): a default install's draw hook is as on dev. (4) `stream_check`
+  also requires W's storage: fn 0x775bb0 writes [W] = size, [W+4] = size / 2 and has fn 0x75b6f0 allocate into the buffer object at
+  W+0x18 (u64 storage from the game's heap fn 0x9bc9a0 above 1 KiB, u32 [W+0x20] kind 6/7), fn 0x770bd0 maps it ([W+0x28]); a frame
+  writes at [W+0x18] + [W+0x10] + [W+8] (fn 0x775c50). So [W] >= kStreamSize, [W+0x18] != 0 and all kStreamSize bytes mapped, else
+  one W line and the ring stays at 1.5x; an I line once with the storage. The heap exposes no free size read here: not logged.
+  (5) `set_clean` also requires +0x40 == 0: the free fn 0x6a0970 merges into the lower node, whose +0x40 it never writes (only the
+  next node's, main+0x6a099c / 0x6a09f8), and the split fn 0x6a1030 writes +0x40 only of the remainder and the node after it, so a
+  block's first node keeps +0x40 = 0 for the set's life. (6) Kept sets still never reclaimed (decision); one W line once when an X
+  finds no set while sets are kept (`dense ring fallback to 1.5x: no block set left ... N of 4 sets kept out for good`).
+- Rule 8, `dense_ring_ok()` = extension in place and the count guard armed and the stream ours and no list near the u16 count and
+  the constructor hook has run and every X alive holds a set.
   Without the sites it never holds: the ring stays at 1.5x (the pre-0057 behaviour). Each change bumps `dense_epoch()`; gfx_ns2.cpp's
   grass watcher re-applies the radius live (`grass_dense_due`), so the order of X's construction and the radius write does not matter.
 - gfx_ns2.cpp: `grass_dense_cap()` (debug key `[xc1de] grass_dense_max`, default 1.5, up to `kGrassDenseMax`), the probe extension
