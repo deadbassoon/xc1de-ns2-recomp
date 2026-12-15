@@ -251,3 +251,4 @@ Redesign after review round 2 (replaces the size-threshold write-back of 4fdc370
   particles unchanged (131028), check.ps1 ok.
 - 2026-12-14 13:20: status fix-ready -> fix-ready
 - 2026-12-14 15:12: status fix-ready -> verifying
+- 2026-12-14 evening (user, dev @ 477f590): save pictures correct. Films / DLC movie and the waterfall mist not tried yet (regression checks of the gate write-back); stays verifying for those and the soak.
