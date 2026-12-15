@@ -2,11 +2,11 @@
 id: 0066
 title: Memory partitions: survey the game's allocators (size, creation site, peak use) and one way to grow them behind [memory] settings
 type: feature
-status: triaged
+status: in-progress
 severity: S3
 area: runtime
 found_in: dev@19a74e9
-branch:
+branch: feature/memory-partitions
 plan:
 reports: []
 soak:
@@ -70,3 +70,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-15 14:14: new
 - 2026-12-15 14:15: status new -> triaged
+- 2026-12-15 14:26: status triaged -> in-progress; branch  -> feature/memory-partitions
