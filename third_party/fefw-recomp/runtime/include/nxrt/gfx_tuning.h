@@ -3,6 +3,7 @@
 // from the settings page; the sampler cache includes them in its key, so a change takes effect on the next draw without a restart.
 #pragma once
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 
 namespace nxrt::gfx {
@@ -38,5 +39,34 @@ struct Tuning {
 };
 
 Tuning& tuning();                          // process-wide
+
+// Constants of a fragment shader that are tied to the size of a texture the same draw samples, kept right when the runtime renders that
+// texture larger than the game made it ([gfx] shadow_scale: XC1DE's sun-shadow resolve filters its maps with the console's texel size, map
+// size and half-texel shift as numbers in a uniform block, not with textureSize, so the support buffer's scale cannot reach them). When a
+// listed sampler's texture has a scale s other than 1 in a draw of the listed shader, the block is bound from a copy in the upload ring with
+// the rule applied; the game's memory is left alone. Unscaled textures cost nothing: the block is bound as it is.
+// A rule covers `rows` pairs of floats (x, y), the first at float index `first` (byte offset 4 * first), the next 4 floats later (the .xy or
+// .zw of consecutive vec4 rows).
+struct TexScaleRule {
+    enum Kind : uint8_t {
+        Mul,         // x, y *= s: a map size in texels
+        Div,         // x, y /= s: an offset in uv of a number of texels
+        HalfTexel,   // x -= 0.5 / w * (1 - 1 / s), y the same with h: a uv translation that has half a texel of the game's size (w x h) in it
+    };
+    uint64_t fs_hash;      // the fragment shader's hash (its 16 hex digits as a number)
+    const char* sampler;   // the sampler's name in the translated shader ("fp_t_tcb_A")
+    uint8_t block;         // the uniform block (NVN index, the N of fp_cN)
+    Kind kind;
+    uint16_t first;
+    uint8_t rows;
+};
+// The process's rules: set once at start by the game module, before the first draw. `rules` must stay valid (static data). At most 16 rules
+// a shader.
+void set_tex_scale_rules(const TexScaleRule* rules, size_t count);
+const TexScaleRule* tex_scale_rules(size_t* count);
+uint32_t tex_scale_rule_blocks();          // bit N: some rule names block N (0 = no rules)
+// One rule applied to a copy of the block (`floats` of `n` floats) for a texture of the game's size w x h rendered at scale s. Floats past
+// the end are left out; s = 1 changes nothing.
+void apply_tex_scale_rule(float* floats, size_t n, const TexScaleRule& rule, float s, uint32_t w, uint32_t h);
 
 }  // namespace nxrt::gfx
