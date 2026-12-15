@@ -2,7 +2,7 @@
 id: 0052
 title: Replay counters: pass-restart reasons and unchanged-input set-cache hits (0047 diagnostics, before items 4 and 7)
 type: chore
-status: fix-ready
+status: resolved
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -84,3 +84,5 @@ Pass enders (per frame, draws per pass): `run_list:8412` Op::Barrier 192 (5.1), 
 - **Recommendation (final).** Item 4: yes, worth it. ~530 passes/frame, 71% hold one draw, and 0047 priced ensure_pass at ~1.0 ms (0.21 of it the device-fault checkpoint per pass) on the fast CCD, so about 2x that on the 4-core stand-in. Order: (a) `barrier_keeps_pass=1`, a flag that already exists (default off): removes up to 192 of 530 passes (the Barrier ender); measure passes/frame and replay ms, and check for artifacts since the flag is "off until safe". (b) the two one-draw enders: occlusion-counter report (88) and feedback copy (62): 150 passes; look at whether they need to end the pass at all. (c) the 152 target changes (2.9 draws each) are real pass boundaries; only reordering the game's passes would cut them: not cheap. (d) independent of any of that: the per-pass checkpoint string/map cost. Item 7: yes: 877 of 2690 builds (33%) re-resolve and re-hash inputs identical to the layout's previous build, plus 92 more that miss with the same inputs; `build_set` is 15% of the render thread, so a skip of the one third saves roughly 5% of it (~0.3 ms, as 0047 estimated), more on the 4-core where the replay is 7.8 ms. A skip needs a cheap "nothing bound changed since the last build" test, i.e. dirty flags on the binding state, not a hash.
 - Not done: replay_stats off versus on perf (unchanged 1-in-16 sampling, so cost is as before). Status back to fix-ready.
 - 2026-12-14 22:02: status in-progress -> fix-ready
+- 2026-12-14 22:03: status fix-ready -> resolved
+- 2026-12-14 (main session): merged (diagnostics only); resolved. Item 4 -> 0058, item 7 -> 0059.
