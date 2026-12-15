@@ -38,12 +38,14 @@
 #include "api_dlss.h"
 #include "nvn_decoded.h"
 #include "nvn_enums.h"
+#include "nvn_fs_list.h"
 #include "nvn_hudless.h"
 #include "nvn_texture_layout.h"
 #include "tegra_tiling.h"
 #include "nvn_format.h"
 #include "nvn_mask_clear.h"
 #include "nvn_gpu_internal.h"
+#include "nvn_capture_order.h"
 #include "nvn_tess_gen.h"
 #include "nxrt/lowlat.h"
 #include "extras/hdr_live.h"
@@ -1425,11 +1427,28 @@ bool ensure_pass(bool depth_ro = false, bool writes = false, bool depth_general 
     (void)last;
     gstamp("pass setup");
     if (device().features().device_diagnostic_checkpoints) {
-        char cp[96];
-        std::snprintf(cp, sizeof cp, "pass %ux%u c%u:%u d:%u", extent.width, extent.height,
-                      S.ncolor, S.ncolor ? static_cast<unsigned>(P.color_fmt[0]) : 0u,
-                      have_depth ? static_cast<unsigned>(P.depth_fmt) : 0u);
-        device().cmd_checkpoint(F->cb, cp);
+        // The tag text is built and interned once per distinct pass shape (a handful); later passes reuse the stable pointer.
+        struct PassTag { uint32_t w, h, nc, cf, df; const char* stable; };
+        static PassTag tags[32];
+        static size_t ntags = 0;
+        const uint32_t cf = S.ncolor ? static_cast<uint32_t>(P.color_fmt[0]) : 0u, df = have_depth ? static_cast<uint32_t>(P.depth_fmt) : 0u;
+        const char* stable = nullptr;
+        for (size_t i = 0; i < ntags; ++i)
+            if (tags[i].w == extent.width && tags[i].h == extent.height && tags[i].nc == S.ncolor && tags[i].cf == cf && tags[i].df == df) {
+                stable = tags[i].stable;
+                break;
+            }
+        if (!stable) {
+            char cp[96];
+            std::snprintf(cp, sizeof cp, "pass %ux%u c%u:%u d:%u", extent.width, extent.height, S.ncolor, cf, df);
+            if (ntags < 32) {
+                stable = device().intern_checkpoint(cp);
+                tags[ntags++] = {extent.width, extent.height, S.ncolor, cf, df, stable};
+            } else {
+                device().cmd_checkpoint(F->cb, cp);
+            }
+        }
+        if (stable) device().cmd_checkpoint_stable(F->cb, stable);
     }
     vkCmdBeginRendering(F->cb, &ri);
     P.open = true;
@@ -3341,8 +3360,16 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
                             // where the GPU runs long enough to overlap). The write-back went from ~65 to ~1 MB per second.
                             static const bool gfx_wb = nxrt::config_get_bool("nvn", "mirror_gfx_storage_writeback", true);
                             const bool gpu_written = !(ro_cap && d.nvn_stage != kCompute && !b.written);
-                            const bool wr = gpu_written && (gfx_wb || d.nvn_stage == kCompute);
-                            const bool gfx_no_wb = gpu_written && !wr;
+                            // [nvn] mirror_gfx_wb_shaders: graphics shaders whose storage writes go the compute way (write-back + in-flight
+                            // exclusion) even with the switch above off, because the game reads them on the CPU or resets them there: XC1DE
+                            // NS2's draw-once gate vs 1c5c6103b8077dba (writes 100000.0f to all 16 B of its binding; the save-slot pictures and
+                            // the DLC movies, issue 0011). The ordering this gives: nvn_capture_order.h.
+                            static const std::string wb_shaders = nxrt::config_get_str("nvn", "mirror_gfx_wb_shaders", "");
+                            const bool listed = gpu_written && d.nvn_stage != kCompute && d.shader && capord::shader_listed(wb_shaders, d.shader->hash);
+                            const capord::StorageWrite sw = capord::storage_write(gpu_written, d.nvn_stage == kCompute, gfx_wb, listed);
+                            const bool wr = sw == capord::StorageWrite::WriteBack;
+                            const bool gfx_no_wb = sw == capord::StorageWrite::CopyOnly;
+                            if (gpu_written && d.nvn_stage != kCompute) mirror_gfx_write_probe(bind.addr, bind.size, d.shader ? d.shader->hash.c_str() : "?", wr, host_ptr(bind.addr));
                             br = mirror_capture_bind(bind.addr, bind.size, wr, gfx_no_wb);
                             if (br.ok && br.snapped) {
                                 bi = {br.buffer, br.offset, std::min<VkDeviceSize>(bind.size ? bind.size : br.avail, br.avail)};
@@ -4189,50 +4216,11 @@ bool build_key(GraphicsKey& key, VkPrimitiveTopology topo) {
 // depth EQUAL and no depth write, relying on the depth prepass to have written the eye card's own depth; a layer that only
 // shows up once it writes depth itself says the prepass and the fill disagree about that depth (HANDOVER 23).
 bool fs_list_matches(const char* key) {
-    // Fast path: empty config lists (depth_write_fs, depth_func_flip_fs, etc.) return false in O(1) with zero map/string work.
-    static const char* empty_keys[8] = {};
-    const size_t eslot = (reinterpret_cast<uintptr_t>(key) >> 4) & 7u;
-    if (empty_keys[eslot] == key) return false;
-    const std::string* h = S.stage[kFragment] ? &S.stage[kFragment]->hash : nullptr;
-    if (!h) return false;
-    static const char* last_key[8] = {};
-    static const std::string* last_hash[8] = {};
-    static unsigned char last_res[8] = {};
-    const size_t slot = eslot;
-    if (last_key[slot] == key && last_hash[slot] == h) return last_res[slot] != 0;
-    static std::map<std::string, std::vector<std::string>> cache;
-    auto it = cache.find(key);
-    if (it == cache.end()) {
-        std::vector<std::string> v;
-        const std::string s = nxrt::config_get_str("nvn", key, std::strcmp(key, "earlyz_fs") == 0 ? kEarlyzDefaultFs : "");
-        size_t i = 0;
-        while (i < s.size()) {
-            size_t j = s.find(',', i);
-            if (j == std::string::npos) j = s.size();
-            if (j > i) v.push_back(s.substr(i, j - i));
-            i = j + 1;
-        }
-        it = cache.emplace(key, std::move(v)).first;
-    }
-    if (it->second.empty()) {
-        empty_keys[eslot] = key;
-        return false;
-    }
-    const std::vector<std::string>& list = it->second;
-    // "auto" (or "*"): every shader matches. Used by earlyz_fs, whose real gate is the format test in earlyz_mask_rebuild (the
-    // light list is an R32G32_UINT colour target with an R32_UINT mask), so a build whose writer hashes differ from the ones
-    // this list was written for still gets its mask rebuilt (HANDOVER 90: 3.0.1 binds the list in 281 shaders).
-    if (list.size() == 1 && (list[0] == "auto" || list[0] == "*")) {
-        last_key[slot] = key; last_hash[slot] = h; last_res[slot] = 1;
-        return true;
-    }
-    bool res = false;
-    for (const std::string& p : list)
-        if (!p.empty() && h->compare(0, p.size(), p) == 0) { res = true; break; }
-    last_key[slot] = key;
-    last_hash[slot] = h;
-    last_res[slot] = res ? 1 : 0;
-    return res;
+    // Per-key memo by literal address (nvn_fs_list.h); the old 8-slot memo collided and built a std::string per miss.
+    static FsListCache cache([](const char* k) {
+        return nxrt::config_get_str("nvn", k, std::strcmp(k, "earlyz_fs") == 0 ? kEarlyzDefaultFs : "");
+    });
+    return cache.matches(key, S.stage[kFragment] ? &S.stage[kFragment]->hash : nullptr);
 }
 
 bool cull_off_for_current_draw() { return fs_list_matches("cull_off_fs"); }
@@ -5936,8 +5924,16 @@ bool quad_split_draw(uint32_t quads, const std::vector<uint32_t>& corner, uint32
     return true;
 }
 
-std::vector<uint32_t> convert_prim_indices(PrimConversion conv, const std::vector<uint32_t>& in) {
-    std::vector<uint32_t> idx;
+// Render thread only: the index lists of converted primitives (quads, polygons, line loops) live in two reused vectors, so a draw
+// that needs a conversion allocates nothing once they have grown (issue 0049: a new/free pair per such draw in run_list).
+std::vector<uint32_t>& prim_in_scratch(size_t n) {
+    static std::vector<uint32_t> v;
+    v.resize(n);
+    return v;
+}
+const std::vector<uint32_t>& convert_prim_indices(PrimConversion conv, const std::vector<uint32_t>& in) {
+    static std::vector<uint32_t> idx;
+    idx.clear();
     const size_t n = in.size();
     switch (conv) {
         case PrimConversion::Quads:
@@ -5950,10 +5946,10 @@ std::vector<uint32_t> convert_prim_indices(PrimConversion conv, const std::vecto
             for (size_t k = 1; k + 1 < n; ++k) idx.insert(idx.end(), {in[0], in[k], in[k + 1]});
             break;
         case PrimConversion::LineLoop:
-            idx = in;
+            idx.assign(in.begin(), in.end());
             if (!in.empty()) idx.push_back(in[0]);
             break;
-        default: idx = in; break;
+        default: idx.assign(in.begin(), in.end()); break;
     }
     return idx;
 }
@@ -6173,11 +6169,11 @@ void do_draw_arrays(const P_DrawArrays& p) {
         earlyz_mask_rebuild();   // [nvn] earlyz_mask: the registration mask, derived from what the list just got
     } else {
         // QUADS / QUAD_STRIP / POLYGON / LINE_LOOP: generate an index buffer
-        std::vector<uint32_t> in(p.count);
+        std::vector<uint32_t>& in = prim_in_scratch(p.count);
         for (uint32_t k = 0; k < p.count; ++k) in[k] = p.first + k;
         if (conv == PrimConversion::Quads && quad_split_candidate(p.mode, p.count, inst) &&
             quad_split_draw(p.count / 4, in, p.base_instance)) return;   // [nvn] quad_split
-        const std::vector<uint32_t> idx = convert_prim_indices(conv, in);
+        const std::vector<uint32_t>& idx = convert_prim_indices(conv, in);
         if (idx.empty()) return;
         if (!bind_u32_indices(idx)) return;
         const uint32_t n = static_cast<uint32_t>(idx.size());
@@ -6390,7 +6386,7 @@ void do_draw_elements(const P_DrawElements& p) {
     if (conv != PrimConversion::None || isz == 1) {
         const uint8_t* src = host_ptr(p.index_address);
         // widen to 32 bit and/or convert the primitive
-        std::vector<uint32_t> in(p.count);
+        std::vector<uint32_t>& in = prim_in_scratch(p.count);
         for (uint32_t i = 0; i < p.count; ++i) {
             uint32_t v = 0;
             if (isz == 1) v = src[i];
@@ -6403,7 +6399,7 @@ void do_draw_elements(const P_DrawElements& p) {
             for (uint32_t& v : corner) v += static_cast<uint32_t>(p.base_vertex);
             if (quad_split_draw(static_cast<uint32_t>(in.size() / 4), corner, p.base_instance)) return;
         }
-        const std::vector<uint32_t> idx = convert_prim_indices(conv, in);
+        const std::vector<uint32_t>& idx = convert_prim_indices(conv, in);
         if (idx.empty()) return;
         if (!bind_u32_indices(idx)) return;
         const uint32_t n = static_cast<uint32_t>(idx.size());
@@ -6498,7 +6494,7 @@ void draw_indirect_cpu(const P_DrawIndirect& p, PrimConversion conv, uint32_t is
             for (uint32_t k = 0; k < count; ++k) in[k] = v[2] + k;
         }
         count_primitives(p.mode, count, instances);
-        const std::vector<uint32_t> idx = convert_prim_indices(conv, in);
+        const std::vector<uint32_t>& idx = convert_prim_indices(conv, in);
         if (idx.empty() || !bind_u32_indices(idx)) continue;
         DrawOccScope docc_scope;   // [nvn] draw_occ: samples this draw passes (reported after the frame)
         vkCmdDrawIndexed(F->cb, static_cast<uint32_t>(idx.size()), instances, 0, base_vertex, base_instance);

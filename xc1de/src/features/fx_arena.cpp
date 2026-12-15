@@ -326,6 +326,8 @@ bool armed() { return g_armed; }
 
 bool enlarged() { return g_enlarged.load(std::memory_order_acquire); }
 
+bool can_enlarge() { return g_armed && g_reserved >= rules::kPool; }
+
 uint64_t size() { return g_armed ? g_size : 0; }
 
 uint64_t last_x() { return g_last_x.load(std::memory_order_relaxed); }

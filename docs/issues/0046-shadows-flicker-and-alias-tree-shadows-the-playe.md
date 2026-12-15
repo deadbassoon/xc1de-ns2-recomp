@@ -181,3 +181,10 @@ After the fix:
   Perf: shadows cost 0.63 ms GPU at s4; 120 fps is bound by the render thread, no cheap shadow-side win. Next: user A/B, then
   xc1de-feature.
 - 2026-12-14 15:04: status in-progress -> in-progress; branch feature/shadow-flicker -> feature/shadow-flicker
+- 2026-12-14 evening (user, on dev @ 477f590): the A/B rules out the resolve-size lead as the main cause: at shadow quality **1x**
+  the artefact is unchanged, only its resolution changes. Description: Shulk's shadow looks like two "layers" of shadow offset from
+  each other (blurry), then it sharpens again; intermittent, angle-dependent. Tree foliage shadows in the Colony 9 residential area
+  flicker/shimmer in a way that looks unintentional. Leads to check now: two shadow maps or cascades out of step (a stale map from
+  the previous frame sampled with this frame's matrices: present_ahead, mirror_capture ordering of the shadow constant buffer or the
+  map's write-back, a cascade/matrix UBO updated after the map was drawn), a temporal filter blending two different shadow frames,
+  cascade selection flipping. Next: investigate again (xc1de-investigator on Fable).
