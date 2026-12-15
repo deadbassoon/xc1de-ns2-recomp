@@ -214,6 +214,10 @@ public:
     bool note_device_lost(VkResult r, const char* where);
     std::string query_device_fault() const;
     void cmd_checkpoint(VkCommandBuffer cb, const char* tag) const;
+    // The same, split: intern_checkpoint returns the stable pointer for `tag` (null when checkpoints are off), cmd_checkpoint_stable
+    // sets it without the mutex/map. A caller that repeats a tag keeps the pointer (render passes: once per pass).
+    const char* intern_checkpoint(const char* tag) const;
+    void cmd_checkpoint_stable(VkCommandBuffer cb, const char* stable) const;
     std::string query_checkpoints() const;
 
     void set_name(VkObjectType type, uint64_t handle, const char* name);     // VK_EXT_debug_utils, no-op without it
