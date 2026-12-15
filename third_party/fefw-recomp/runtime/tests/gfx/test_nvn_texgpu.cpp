@@ -555,6 +555,30 @@ NXTEST(depth_textures) {
     teardown(r);
 }
 
+// Issue 0046 (review round 1): a lookup that only wants a texture's scale must not make its image. tex_gpu() creates the image at scale 1,
+// and an attachment keeps the scale of the image it already has, so a shadow map first reached through tex_gpu() would lose
+// [gfx] shadow_scale; tex_scale() reads 1 for a texture without an image and creates nothing.
+NXTEST(tex_scale_reads_without_creating_the_image) {
+    Rig r;
+    if (!bring_up(r)) {
+        CHECK(false);
+        return;
+    }
+    {
+        Tex d16;
+        CHECK(make_tex(d16, info(NVN_TEXTURE_TARGET_2D, 1024, 1024, 1, 1, NVN_FORMAT_DEPTH16)));
+        Texture* t = d16.t.get();
+        gpu::run_on_render_thread([&] {
+            CHECK(t->gpu == nullptr);
+            CHECK_EQ(gpu::tex_scale(t), 1.0f);
+            CHECK(t->gpu == nullptr);            // still no image: its first use as an attachment decides the scale
+            CHECK(gpu::tex_gpu(t) != nullptr);   // what the lookup must not do
+            CHECK(t->gpu != nullptr);
+        });
+    }
+    teardown(r);
+}
+
 // ---- 7: colour target transitions -----------------------------------------------------------------------------------------------
 NXTEST(color_target_transitions) {
     Rig r;

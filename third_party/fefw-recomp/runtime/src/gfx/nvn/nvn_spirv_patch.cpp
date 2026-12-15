@@ -8,6 +8,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <unordered_map>
 
 namespace nxrt::nvn::be::gpu {
 namespace {
@@ -1852,6 +1853,243 @@ bool spirv_scale_frag_image_atomic(const std::vector<uint32_t>& in, std::vector<
         i += len;
     }
     out[3] = bound;
+    return true;
+}
+
+}  // namespace nxrt::nvn::be::gpu
+
+// ---- spirv_tex_scale_floats (nvn_spirv_patch.h) -------------------------------------------------------------------------------------
+namespace nxrt::nvn::be::gpu {
+
+bool spirv_tex_scale_floats(const std::vector<uint32_t>& in, const SpvTexScaleRule* rules, size_t rule_count, std::vector<uint32_t>& out,
+                            uint32_t* sites_out) {
+    enum : uint32_t {
+        kOpName = 5, kOpExtInstImport = 11, kOpExtInst = 12, kOpCapability = 17, kOpTypeInt = 21, kOpTypeFloat = 22, kOpTypeVector = 23,
+        kOpTypeSampledImage = 27, kOpTypePointer = 32, kOpConstant = 43, kOpFunction = 54, kOpFunctionCall = 57, kOpVariable = 59, kOpLoad = 61, kOpStore = 62, kOpAccessChain = 65,
+        kOpInBoundsAccessChain = 66, kOpDecorate = 71, kOpMemberDecorate = 72, kOpCompositeExtract = 81, kOpCopyObject = 83, kOpImage = 100, kOpSelect = 169, kOpPhi = 245,
+        kOpImageQuerySizeLod = 103, kOpConvertSToF = 111, kOpFSub = 131, kOpFMul = 133, kOpFDiv = 136,
+        kDecorationBinding = 33, kDecorationOffset = 35, kCapabilityImageQuery = 50, kStorageUniformConstant = 0, kStorageUniform = 2,
+        kGlslFAbs = 4, kRenderScaleOffset = 0xc0,   // SupportBuffer::render_scale (nvn_shaders.h)
+    };
+    if (sites_out) *sites_out = 0;
+    if (in.size() < 5 || in[0] != 0x07230203u || !rules || !rule_count) return false;
+
+    std::unordered_map<uint32_t, std::string> names;
+    std::unordered_map<uint32_t, uint32_t> binding, int_const, ptr_pointee, ptr_storage, var_ptr_type, sampled_image;
+    std::unordered_map<uint32_t, uint32_t> scale_member;   // struct type -> the member at kRenderScaleOffset
+    uint32_t glsl = 0, f32 = 0, i32 = 0, u32 = 0, v2i = 0, ptr_uniform_f32 = 0;
+    bool has_image_query = false;
+    size_t caps_end = 0, first_fn = 0;
+    for (size_t i = 5; i < in.size();) {
+        const uint32_t op = in[i] & 0xffff, len = in[i] >> 16;
+        if (!len || i + len > in.size()) return false;
+        if (op == kOpFunction) { first_fn = i; break; }
+        const uint32_t* w = &in[i];
+        switch (op) {
+            case kOpCapability:
+                if (len >= 2 && w[1] == kCapabilityImageQuery) has_image_query = true;
+                caps_end = i + len;
+                break;
+            case kOpExtInstImport:
+                if (len >= 3 && !std::strncmp(reinterpret_cast<const char*>(&w[2]), "GLSL.std.450", (len - 2) * 4)) glsl = w[1];
+                break;
+            case kOpName:
+                if (len >= 3) {
+                    const char* s = reinterpret_cast<const char*>(&w[2]);
+                    names[w[1]] = std::string(s, strnlen(s, (len - 2) * 4));
+                }
+                break;
+            case kOpDecorate:
+                if (len >= 4 && w[2] == kDecorationBinding) binding[w[1]] = w[3];
+                break;
+            case kOpMemberDecorate:
+                if (len >= 5 && w[3] == kDecorationOffset && w[4] == kRenderScaleOffset) scale_member[w[1]] = w[2];
+                break;
+            case kOpTypeFloat:
+                if (len >= 3 && w[2] == 32) f32 = w[1];
+                break;
+            case kOpTypeInt:
+                if (len >= 4 && w[2] == 32) (w[3] ? i32 : u32) = w[1];
+                break;
+            case kOpTypeVector:
+                if (len >= 4 && w[3] == 2 && i32 && w[2] == i32) v2i = w[1];
+                break;
+            case kOpTypeSampledImage:
+                if (len >= 3) sampled_image[w[1]] = w[2];
+                break;
+            case kOpTypePointer:
+                if (len >= 4) {
+                    ptr_storage[w[1]] = w[2];
+                    ptr_pointee[w[1]] = w[3];
+                    if (w[2] == kStorageUniform && f32 && w[3] == f32) ptr_uniform_f32 = w[1];
+                }
+                break;
+            case kOpConstant:
+                if (len == 4 && (w[1] == i32 || w[1] == u32) && w[1]) int_const[w[2]] = w[3];
+                break;
+            case kOpVariable:
+                if (len >= 4) var_ptr_type[w[2]] = w[1];
+                break;
+            default: break;
+        }
+        i += len;
+    }
+    if (!first_fn || !glsl || !f32 || !i32 || !ptr_uniform_f32 || !caps_end) return false;
+
+    auto var_named = [&](const char* name) -> uint32_t {
+        for (const auto& kv : names)
+            if (kv.second == name && var_ptr_type.count(kv.first)) return kv.first;
+        return 0;
+    };
+    // the support buffer and its render_scale member
+    const uint32_t support = var_named("support_buffer");
+    if (!support) return false;
+    const auto sm = scale_member.find(ptr_pointee[var_ptr_type[support]]);
+    if (sm == scale_member.end()) return false;
+
+    struct Target {
+        uint8_t kind;
+        uint32_t block, sampler, sampled_ty, image_ty, slot;
+        uint32_t first, rows;
+    };
+    std::vector<Target> targets;
+    bool need_size = false;
+    for (size_t r = 0; r < rule_count; ++r) {
+        const SpvTexScaleRule& ru = rules[r];
+        Target t{};
+        t.kind = ru.kind;
+        t.block = var_named(ru.block);
+        t.sampler = var_named(ru.sampler);
+        if (!t.block || !t.sampler) continue;                 // this variant has no such map
+        const auto bd = binding.find(t.sampler);
+        const uint32_t pt = var_ptr_type[t.sampler];
+        if (bd == binding.end() || ptr_storage[pt] != kStorageUniformConstant) return false;
+        t.sampled_ty = ptr_pointee[pt];
+        const auto si = sampled_image.find(t.sampled_ty);
+        if (si == sampled_image.end()) return false;          // an array of samplers, or not a combined image sampler
+        t.image_ty = si->second;
+        t.slot = 1 + bd->second % 64;                         // support_for_draw: the fragment shader's i-th texture
+        if (t.slot >= 73) return false;
+        t.first = ru.first;
+        t.rows = ru.rows;
+        need_size |= ru.kind == SpvTexScaleRule::HalfTexel;
+        targets.push_back(t);
+    }
+    if (targets.empty()) return false;
+    auto target_for = [&](uint32_t block, uint32_t fi, bool* is_y) -> const Target* {
+        for (const Target& t : targets) {
+            if (t.block != block || fi < t.first) continue;
+            const uint32_t d = fi - t.first;
+            if (d / 4 >= t.rows || d % 4 > 1) continue;
+            *is_y = d % 4 == 1;
+            return &t;
+        }
+        return nullptr;
+    };
+
+    // the sites: OpLoad of a float through OpAccessChain <block> 0 <row> <component> with constant indices. Any other way into a listed
+    // float (a whole-row load, a computed index) cannot be followed: refuse the module rather than scale part of it.
+    std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> chains;   // result id -> (block, float index)
+    std::unordered_map<size_t, uint32_t> sites;                             // word offset of the OpLoad -> chain id
+    for (size_t i = first_fn; i < in.size();) {
+        const uint32_t op = in[i] & 0xffff, len = in[i] >> 16;
+        if (!len || i + len > in.size()) return false;
+        const uint32_t* w = &in[i];
+        if ((op == kOpAccessChain || op == kOpInBoundsAccessChain) && len >= 4) {
+            bool listed = false;
+            for (const Target& t : targets) listed |= t.block == w[3];
+            if (listed) {
+                const auto row = len >= 6 ? int_const.find(w[5]) : int_const.end();
+                const auto comp = len == 7 ? int_const.find(w[6]) : int_const.end();
+                if (len == 7 && w[1] == ptr_uniform_f32 && row != int_const.end() && comp != int_const.end() && comp->second < 4) {
+                    chains[w[2]] = {w[3], row->second * 4 + comp->second};
+                } else {
+                    // a shorter or computed chain: fine only when it cannot reach a listed row
+                    if (row == int_const.end()) return false;
+                    bool y = false;
+                    for (uint32_t c = 0; c < 4; ++c)
+                        if (target_for(w[3], row->second * 4 + c, &y)) return false;
+                }
+            }
+        } else if (op == kOpLoad && len >= 4) {
+            const auto c = chains.find(w[3]);
+            bool y = false;
+            if (c != chains.end() && target_for(c->second.first, c->second.second, &y)) {
+                if (w[1] != f32) return false;
+                sites[i] = w[3];
+            }
+        } else if (op == kOpStore || op == kOpCopyObject || op == kOpFunctionCall || op == kOpSelect || op == kOpPhi) {
+            // a listed float's pointer used by anything but a load: not followed
+            for (uint32_t k = 1; k < len; ++k) {
+                const auto c = chains.find(w[k]);
+                bool y = false;
+                if (c != chains.end() && target_for(c->second.first, c->second.second, &y)) return false;
+            }
+        }
+        i += len;
+    }
+    if (sites.empty()) return false;
+
+    uint32_t bound = in[3];
+    const bool add_cap = need_size && !has_image_query;
+    const bool add_v2i = need_size && !v2i;
+    if (add_v2i) v2i = bound++;
+    const uint32_t c_member = bound++, c_zero = bound++, c_one = bound++, c_half = bound++;
+    std::unordered_map<uint32_t, uint32_t> c_slot;   // slot -> constant id
+    for (const Target& t : targets)
+        if (!c_slot.count(t.slot)) c_slot[t.slot] = bound++;
+
+    out.clear();
+    out.reserve(in.size() + 64 + sites.size() * 48);
+    out.insert(out.end(), in.begin(), in.begin() + 5);
+    for (size_t i = 5; i < in.size();) {
+        const uint32_t len = in[i] >> 16;
+        if (add_cap && i == caps_end) out.insert(out.end(), {(2u << 16) | kOpCapability, static_cast<uint32_t>(kCapabilityImageQuery)});
+        if (i == first_fn) {
+            if (add_v2i) out.insert(out.end(), {(4u << 16) | kOpTypeVector, v2i, i32, 2u});
+            out.insert(out.end(), {(4u << 16) | kOpConstant, i32, c_member, sm->second});
+            out.insert(out.end(), {(4u << 16) | kOpConstant, i32, c_zero, 0u});
+            out.insert(out.end(), {(4u << 16) | kOpConstant, f32, c_one, 0x3f800000u});
+            out.insert(out.end(), {(4u << 16) | kOpConstant, f32, c_half, 0x3f000000u});
+            for (const auto& kv : c_slot) out.insert(out.end(), {(4u << 16) | kOpConstant, i32, kv.second, kv.first});
+        }
+        const auto site = sites.find(i);
+        if (site == sites.end()) {
+            out.insert(out.end(), in.begin() + static_cast<std::ptrdiff_t>(i), in.begin() + static_cast<std::ptrdiff_t>(i + len));
+            i += len;
+            continue;
+        }
+        const auto& ch = chains[site->second];
+        bool is_y = false;
+        const Target& t = *target_for(ch.first, ch.second, &is_y);
+        const uint32_t result = in[i + 2];
+        const uint32_t p_scale = bound++, raw_scale = bound++, scale = bound++, value = bound++;
+        // s = abs(support_buffer.render_scale[slot]) (negative marks a texture that matches the render target, support_for_draw)
+        out.insert(out.end(), {(6u << 16) | kOpAccessChain, ptr_uniform_f32, p_scale, support, c_member, c_slot[t.slot]});
+        out.insert(out.end(), {(4u << 16) | kOpLoad, f32, raw_scale, p_scale});
+        out.insert(out.end(), {(6u << 16) | kOpExtInst, f32, scale, glsl, static_cast<uint32_t>(kGlslFAbs), raw_scale});
+        out.insert(out.end(), {(4u << 16) | kOpLoad, f32, value, in[i + 3]});
+        if (t.kind == SpvTexScaleRule::Mul) {
+            out.insert(out.end(), {(5u << 16) | kOpFMul, f32, result, value, scale});
+        } else if (t.kind == SpvTexScaleRule::Div) {
+            out.insert(out.end(), {(5u << 16) | kOpFDiv, f32, result, value, scale});
+        } else {
+            // value - 0.5 * (s - 1) / textureSize(map).xy: the image is s times the game's size, so this is 0.5 / w * (1 - 1 / s)
+            const uint32_t simg = bound++, img = bound++, size = bound++, side_i = bound++, side = bound++, sm1 = bound++, num = bound++, delta = bound++;
+            out.insert(out.end(), {(4u << 16) | kOpLoad, t.sampled_ty, simg, t.sampler});
+            out.insert(out.end(), {(4u << 16) | kOpImage, t.image_ty, img, simg});
+            out.insert(out.end(), {(5u << 16) | kOpImageQuerySizeLod, v2i, size, img, c_zero});
+            out.insert(out.end(), {(5u << 16) | kOpCompositeExtract, i32, side_i, size, is_y ? 1u : 0u});
+            out.insert(out.end(), {(4u << 16) | kOpConvertSToF, f32, side, side_i});
+            out.insert(out.end(), {(5u << 16) | kOpFSub, f32, sm1, scale, c_one});
+            out.insert(out.end(), {(5u << 16) | kOpFMul, f32, num, sm1, c_half});
+            out.insert(out.end(), {(5u << 16) | kOpFDiv, f32, delta, num, side});
+            out.insert(out.end(), {(5u << 16) | kOpFSub, f32, result, value, delta});
+        }
+        i += len;
+    }
+    out[3] = bound;
+    if (sites_out) *sites_out = static_cast<uint32_t>(sites.size());
     return true;
 }
 
