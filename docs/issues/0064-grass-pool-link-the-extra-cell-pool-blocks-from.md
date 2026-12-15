@@ -2,11 +2,11 @@
 id: 0064
 title: Grass pool: link the extra cell-pool blocks from entry hooks on X's constructor and teardown (re-lift)
 type: chore
-status: triaged
+status: in-progress
 severity: S3
 area: gfx
 found_in: dev@0bd998f
-branch:
+branch: feature/grass-pool-hooks
 plan:
 reports: []
 soak:
@@ -91,3 +91,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
   History) are the failure cases the hooks must make impossible: the release must wait until the old grid's cells are gone (teardown
   hook), not a frame count. Start from dev in a new worktree. Then 0056 (the setting) after this.
 - 2026-12-15 12:03: status new -> triaged
+- 2026-12-15 12:33: status triaged -> in-progress; branch  -> feature/grass-pool-hooks
