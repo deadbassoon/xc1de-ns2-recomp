@@ -2,7 +2,7 @@
 id: 0052
 title: Replay counters: pass-restart reasons and unchanged-input set-cache hits (0047 diagnostics, before items 4 and 7)
 type: chore
-status: fix-ready
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -66,3 +66,5 @@ None for the user (diagnostics only, debug mode): with `[debug] enabled = 1` and
 - **Recommendation.** Item 4: the biggest pass ender is `run_list:8410` = Op::Barrier ending the pass (10.9/frame, ~5 draws each) because `[nvn] barrier_keeps_pass` is off (the flag already exists, default false: "Off until a run shows it is safe"); next the target changes in ensure_pass (9.4/frame, 2.7 draws), and two one-draw enders: `run_list:8290` (occlusion-counter report, 5/frame) and `run_list:8386` (framebuffer-feedback copy, 3.8/frame). Test barrier_keeps_pass=1 first (a flag, no code) and compare passes/frame and replay ms: up to ~11 of 32 passes. Item 7: worth doing: a third of set builds (52-54 of ~160/frame) repeat their layout's last inputs; skipping their resolve+hash is a decent part of the 15 % build_set share, less than the survey's 0.3 ms only if ~half are really cheap, so measure after.
 - Left: a pinned 4-core run; perf with replay_stats off vs on (sampling unchanged, 1-in-16). Status set to fix-ready (diagnostics only; no user Verify beyond none).
 - 2026-12-14 16:38: status in-progress -> fix-ready
+- 2026-12-14 16:41: status fix-ready -> in-progress
+- 2026-12-14 16:45 (main session): review round 1: the new counters count only on sampled frames (rs_on, 1 in 16) but were divided by every present, so all 0052 numbers above are ~16x low (31 passes/frame is really ~500, matching 0047's trace; barrier enders ~175/frame). Fixed in the report (per sampled frame, spf = 1/frames); built, check ok, not yet run. Next (paused for the night at the user's request): rerun run A (unpinned, render_place=3) and a real pinned 4-core run (an affinity mask on the process, not sched.host_cpus), rewrite the numbers and the recommendation, then back to fix-ready.
