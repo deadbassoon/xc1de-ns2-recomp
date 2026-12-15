@@ -14,7 +14,7 @@
 //      replaces. At 60 fps that loop is 62 % of main's wall time (0054).
 //
 // Neither function has a hook site and both are reached by direct calls (the limiter aside), so nothing here needs a re-lift:
-//   - [xc1de] job_wait = 1: wrappers on the sdk's nn::os::YieldThread and nn::os::UnlockMutex (fn_register over the sdk's
+//   - [xc1de] job_wait = 1 (2: only in main's long wait for the render job, caller main+0x9b4ddc): wrappers on the sdk's nn::os::YieldThread and nn::os::UnlockMutex (fn_register over the sdk's
 //     definitions: every import of main lands in them). Every UnlockMutex whose return address lies in the job system
 //     (main+0x9b1000..0x9b6200: posting a job, taking one, the queue walk after a job has ended) counts as an event. A YieldThread
 //     from one of the three sites waits (WaitOnAddress on the event counter) when the passes before it saw no event from
@@ -63,13 +63,14 @@ constexpr uint64_t kJobLo = 0x9b1000, kJobSpan = 0x9b6200 - 0x9b1000;   // retur
 constexpr uint32_t kQuietPasses = 2;      // passes without a foreign event before the first wait of a stretch
 constexpr uint32_t kPenaltyPasses = 256;  // passes polled as the game does after a wait missed something; doubles up to kPenaltyMax
 constexpr uint32_t kPenaltyMax = 1u << 16;
+constexpr uint64_t kLongCaller = 0x9b4ddc;     // main+0x9b4d80's first wait: main waits here for the render job (6 of 8.6 ms at 120 fps)
 constexpr uint64_t kHelpSite = 0x9b1d48;       // the yield of the wait that runs jobs itself (the worker object is in x21)
 constexpr uint64_t kWorkerJobStamp = 464;      // worker: the time its last job ended (main+0x9b60d0: x0 = worker + 464, main+0x970720)
 constexpr uint64_t kTimerPtr = 0xbe6000 + 888; // -> the global holding the game's timer object (main+0x970720); state at +76
 
 uint64_t g_main = 0;
 nxrt::GuestFn g_orig_yield = nullptr, g_orig_unlock = nullptr, g_orig_limiter = nullptr, g_orig_wait_event = nullptr, g_orig_timed_wait_event = nullptr;
-std::atomic<bool> g_job_wait{false};
+std::atomic<int> g_job_wait{0};   // 0 off, 1 every wait, 2 only the long wait (kLongCaller)
 std::atomic<int64_t> g_limiter_margin_us{0};
 int64_t g_probe_frames = 0;
 
@@ -287,7 +288,10 @@ void wrap_yield(::Ctx* c) {
         g_other_passes.fetch_add(1, std::memory_order_relaxed);
     }
     bool waited = false, timed_out = false, missed = false;
-    if (g_job_wait.load(std::memory_order_relaxed)) {
+    const int mode = g_job_wait.load(std::memory_order_relaxed);
+    // Mode 2 waits only in the frame's long wait; the short waits (a job main has just posted and needs back at once) poll as
+    // the game does. The caller of main+0x9b1ba0 is the return address in its frame record ([x29 + 8], as caller_slot reads it).
+    if (mode == 1 || (mode == 2 && *reinterpret_cast<const uint64_t*>(c->x[29] + 8) - g_main == kLongCaller)) {
         // One stretch of waiting (one call of main+0x9b1ba0) is told from the next by the call site, the stack pointer and, on main,
         // the frame.
         const uint32_t frame = tl_main ? g_frame.load(std::memory_order_relaxed) : 0;
@@ -384,10 +388,10 @@ void limiter_poll(::Ctx* c, float target_s) {
 }
 
 void install(uint64_t main_base) {
-    const bool job_wait = nxrt::config_get_bool("xc1de", "job_wait", false);
+    const int64_t job_wait = nxrt::config_get_int("xc1de", "job_wait", 0);
     const int64_t margin_us = nxrt::config_get_int("xc1de", "limiter_wait", 0);
     const int64_t probe = nxrt::config_get_int("xc1de", "main_probe", 0);
-    if (!job_wait && margin_us <= 0 && probe <= 0) return;
+    if (job_wait <= 0 && margin_us <= 0 && probe <= 0) return;
     std::thread([=] {
         if (!xc1de_framerate::wait_for_build(main_base)) {
             NXLOG_W(kCh, "main is not the XC1 DE NS2 build these addresses were found in: [xc1de] job_wait / limiter_wait / main_probe left off");
@@ -396,10 +400,10 @@ void install(uint64_t main_base) {
         g_main = main_base;
         g_probe_frames = probe > 0 ? probe : 0;
         bool waits = false;
-        if (job_wait || probe > 0) {
+        if (job_wait > 0 || probe > 0) {
             waits = wrap_export(kYieldName, wrap_yield, &g_orig_yield);
-            if (waits && job_wait) {
-                if (wrap_export(kUnlockName, wrap_unlock, &g_orig_unlock)) g_job_wait.store(true);
+            if (waits && job_wait > 0) {
+                if (wrap_export(kUnlockName, wrap_unlock, &g_orig_unlock)) g_job_wait.store(job_wait >= 2 ? 2 : 1);
             }
         }
         if (g_job_wait.load() || probe > 0) {   // the frame count (the job wait tells one frame's waits from the next's) and the probe
@@ -412,7 +416,7 @@ void install(uint64_t main_base) {
         }
         if (margin_us > 0) g_limiter_margin_us.store(margin_us);
         NXLOG_I(kCh, "main's busy waits: job wait %s, limiter wait %s (%lld us before the deadline), probe every %lld frames",
-                g_job_wait.load() ? "on (the job system's YieldThread waits for an event)" : "off", margin_us > 0 ? "on" : "off",
+                g_job_wait.load() == 2 ? "on, the long wait only (main+0x9b4ddc)" : g_job_wait.load() ? "on (the job system's YieldThread waits for an event)" : "off", margin_us > 0 ? "on" : "off",
                 static_cast<long long>(margin_us > 0 ? margin_us : 0), static_cast<long long>(g_probe_frames));
     }).detach();
 }
