@@ -2,7 +2,7 @@
 id: 0064
 title: Grass pool: link the extra cell-pool blocks from entry hooks on X's constructor and teardown (re-lift)
 type: chore
-status: new
+status: triaged
 severity: S3
 area: gfx
 found_in: dev@0bd998f
@@ -49,11 +49,24 @@ Proposed (main session, 2026-12-15; to be checked against the code):
   allocated at main+0x6d91d0, the free list set up at main+0x6d9224..0x6d9250) and on the teardown main+0x6d9470 (direct calls only,
   per the comment in fx_arena.cpp). Constructor hook: run it, then append our blocks to the fresh list before any cell is taken.
   Teardown hook: release the set exactly when X dies (no kRetireFrames, no keep_pointed_into for pool sets).
-- The cap becomes a fixed answer: sites present and sets reserved (and the stream pointer checked at install) -> 2.5x allowed,
-  otherwise 1.5x. Without the re-lift the hooks never run and the game behaves as without 0057.
+- The cap becomes a fixed answer: constructor hook seen (see the second answer below) and sets reserved (and the stream pointer
+  checked at install) -> 2.5x allowed (or the re-measured cap), otherwise 1.5x. Without the re-lift the hooks never run and the game behaves as without 0057.
 - Remove the frame-begin pool inference from fx_arena.cpp (the arena-block part of fx_arena may still need the draw thunk).
-Open: can a sandbox run test new entry hook sites before the user's re-lift (how did 0060 test its site?); is X always built before
-the area load writes the grass radius (if not, the cap waits on a flag set by the constructor hook).
+Open questions, answered in the main session (2026-12-15):
+- **Testing new sites before the user's re-lift: yes.** 0060 did it with a patched test exe:
+  `F:\Games\XB\work\measure\grass-draw\build.py` takes the install's lifted `build\lift\main\c_001a.cpp`, inserts
+  `if (nx_hook_entry(c, 0x71006aa520ULL)) return;` after the function's `c->fn = ...;` line, recompiles that one object with the
+  install's zig, relinks with the rest of `build\obj-zig\objects.rsp`, and the run uses it through
+  `agent-run.ps1 -Exe <that exe>` (the install's exe is not replaced). Copy that script to `work\measure\grass-pool\`, find the
+  `c_*.cpp` that holds each new function (rg `void f_71006d8920(`, `f_71006d9470(`), patch each one (keep 0x6aa520's line too, or
+  the native grass draw is off in the runs) and link once. The install's exe (2026-12-10) has no site yet: the user has not
+  re-lifted. Add the sites to `xc1de/sites/sites-main.txt` as well; the user's re-lift picks them up.
+- **Is X built before the area load writes the grass radius: not known from the code read so far, so do not depend on it.**
+  The runtime cannot ask the exe which sites it has, so "sites present" can only be learned when a hook first runs. Make the
+  cap wait for a flag the constructor hook sets (the existing `dense_epoch()` + gfx_ns2.cpp watcher re-applies the radius when the
+  answer changes, as 0057 rule 8 did). Then the order does not matter. Log the order once in the test exe (constructor hook
+  vs. the radius write in `grass_apply`) and record it under Evidence. With no hook the flag never sets and the cap stays at
+  1.5x, which is the pre-0057 behaviour.
 
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
@@ -77,3 +90,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
   free list, constructor fn 0x6d8920 / 0x6d91a8..0x6d9254, teardown 0x6d9470, grid teardown 0x69ec68). Its review rounds 1-3 (0057
   History) are the failure cases the hooks must make impossible: the release must wait until the old grid's cells are gone (teardown
   hook), not a frame count. Start from dev in a new worktree. Then 0056 (the setting) after this.
+- 2026-12-15 12:03: status new -> triaged
