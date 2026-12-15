@@ -3,6 +3,7 @@
 #include "test_framework.h"
 
 #include "nxrt/abi.h"
+#include "nxrt/config.h"
 #include "nxrt/kernel.h"
 #include "nxrt/memory.h"
 #include "nxrt/svc.h"
@@ -466,5 +467,53 @@ NXTEST(svc_call_count_counts_memory_calls) {
     CHECK_EQ(svc(0x01, 0, 2 * kMiB).rc, 0u);
     CHECK_EQ(svc(0x01, 0, 4 * kMiB).rc, 0u);
     CHECK_EQ(nxrt::svc_call_count(0x01) - before, 2ull);
+    teardown();
+}
+
+// [memory] vamm_run_reserve (issue 0050): the new granules of one call share one host reservation, so a GetWriteWatch can cover them in
+// one query. A granule unmapped out of the middle is decommitted (it faults, and maps again with zero pages); the reservation goes with
+// its last granule.
+NXTEST(map_physical_memory_run_reserve) {
+    setup();
+    nxrt::config_set("memory", "vamm_run_reserve", "1");
+    auto host = [](uint64_t a) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        VirtualQuery(reinterpret_cast<void*>(a), &mbi, sizeof mbi);
+        return mbi;
+    };
+    const uint64_t addr = mem::kAliasBase + 0x800000;
+    const uint64_t size = 8 * kMiB, mid = addr + 3 * kMiB;
+    CHECK_EQ(svc(0x2C, addr, size).rc, 0u);
+    CHECK_EQ(reinterpret_cast<uint64_t>(host(addr + size - kPg).AllocationBase), addr);   // one reservation for the whole call
+    *word_at(addr) = 0x1111u;
+    *word_at(mid) = 0x2222u;
+    *word_at(addr + size - kPg) = 0x3333u;
+
+    CHECK_EQ(svc(0x2D, mid, kMiB).rc, 0u);                      // a hole: free for the guest, decommitted on the host, still reserved
+    CHECK_EQ(query(mid).type, kTypeFree);
+    CHECK_EQ(touch(mid, false), 0);
+    CHECK_EQ(host(mid).State, static_cast<DWORD>(MEM_RESERVE));
+    CHECK_EQ(*word_at(addr), 0x1111u);
+    CHECK_EQ(*word_at(addr + size - kPg), 0x3333u);
+    CHECK_EQ(svc(0x2C, mid, kMiB).rc, 0u);                      // mapped again inside the live reservation: zero pages
+    CHECK_EQ(*word_at(mid), 0u);
+    CHECK_EQ(reinterpret_cast<uint64_t>(host(mid).AllocationBase), addr);
+    CHECK_EQ(svc(0x2C, addr + size, kMiB).rc, 0u);              // a later call beside it: its own reservation
+    CHECK_EQ(reinterpret_cast<uint64_t>(host(addr + size).AllocationBase), addr + size);
+
+    CHECK_EQ(svc(0x2D, addr, 2 * kMiB).rc, 0u);                 // unmapped piece by piece: released with the last one
+    CHECK_EQ(svc(0x2D, addr + 2 * kMiB, 3 * kMiB).rc, 0u);
+    CHECK_EQ(host(addr).State, static_cast<DWORD>(MEM_RESERVE));
+    CHECK_EQ(*word_at(addr + size - kPg), 0x3333u);
+    CHECK_EQ(svc(0x2D, addr + 5 * kMiB, 3 * kMiB).rc, 0u);
+    CHECK_EQ(host(addr).State, static_cast<DWORD>(MEM_FREE));
+    CHECK_EQ(host(addr + size - kPg).State, static_cast<DWORD>(MEM_FREE));
+    CHECK_EQ(host(addr + size).State, static_cast<DWORD>(MEM_COMMIT));
+
+    nxrt::config_set("memory", "vamm_run_reserve", "0");        // without the key: one reservation per granule, as before
+    CHECK_EQ(svc(0x2C, addr, kMiB).rc, 0u);
+    CHECK_EQ(reinterpret_cast<uint64_t>(host(addr + 0x10000).AllocationBase), addr + 0x10000);
+    CHECK_EQ(svc(0x2D, addr, kMiB).rc, 0u);
+    CHECK_EQ(svc(0x2D, addr + size, kMiB).rc, 0u);
     teardown();
 }

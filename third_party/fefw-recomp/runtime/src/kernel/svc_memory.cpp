@@ -4,6 +4,7 @@
 // transfer and physical memory views in the alias region. The address space and the Horizon vm map are in include/nxrt/memory.h.
 #include <windows.h>
 
+#include <algorithm>
 #include <bit>
 
 #include <cstddef>
@@ -716,6 +717,25 @@ uint64_t physical_limit() {
 }
 constexpr uint64_t kGranule = mem::kAllocGranularity;
 constexpr uint64_t kGranulePages = kGranule / mem::kPage;
+
+// [memory] vamm_run_reserve (issue 0050, default off): MapPhysicalMemory reserves each run of new granules of a call as ONE host
+// reservation instead of one per 64 KiB granule. GetWriteWatch cannot cross two reservations, so with one per granule the capture's
+// write-watch poll pays one call for every granule that holds a tracked page (~1,500 a frame in XC1DE NS2); inside a long reservation
+// one call covers a whole span. A run stays reserved until its last granule is unmapped: a granule unmapped before that is decommitted
+// (its pages fault, as released ones do) and can be mapped again, but the host address stays taken for anything else (alias_alloc
+// there fails). g_phys_runs: reservation base -> size and the granules of it that hold mapped pages. A granule outside every run is
+// its own reservation, as without the key.
+struct PhysRun {
+    uint64_t size = 0;
+    uint64_t live = 0;
+};
+std::map<uint64_t, PhysRun> g_phys_runs;
+std::map<uint64_t, PhysRun>::iterator run_of(uint64_t g) {
+    auto it = g_phys_runs.upper_bound(g);
+    if (it == g_phys_runs.begin()) return g_phys_runs.end();
+    --it;
+    return g < it->first + it->second.size ? it : g_phys_runs.end();
+}
 static_assert(kGranulePages == 16, "the page mask of a granule is 16 bits");
 
 uint16_t page_bits(uint64_t g, uint64_t lo, uint64_t hi) {   // the pages of granule g inside [lo, hi)
@@ -746,6 +766,7 @@ void map_physical_memory(::Ctx* c) {
     }
     std::lock_guard lk(g_mu);
     release_wait();   // under g_mu, so no unmap queues more meanwhile: granules unmapped before are free on the host again
+    const bool run_reserve = config_get_bool("memory", "vamm_run_reserve", false);
     const uint64_t end = addr + size;
     if (end < addr || !in_map_region(addr, size)) {
         fail(c, "MapPhysicalMemory (outside the map region)", kernel::kInvalidMemoryState, addr, size, 0);
@@ -757,7 +778,7 @@ void map_physical_memory(::Ctx* c) {
         auto it = g_phys.find(g);
         const uint16_t add = static_cast<uint16_t>(want & ~(it == g_phys.end() ? 0 : it->second));
         if (!add) continue;
-        bool ok = it != g_phys.end() || granule_free(g);
+        bool ok = it != g_phys.end() || run_of(g) != g_phys_runs.end() || granule_free(g);
         uint64_t busy_page = g;
         for (uint64_t i = 0; ok && i < kGranulePages; ++i) {
             const uint64_t page = g + i * mem::kPage;
@@ -770,7 +791,7 @@ void map_physical_memory(::Ctx* c) {
             // Name what is in the way. "range holds other memory" alone cannot tell our own earlier VAMM setup from a
             // mapping the guest really made there: the title runs the allocator setup twice, 60 GiB each (HANDOVER
             // 90.5c/90.8), and on 2026-11-19 11:00 the title died at 5.4 s on 0x22d5800000 before the first frame.
-            const bool host_busy = it == g_phys.end() && !granule_free(g);
+            const bool host_busy = it == g_phys.end() && run_of(g) == g_phys_runs.end() && !granule_free(g);
             if (host_busy) {
                 MEMORY_BASIC_INFORMATION mbi{};
                 if (VirtualQuery(reinterpret_cast<const void*>(busy_page), &mbi, sizeof mbi) == sizeof mbi) {
@@ -808,13 +829,22 @@ void map_physical_memory(::Ctx* c) {
         const uint16_t want = page_bits(g, addr, end);
         auto it = g_phys.find(g);
         if (it == g_phys.end()) {
+            auto run = run_of(g);
+            uint64_t bytes = run == g_phys_runs.end() ? kGranule : 0;   // 0: reserved already (an emptied granule of a live run)
+            if (bytes && run_reserve)   // every new granule that follows in this call (all checked free above) goes into the same reservation
+                for (uint64_t n = g + kGranule; n < end && g_phys.find(n) == g_phys.end() && run_of(n) == g_phys_runs.end(); n += kGranule) bytes += kGranule;
             // MEM_WRITE_WATCH: the write tracker reads which pages the CPU wrote (GetWriteWatch) instead of making them read-only; a
             // protection change under a live GPU import of these pages hung the NVIDIA GPU once the CPU and GPU overlapped (write_watch.cpp)
-            if (VirtualAlloc(reinterpret_cast<void*>(g), static_cast<SIZE_T>(kGranule), MEM_RESERVE | MEM_WRITE_WATCH, PAGE_READWRITE) != reinterpret_cast<void*>(g)) {
+            if (bytes && VirtualAlloc(reinterpret_cast<void*>(g), static_cast<SIZE_T>(bytes), MEM_RESERVE | MEM_WRITE_WATCH, PAGE_READWRITE) != reinterpret_cast<void*>(g)) {
                 NXLOG_E(kTag, "MapPhysicalMemory: reserving %llx failed, error %lu", U(g), static_cast<unsigned long>(GetLastError()));
                 svc_ret(c, kernel::kOutOfMemory);
                 return;
             }
+            if (bytes > kGranule) {
+                run = g_phys_runs.emplace(g, PhysRun{bytes, 0}).first;
+                mem::ww::vamm_reservation(g, bytes, true);
+            }
+            if (run != g_phys_runs.end()) ++run->second.live;
             it = g_phys.emplace(g, uint16_t{0}).first;
         }
         const uint16_t add = static_cast<uint16_t>(want & ~it->second);
@@ -869,6 +899,7 @@ void unmap_physical_memory(::Ctx* c) {
     // fault right after the call like the console's. kDeferGranules: 4 MiB.
     constexpr uint64_t kDeferGranules = 64;
     const bool defer = ((end + kGranule - 1) / kGranule) - (addr / kGranule) >= kDeferGranules;
+    std::vector<uint64_t> emptied;   // granules without a mapped page left whose run reservation stays (ascending)
     for (uint64_t g = addr & ~(kGranule - 1); g < end; g += kGranule) {
         auto it = g_phys.find(g);
         if (it == g_phys.end()) continue;
@@ -878,8 +909,23 @@ void unmap_physical_memory(::Ctx* c) {
         it->second = static_cast<uint16_t>(it->second & ~drop);
         g_phys_pages -= static_cast<uint64_t>(std::popcount(drop));
         if (it->second == 0) {
-            if (defer) release_later(g);   // the host reservation goes on the release thread
-            else VirtualFree(reinterpret_cast<void*>(g), 0, MEM_RELEASE);
+            const auto run = run_of(g);
+            if (run != g_phys_runs.end()) {   // [memory] vamm_run_reserve: the reservation goes with its last granule; until then decommit
+                if (--run->second.live == 0) {
+                    mem::ww::vamm_reservation(run->first, run->second.size, false);
+                    if (defer) release_later(run->first);
+                    else VirtualFree(reinterpret_cast<void*>(run->first), 0, MEM_RELEASE);
+                    emptied.erase(std::remove_if(emptied.begin(), emptied.end(), [&](uint64_t e) { return e >= run->first && e < run->first + run->second.size; }),
+                                  emptied.end());
+                    g_phys_runs.erase(run);
+                } else {
+                    emptied.push_back(g);
+                }
+            } else if (defer) {
+                release_later(g);   // the host reservation goes on the release thread
+            } else {
+                VirtualFree(reinterpret_cast<void*>(g), 0, MEM_RELEASE);
+            }
             mem::vm_set(g, kGranule, mem::kMemFree, 0);   // the granule's other pages were free already
             g_phys.erase(it);
             continue;
@@ -889,6 +935,13 @@ void unmap_physical_memory(::Ctx* c) {
                 VirtualFree(reinterpret_cast<void*>(g + i * mem::kPage), static_cast<SIZE_T>(mem::kPage), MEM_DECOMMIT);
                 mem::vm_set(g + i * mem::kPage, mem::kPage, mem::kMemFree, 0);
             }
+    }
+    for (size_t i = 0; i < emptied.size();) {   // decommitted, one call per stretch (a decommit may cross granules of one reservation)
+        size_t j = i + 1;
+        const auto run = run_of(emptied[i]);
+        while (j < emptied.size() && emptied[j] == emptied[j - 1] + kGranule && run_of(emptied[j]) == run) ++j;
+        VirtualFree(reinterpret_cast<void*>(emptied[i]), static_cast<SIZE_T>((j - i) * kGranule), MEM_DECOMMIT);
+        i = j;
     }
     NXLOG_D(kTag, "UnmapPhysicalMemory(addr %llx, size %llx)", U(addr), U(size));
     svc_ret(c, kernel::kOk);
@@ -966,7 +1019,13 @@ void svc_memory_reset_for_tests() {
     std::lock_guard lk(g_mu);
     for (auto& kv : g_windows) alias_free(kv.first);
     g_windows.clear();
-    for (auto& kv : g_phys) VirtualFree(reinterpret_cast<void*>(kv.first), 0, MEM_RELEASE);
+    for (auto& kv : g_phys)
+        if (run_of(kv.first) == g_phys_runs.end()) VirtualFree(reinterpret_cast<void*>(kv.first), 0, MEM_RELEASE);
+    for (auto& kv : g_phys_runs) {
+        mem::ww::vamm_reservation(kv.first, kv.second.size, false);
+        VirtualFree(reinterpret_cast<void*>(kv.first), 0, MEM_RELEASE);
+    }
+    g_phys_runs.clear();
     g_phys.clear();
     g_phys_pages = 0;
     g_maps.clear();

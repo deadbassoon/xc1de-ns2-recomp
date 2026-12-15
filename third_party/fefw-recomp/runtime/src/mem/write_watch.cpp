@@ -26,6 +26,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <thread>
 #include <utility>
 
@@ -918,7 +919,29 @@ void set_capture_owns_vamm(bool on) { g_capture_owns_vamm.store(on); }
 bool region_is_vamm(const Region* r) { return r && r->vamm; }
 
 namespace {
-// capture_poll, exclusive lock: the GetWriteWatch(RESET) of pages [p_lo, p_hi) of r (one reservation or many); written armed pages to out.
+// [memory] vamm_run_reserve (issue 0050): the host reservations MapPhysicalMemory made that are longer than one 64 KiB granule, base -> end.
+// GetWriteWatch fails (ERROR_INVALID_PARAMETER) on a range that crosses two reservations, so capture_poll cuts its spans at these ends; a
+// page outside every entry lies in a reservation of one granule. A leaf lock (taken under a region's lock and under the kernel's memory lock).
+std::shared_mutex g_run_mu;
+std::map<uint64_t, uint64_t> g_runs;
+std::atomic<size_t> g_run_count{0};
+// The end of the reservation that holds addr (shared lock held).
+uint64_t reservation_end(uint64_t addr) {
+    auto it = g_runs.upper_bound(addr);
+    if (it != g_runs.begin() && addr < std::prev(it)->second) return std::prev(it)->second;
+    return (addr & ~(kGranuleBytes - 1)) + kGranuleBytes;
+}
+}  // namespace
+
+void vamm_reservation(uint64_t base, uint64_t size, bool live) {
+    std::unique_lock lk(g_run_mu);
+    if (live) g_runs[base] = base + size;
+    else g_runs.erase(base);
+    g_run_count.store(g_runs.size(), std::memory_order_release);
+}
+
+namespace {
+// capture_poll, exclusive lock: the GetWriteWatch(RESET) of pages [p_lo, p_hi) of r (inside one reservation); written armed pages to out.
 // False when the range cannot be queried.
 bool cp_query(Region* r, uint64_t p_lo, uint64_t p_hi, std::vector<PVOID>& addrs, uint32_t now, std::vector<uint64_t>& out) {
     uint64_t span_lo = r->base + p_lo * kPage;
@@ -1022,7 +1045,42 @@ void capture_poll(Region* r, std::vector<uint64_t>& out) {
     // Same switch as poll_write_watch above ([mem] ww_span).
     static const bool span_enabled = nxrt::config_get_bool("memory", "ww_span", true);
     bool done = false;
-    if (span_enabled) {
+    if (span_enabled && g_run_count.load(std::memory_order_acquire) != 0) {
+        // [memory] vamm_run_reserve: reservations longer than a granule exist. Spans of watched words, joined across gaps of up to
+        // kRunGapWords words without a watched page (a query costs ~1.2 us, a page it passes over ~2.5 ns), cut at the reservations' ends;
+        // a piece without a watched page is not queried.
+        constexpr uint64_t kRunGapWords = 4;
+        auto any_watched = [&](uint64_t p0, uint64_t p1) {   // a watched page in [p0, p1)
+            for (uint64_t w = p0 >> 6; w <= (p1 - 1) >> 6; ++w) {
+                uint64_t bits = watched(w);
+                if (w == p0 >> 6) bits &= ~((uint64_t{1} << (p0 & 63)) - 1);
+                if (w == (p1 - 1) >> 6 && ((p1 - 1) & 63) != 63) bits &= (uint64_t{1} << (((p1 - 1) & 63) + 1)) - 1;
+                if (bits) return true;
+            }
+            return false;
+        };
+        std::shared_lock rl(g_run_mu);
+        bool ok = true;
+        for (uint64_t w0 = w_first; w0 <= w_last && ok;) {
+            const uint64_t first_bits = watched(w0);
+            if (!first_bits) { ++w0; continue; }
+            uint64_t w1 = w0, last_bits = first_bits, gap = 0;
+            for (uint64_t w = w0 + 1; w <= w_last; ++w) {
+                const uint64_t nb = watched(w);
+                if (nb) { w1 = w; last_bits = nb; gap = 0; }
+                else if (++gap > kRunGapWords) break;
+            }
+            uint64_t p = w0 * 64 + static_cast<uint64_t>(std::countr_zero(first_bits));
+            const uint64_t p_hi = std::min<uint64_t>(r->npages, w1 * 64 + (64 - static_cast<uint64_t>(std::countl_zero(last_bits))));
+            while (p < p_hi && ok) {
+                const uint64_t e = std::min(p_hi, (reservation_end(r->base + p * kPage) - r->base) / kPage);
+                if (any_watched(p, e)) ok = cp_query(r, p, e, addrs, now, out);
+                p = e;
+            }
+            w0 = w1 + 1;
+        }
+        done = ok;   // a piece that cannot be queried (its reservation went away): the per-granule pass below, which drops such pages
+    } else if (span_enabled) {
         // Coalesce watched words across gaps <= 1 word (256 KiB) so GetWriteWatch skips dead holes between armed slices.
         constexpr uint64_t kMaxGapWords = 1;
         bool span_ok = true;
