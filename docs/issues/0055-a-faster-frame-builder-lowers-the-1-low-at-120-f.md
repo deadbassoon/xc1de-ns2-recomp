@@ -2,7 +2,7 @@
 id: 0055
 title: A faster frame builder lowers the 1% low at 120 fps (guest waits rise)
 type: bug
-status: in-progress
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -178,6 +178,16 @@ Review round 1 (commit 59bb611):
    same settings and affinity, a guess otherwise).
 4. `auto` candidates are cut to `[sched] host_cpus` when it is set (`si.pool`); without it: the guests' pool plus processor 0's core, inside the process
    affinity. Efficiency cores are never taken (the pool can contain them on a 6P+E CPU).
+Review round 2 (commit f543d74):
+1. Which mode runs: the user's `controls.ini` has `[latency] mode = off`, and agent-run copies that file into the sandbox, so every run of this issue
+   and the user's play pace with the limiter (`lowlat: low latency: off (mode 0, backend none)`); the gap was for `mode = auto/on` only. Now
+   `apply_frame_cap` hands the floor to the low-latency module (`lowlat_note_cap(cap, floor_ms)`), and the Reflex minimum interval is
+   `lowlat_min_interval_us(cap, floor)` (`include/nxrt/lowlat_interval.h`): the cap's period, never under the refresh period. With vsync the cap is
+   already under the refresh rate (116, or hz x 0.9995), so the number changes only for a cap above the refresh rate; what Reflex does after a late
+   frame is the driver's and is not measured. In this game the present-call limiter (`nvn_present.cpp:155`, which does not ask `paces_frames`) waits
+   with its floor under Reflex too; the skipped wait is the main-loop path (`play.cpp:1037/1925`) of other games.
+2. `nxrt_mutex_held()` (`host_place_pick.h`): a name that cannot be opened for any reason but ERROR_FILE_NOT_FOUND is held. Used by
+   `CpuRegistry::others()` and `sched_slots_held_elsewhere()`.
 Original proposal:
 1. **Place nvn-render by default** (`kernel/host_place.cpp`): a new `render_place = auto` default that gives the render thread a
    physical core the console core model leaves free **in the same L3 domain as the builder's console core** (on the 7900X3D:
@@ -241,6 +251,15 @@ recur tonight (fewer runs overlapped; other agents' builds not recorded), so the
 run-to-run noise (fff new 94-98 vs base 101: nothing is placed in either; one run each, not repeated). The fff and ff pairs ran back to back; the
 unpinned "new" run lost the game slot twice (an hour's wait each), so its pair is 024245 / 040548, 80 minutes apart.
 
+### After review round 2 (DLL f543d74 clean)
+- `gfx_lowlat_interval.reflex_interval_is_never_under_the_refresh_floor` (new, `tests/gfx/test_lowlat_interval.cpp`): 116 on 120 Hz 8620 us, vsync cap
+  8337 us, 144 on 120 Hz **8334 us (before: 6944, the cap's period alone)**; pass.
+- `kernel_render_place.registry_unopenable_name_counts_as_held` (new): a mutex with an empty DACL, `OpenMutexA` refused with error 5; **before (the
+  round-1 `others()`): processor reported free, 2 checks FAIL; after: held, `hold()` returns 0, pass** (group 7/7). Both built standalone as above.
+- Confirmation run `20261215-042828` (same command; -Set `xc1de.fps=120, sched.place_log=1, nvn.replay_stats=600, latency.mode=auto`, `debug.enabled=1`):
+  PASS, 0 errors; `low latency: on (backend NVIDIA Reflex)`, `Reflex sleep mode set: ... interval 8620 us`, limiter in the present call;
+  measured windows 116.0 / 116.0 fps, 1% low 101.6 / 100.2, replay 4.7 ms, `auto`: ideal 3 -> 0, affinity 3.
+
 ## Diagnostics added
 None new beyond the setting `[latency] refresh_floor` (promoted: keys.tsv/key-docs.tsv, default on; the escape hatch for the limiter floor).
 `[sched] render_place` default is now `auto` and logs what it chose (`render_place = auto: ...`); `place_log` unchanged.
@@ -292,3 +311,6 @@ Round 1: no probes. The `auto` log line now also names the usable mask and the p
      ERROR_ACCESS_DENIED (an elevated nxrt process's mutex); `hold()` then fails and `pick_auto` retries the same core 4 times. Treat any failure
      other than ERROR_FILE_NOT_FOUND as held; same in `sched_slots_held_elsewhere`'s `held` lambda.
 - 2026-12-15 04:25: status fix-ready -> in-progress
+- 2026-12-15 04:40 (xc1de-feature): review round 2 fixed (f543d74), two unit checks with before/after, one confirmation run with `latency.mode=auto`
+  (116 fps, 1% low 100-102). Not done: the runtime's ctest build; Reflex's behaviour after a late frame on the main-loop path (no game here uses it).
+- 2026-12-15 04:36: status in-progress -> fix-ready
