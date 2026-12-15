@@ -9,3 +9,8 @@
 # function, then scales the prop LOD and grass layer distances in the decompressed chunk. Nothing changes at the default settings.
 entryhook 7100982c40   # chunk decompressor, zlib (x3 = xbc1 header, x4 = buffer)
 entryhook 7100982de0   # chunk decompressor, the other codec (same arguments)
+
+# Dense grass draw (xc1de/src/features/grass_draw.cpp, issue 0060): the per-frame draw of the dense grass group, reached by direct
+# calls only. The hook does the function's work in host code (the split, list-2 case; any other call runs the function). Without this site (an exe lifted
+# before it was added) the function runs as lifted.
+entryhook 71006aa520   # grass group draw (x1 = list, x3 = stream writer, x4 / x5 = cell lists)
