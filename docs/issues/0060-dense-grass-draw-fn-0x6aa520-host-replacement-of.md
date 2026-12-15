@@ -42,6 +42,29 @@ found no lifted function above 1.6 % / 0.14 ms of guest-83 in perf_rotate (film-
 scene (grass on screen) or it is spread over callees/inlined helpers the survey counted apart; settle it with the sampler before
 writing code.
 
+### Step 1: reconciled with 0054 (xc1de-feature, 2026-12-14 night; existing profiles, no new run)
+Inclusive samples of `f_71006aa520` on guest-83 per window, from the folded sampler profiles both issues used:
+
+| profile | scene | window | fn 0x6aa520 incl. / all samples | ms per frame |
+|---|---|---|---|---|
+| 0054 `frame-builder-survey\a120.folded` (perf_rotate.tt, film-0027 slot 1: commercial district at night, x1) | town, little grass | t160 | 34 / 4970 (0.7 %) | 0.06 |
+| 0037 `grass-ring-2\runs\20261214-121652` (walk_grass.tt, slot 2: grass field by day, x1, radius 50) | grass field | walk | 1221 / 10990 (11.1 %; 26 % of busy 4745) | 1.0 |
+| 0037 `...-124757` (same, x8 d=1.5, radius 75) | grass field | walk | 2770 / 11170 (24.8 %; 41 % of busy 6777) | 2.1-2.3 |
+
+Both are right: **the cost follows the grass in view**. 0054's survey scene has almost none (the function is 0.06 ms there, under its
+1.6 % line); in a grass field the one function is a quarter of the frame builder at x1 and two fifths at x1.5. Nothing is spread over
+callees: of the 2272 inclusive samples of run 121652 (all windows) 1880 are the function's own lifted code, 340 `host_import`
+(sinf / cosf / sqrtf), 51 `f_7100675bb0`. So a replacement is worth it where grass is on screen and does nothing for perf_rotate.
+
+Two facts the brief did not have [read in code]:
+- fn 0x6aa520 is reached by direct calls only (`bl` at 0x6a0170 and a tail `b` at 0x6a04ac, both in fn 0x6a00c0, itself direct from
+  0x69f75c): `fn_register` cannot wrap it. It needs **`entryhook 71006aa520` in `xc1de/sites/sites-main.txt` and a re-lift of main**
+  (Set up, once), as 0037's chunk decompressors did. On an exe without the site the hook never fires and the lifted code runs.
+- It is 2088 instructions: four loops (list x4 or list x5, each with the list unsplit or split over 32 buckets when bit 2 of
+  u16 [x1+0x22] is set), seven inlined copies of the per-instance body. The whole function is replaced, not one loop.
+Test exe for this branch: the install's lift with the one hook line added to `c_001a.cpp`, compiled and linked with setup's flags
+(`F:\Games\XB\work\measure\grass-draw\build.py` -> `xc1de_boot.exe` there; run with `agent-run.ps1 -Exe`).
+
 ## Root cause
 Not a defect: lifted code cost (0057).
 
