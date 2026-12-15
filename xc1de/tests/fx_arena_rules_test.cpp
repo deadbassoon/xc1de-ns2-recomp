@@ -101,20 +101,20 @@ uint64_t make_none() { return 0; }
 
 void pool_no_hook() {   // an exe without the sites: the hooks never run, the ring stays at 1.5x
     PoolBook b;
-    CHECK(!dense_ok(true, true, b));
-    CHECK(!dense_ok(false, true, b));
+    CHECK(!dense_ok(true, true, true, b));
+    CHECK(!dense_ok(false, true, true, b));
 }
 
 void pool_area_change() {   // round 3 findings 1 and 2: a set is free exactly at X's teardown, and the next X takes it at once
     PoolBook b;
     const int s1 = b.construct(kX1, true, make_ok);
     CHECK(s1 == 0);
-    CHECK(dense_ok(true, true, b));
+    CHECK(dense_ok(true, true, true, b));
     CHECK(b.release(kX1, true) == s1);   // teardown: the grid freed every cell first (clean)
     CHECK(b.sets[s1].holder == 0);
     CHECK(b.construct(kX2, true, make_ok) == s1);   // no retire delay, no second set made
     CHECK(!b.sets[1].base);
-    CHECK(dense_ok(true, true, b));
+    CHECK(dense_ok(true, true, true, b));
 }
 
 void pool_two_alive() {   // the next X is constructed before the old one is torn down: each holds its own set
@@ -123,7 +123,7 @@ void pool_two_alive() {   // the next X is constructed before the old one is tor
     CHECK(s1 >= 0 && s2 >= 0 && s1 != s2);
     CHECK(b.release(kX1, true) == s1);
     CHECK(b.set_of(kX2) == s2);
-    CHECK(dense_ok(true, true, b));
+    CHECK(dense_ok(true, true, true, b));
 }
 
 void pool_unclean_kept() {   // round 3 finding 2: a set with a cell still in use at teardown is never handed out again
@@ -139,39 +139,41 @@ void pool_exhausted() {   // no set for an X: it keeps the game's pool, the ring
     PoolBook b;
     for (unsigned i = 0; i < kPoolSets; ++i) CHECK(b.construct(0x3000000000ull + i * 0x10000, true, make_ok) >= 0);
     CHECK(b.construct(kX3, true, make_ok) == -1);
-    CHECK(!dense_ok(true, true, b));
+    CHECK(!dense_ok(true, true, true, b));
     CHECK(b.release(kX3, true) == -1);   // torn down holding nothing
-    CHECK(dense_ok(true, true, b));
+    CHECK(dense_ok(true, true, true, b));
     PoolBook c;
     CHECK(c.construct(kX1, true, make_none) == -1);   // the kernel region gave nothing
-    CHECK(!dense_ok(true, true, c));
+    CHECK(!dense_ok(true, true, true, c));
 }
 
 void pool_bare_again() {   // review 1.1: a bare X constructed again over the same address with a set free must not stay bare
     PoolBook b;
     for (unsigned i = 0; i < kPoolSets; ++i) CHECK(b.construct(0x3000000000ull + i * 0x10000, true, make_ok) >= 0);
     CHECK(b.construct(kX3, true, make_ok) == -1);
-    CHECK(!dense_ok(true, true, b));
+    CHECK(!dense_ok(true, true, true, b));
     CHECK(b.release(0x3000000000ull, true) == 0);   // a set comes free; kX3's constructor runs again without a teardown
     CHECK(b.construct(kX3, true, make_ok) == 0);
-    CHECK(dense_ok(true, true, b));
+    CHECK(dense_ok(true, true, true, b));
 }
 
-void pool_reclaim() {   // review 1.2: a kept set comes free once its nodes are all back
+void pool_kept_stays_kept() {   // review 2.1: a kept set is never handed out again, also to an X built at the dead X's address
     PoolBook b;
     const int s = b.construct(kX1, true, make_ok);
     CHECK(b.release(kX1, false) == s);
-    CHECK(!b.reclaim([](uint64_t) { return false; }));
-    CHECK(b.sets[s].holder == kKept);
-    CHECK(b.reclaim([](uint64_t) { return true; }));
-    CHECK(b.construct(kX2, true, make_ok) == s);
+    for (int round = 0; round < 3; ++round) {
+        const int t = b.construct(kX1, true, make_ok);   // a late free may have put the set's node into this X's list
+        CHECK(t >= 0 && t != s);
+        CHECK(b.sets[s].holder == kKept);
+        CHECK(b.release(kX1, true) == t);
+    }
 }
 
 void pool_not_fresh() {   // a free list not as the constructor leaves it: no set appended, the ring falls back while X lives
     PoolBook b;
     CHECK(b.construct(kX1, false, make_ok) == -1);
     CHECK(!b.sets[0].base);
-    CHECK(!dense_ok(true, true, b));
+    CHECK(!dense_ok(true, true, true, b));
 }
 
 void pool_constructed_again() {   // the constructor over a live X (its list set up anew): the old set leaves first, never two sets
@@ -185,11 +187,18 @@ void pool_constructed_again() {   // the constructor over a live X (its list set
     CHECK(held == 1);
 }
 
+void pool_count_guard() {   // review 2.3: a grass list near the u16 instance count turns the dense ring off
+    PoolBook b;
+    b.construct(kX1, true, make_ok);
+    CHECK(dense_ok(true, true, true, b));
+    CHECK(!dense_ok(true, true, false, b));
+}
+
 void pool_stream_gate() {   // the stream not ours or the extension off: no
     PoolBook b;
     b.construct(kX1, true, make_ok);
-    CHECK(!dense_ok(true, false, b));
-    CHECK(!dense_ok(false, true, b));
+    CHECK(!dense_ok(true, false, true, b));
+    CHECK(!dense_ok(false, true, true, b));
 }
 
 }  // namespace
@@ -205,7 +214,8 @@ int main() {
     pool_area_change();
     pool_two_alive();
     pool_bare_again();
-    pool_reclaim();
+    pool_kept_stays_kept();
+    pool_count_guard();
     pool_unclean_kept();
     pool_exhausted();
     pool_not_fresh();

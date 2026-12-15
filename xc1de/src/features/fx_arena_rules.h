@@ -80,16 +80,11 @@ struct PoolBook {
             if (sets[i].base && sets[i].holder == x) return static_cast<int>(i);
         return -1;
     }
-    // A set kept out for good whose nodes have all come back since (X's cells freed after its teardown): free again. Returns whether any.
-    template <class Clean> bool reclaim(Clean clean) {
-        bool any = false;
-        for (auto &s : sets)
-            if (s.base && s.holder == kKept && clean(s.base)) s.holder = 0, any = true;
-        return any;
-    }
     // X's teardown, or its constructor running again over a live X (both end the free list that held the set). clean: no node of the
     // set is in use (each block is one free node of its full size again), so no cell there can be freed or read later: the set is
-    // free at once. Else it is kept out for good. Returns the set's index, -1 if X held none.
+    // free at once. Else it is kept out for good, never reclaimed: a cell freed late goes into the list at [X+0x128] of the dead X,
+    // and an X built again at that address would hold it in a live list (review round 2 of issue 0064). Returns the set's index, -1
+    // if X held none.
     int release(uint64_t x, bool clean) {
         bare.erase(x);
         const int i = set_of(x);
@@ -123,9 +118,10 @@ struct PoolBook {
 
 // The dense grass ring may pass 1.5x (features/gfx_ns2.cpp): the extension is in place (the stream enlarged at install, the hooks
 // registered), the stream of the frames drawn so far is ours, X's constructor hook has run (an exe without the site never gets
-// here: the cap stays 1.5x, the behaviour before issue 0057), and every X alive holds a set.
-inline bool dense_ok(bool extended, bool stream_ok, const PoolBook &b) {
-    return extended && stream_ok && b.hooked && b.bare.empty();
+// here: the cap stays 1.5x, the behaviour before issue 0057), every X alive holds a set, and no grass list drawn so far came near
+// the u16 instance count of the draw (count_ok, kListCountGuard).
+inline bool dense_ok(bool extended, bool stream_ok, bool count_ok, const PoolBook &b) {
+    return extended && stream_ok && count_ok && b.hooked && b.bare.empty();
 }
 
 }  // namespace xc1de_fx_arena::rules

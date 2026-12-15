@@ -30,15 +30,24 @@ uint64_t size();
 // features/gfx_ns2.cpp's grass probe reads it. Any thread; X may be deleted soon after, so read it only through checked loads.
 uint64_t last_x();
 
-// Issues 0057 / 0064 (rules 6-8 in fx_arena.cpp). True when the grass cell pool can be extended: [xc1de] grass_pool, the code check
-// passed, the frame instance stream was enlarged at install and the entry hooks on X's constructor and teardown are registered (they
+// Issues 0057 / 0064 (rules 6-8 in fx_arena.cpp). True when the grass cell pool can be extended: [xc1de] grass_pool, [xc1de]
+// grass_dense_max above kDenseConsolePool, the code check passed, the frame instance stream was enlarged at install and the entry hooks on X's constructor and teardown are registered (they
 // run only with the sites 71006d8920 / 71006d9470 in the exe). Call after install().
 bool dense_extended();
-// Rule 8: dense_extended(), X's constructor hook has run, every X alive holds a block set and the instance stream drawn is ours. The
+// Rule 8: dense_extended(), X's constructor hook has run, every X alive holds a block set, the instance stream drawn is ours and no
+// grass list came near the u16 count (list_count_high). The
 // dense ring passes 1.5x only while this holds (features/gfx_ns2.cpp); dense_epoch() changes with every change of the answer, so the
 // loaded rings are re-capped live. False with an exe without the sites. Any thread.
 bool dense_ring_ok();
 uint64_t dense_epoch();
+
+// The most the game's own cell pool and instance stream hold (issues 0037, 0057); gfx_ns2.cpp's kGrassDenseConsolePool. At or below
+// it ([xc1de] grass_dense_max) install() leaves the pool and the stream as the game has them.
+constexpr float kDenseConsolePool = 1.5f;
+// Issue 0064 review 2.3: the dense draw (main+0x6aa520) counts a list's instances in a u16. features/grass_draw.cpp sees each list
+// and calls list_count_high() once one holds this many (any thread): the dense ring falls back to kDenseConsolePool for the session.
+constexpr uint32_t kListCountGuard = 60000;
+void list_count_high(uint32_t n);
 
 // For the grass probe (any thread, checked loads only): the frame instance stream W of the latest frame begin (0: none; u32 [W+4] is
 // a frame's room, u32 [W+8] the bytes written this frame); whether [addr, addr + len) lies in one of our pool blocks; and the cell

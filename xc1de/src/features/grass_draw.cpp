@@ -24,6 +24,7 @@
 // The function is reached by direct calls only: the hook needs `entryhook 71006aa520` in xc1de/sites/sites-main.txt and a re-lift.
 #include "features/grass_draw.h"
 #include "features/grass_draw_rules.h"
+#include "features/fx_arena.h"
 
 #include <immintrin.h>
 #include <intrin.h>
@@ -530,6 +531,10 @@ bool fill_table(::Ctx *c) {
 
 NGD_FMA int hook(::Ctx *c, uint64_t, void *) {
     if (t_in) return 0;   // our own call of the function: run it
+    // Issue 0064 review 2.3: the call's instances (both lists, 32-bit sums of the cells' u16 counts) against the u16 the function
+    // counts them in; near it, the dense ring falls back to 1.5x (fx_arena.cpp rule 7). Every call, native or lifted.
+    if (const uint32_t n = count_list(c->x[4], 0x10) + count_list(c->x[5], 0x18); n >= xc1de_fx_arena::kListCountGuard)
+        xc1de_fx_arena::list_count_high(n);
     if (g_table.load(std::memory_order_acquire) != 2 && !fill_table(c)) return 0;
     if (g_ab) return run_ab(c);
     Counts k;

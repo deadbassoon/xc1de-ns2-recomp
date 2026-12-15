@@ -57,18 +57,26 @@
 //     constructor f_71006d8920 (one caller, the owner's acquire main+0x67d7a0) and its teardown f_71006d9470 (the owner's release
 //     main+0x67d830 when X's count u32 [X+8] drops to 0, and the ctx teardown main+0x67c794), which frees X0. The constructor hook runs
 //     the constructor, then appends a set's blocks to the fresh list before anything can take a cell (rules::PoolBook::construct: a
-//     free set, else a new one from the kernel region, at most kPoolSets). The teardown hook releases X's set before X0 goes: the map's
-//     grass grid frees every cell into X's list before it releases X (main+0x69e670: the grid teardown 0x69ee60, then 0x67d800), so
-//     each block is one free node of its full size again, and the set is free at once (clean). A set with a node still in use (a grid
-//     that did not free its cells, e.g. the ctx teardown) is kept out for good: a cell there could still be read or freed. An X whose
-//     constructor finds no set keeps the game's pool (its far ring fills in late, nothing is at risk).
+//     free set, else a new one from the kernel region, at most kPoolSets). The teardown hook judges X's set as the teardown begins and
+//     releases it after the teardown has returned (so no constructor on another thread rewrites the set's headers while X's list still
+//     links it). The judgement: the map's grass grid frees every cell into X's list before it releases X (main+0x69e670: the grid
+//     teardown 0x69ee60, then 0x67d800), so each block is one free node of its full size again, and the set is free (clean). The
+//     teardown itself touches no node: it finalizes X's lock objects (X+0x18..0x110), frees X0 ([X+0x7168], main+0x9bca60) and clears
+//     [X+0x7168] / [X+0x71f0] / [X+0x7260]. A set with a node still in use (a grid that did not free its cells, e.g. the ctx teardown)
+//     is kept out for good, never reclaimed: a cell freed later goes into the list of the dead X (main+0x6a0a3c..0x6a0a64 appends at
+//     [X+0x128]), which an X built at the same address then owns. An X whose constructor finds no set keeps the game's pool (its far
+//     ring fills in late, nothing is at risk).
 //  7. The dense ring's instances (0x38 bytes each, main+0x6aa520 and the other grass draws) go into a frame writer W =
 //     [[ctx+8]+0x10] with no check against its size: u32 main+0xbf60d8 = 0x600000, half per frame = 56173 instances. install() writes
 //     kStreamSize there before the game makes W (main+0x6dd9d8 reads it once, through the pointer at main+0xbe3c30), after checking the
-//     code and the pointer. Each new W drawn is checked once: its frame room u32 [W+4] (fn 0x775bb0) must be ours, else the dense ring
-//     falls back for good (E line).
+//     code and the pointer, and only when [xc1de] grass_dense_max asks for more than kDenseConsolePool (a default install keeps the
+//     console's 6 MiB: W's storage comes from the allocator object at [main+0xbe35d8] through fn 0x770bd0, whose headroom is not
+//     known). Each new W drawn is checked once: its frame room u32 [W+4] (fn 0x775bb0) must be ours, else the dense ring falls back
+//     for good (E line). A grass list drawn with kListCountGuard instances or more (features/grass_draw.cpp, list_count_high) turns
+//     the dense ring off for good as well (W line): the draw counts a list's instances in a u16.
 //  8. dense_ring_ok() (features/gfx_ns2.cpp lets the dense ring pass 1.5x only while it holds) = rules::dense_ok: the extension in
-//     place, the constructor hook has run, every X alive holds a set and the stream is ours. With an exe lifted without the sites the
+//     place, the constructor hook has run, every X alive holds a set, the stream is ours and no list came near the u16 count. With an
+//     exe lifted without the sites the
 //     hooks never run and the ring stays at 1.5x (as before issue 0057). Each change bumps dense_epoch(); gfx_ns2.cpp's grass watcher
 //     then re-applies the cap to the loaded rings live, so the order of X's construction and the area's radius write does not matter.
 //
@@ -207,6 +215,7 @@ rules::PoolBook g_book;
 std::atomic<uint64_t> g_set_base[rules::kPoolSets] = {};
 bool g_pool_on = false;                      // install_pool's checks passed, the stream size written, the hooks registered
 bool g_stream_bad = false;                   // a W drawn had less room than ours (rule 7), for good
+bool g_count_high = false;                   // a grass list drawn came near the u16 instance count (rule 7), for good
 std::atomic<uint64_t> g_stream_seen{0};      // the last W checked
 std::atomic<bool> g_dense_ok{false};         // dense_ring_ok(), rule 8
 std::atomic<uint64_t> g_dense_epoch{0};      // dense_epoch(): changes of g_dense_ok
@@ -312,7 +321,7 @@ template <class T> void wr(uint64_t a, T v) { std::memcpy(reinterpret_cast<void 
 
 // Rule 8, under g_mu: the dense ring's answer, and a new epoch when it changed.
 void publish_dense() {
-    const bool d = rules::dense_ok(g_pool_on, !g_stream_bad, g_book);
+    const bool d = rules::dense_ok(g_pool_on, !g_stream_bad, !g_count_high, g_book);
     if (g_dense_ok.exchange(d, std::memory_order_acq_rel) != d) g_dense_epoch.fetch_add(1, std::memory_order_acq_rel);
 }
 
@@ -371,7 +380,6 @@ void pool_constructed(uint64_t x) {
                                 : "grass pool: X 0x%llx constructed again: its block set at 0x%llx still has cells in use: kept out for good",
                   static_cast<unsigned long long>(x), static_cast<unsigned long long>(b));
     }
-    if (g_book.reclaim(set_clean)) pool_line(false, "grass pool: a kept block set came free again (its cells were freed after the teardown)");
     const uint64_t x0 = rd<uint64_t>(x + kXBlock);
     const uint64_t node = x0 + kGamePoolOff, head = rd<uint64_t>(x + kXPoolHead), tail = rd<uint64_t>(x + kXPoolTail);
     const bool fresh = x0 && rd<uint64_t>(x + kXPoolBase) == node && head == node && tail == node && rd<uint32_t>(node + 0x1c) == kPoolNode &&
@@ -399,12 +407,18 @@ void pool_constructed(uint64_t x) {
     publish_dense();
 }
 
-// Rule 6, as X's teardown begins (its hook; X0 is freed right after): X's set leaves, free at once when clean.
-void pool_torn_down(uint64_t x) {
+// Rule 6, as X's teardown begins (its hook, before the lifted teardown): whether X's set is clean.
+bool pool_clean_now(uint64_t x) {
+    std::lock_guard<std::mutex> g(g_mu);
+    const int i = g_book.set_of(x);
+    return i >= 0 && set_clean(g_book.sets[i].base);
+}
+
+// Rule 6, after X's teardown has returned (its hook): X's set leaves, free at once when it was clean as the teardown began.
+void pool_torn_down(uint64_t x, bool clean) {
     std::lock_guard<std::mutex> g(g_mu);
     const int i = g_book.set_of(x);
     const uint64_t base = i >= 0 ? g_book.sets[i].base : 0;
-    const bool clean = base && set_clean(base);
     g_book.release(x, clean);
     if (base)
         pool_line(!clean, clean ? "grass pool: X 0x%llx torn down: its block set at 0x%llx is free again"
@@ -426,10 +440,11 @@ int ctor_hook(::Ctx *c, uint64_t, void *) {
 int dtor_hook(::Ctx *c, uint64_t, void *) {
     if (t_in_dtor) return 0;   // the call below, running the teardown itself
     const uint64_t x = c->x[0];
-    t_in_dtor = true;
-    g_dtor(c);   // the teardown walks X's free list (the set's blocks): the set stays X's until it has returned
+    const bool clean = x && pool_clean_now(x);   // judged before the teardown (rule 6), released after it: X's list links the set
+    t_in_dtor = true;                            // until X is gone, so no constructor may take and rewrite it before then
+    g_dtor(c);
     t_in_dtor = false;
-    if (x) pool_torn_down(x);
+    if (x) pool_torn_down(x, clean);
     return 1;
 }
 
@@ -562,6 +577,15 @@ bool dense_extended() { return g_pool_on; }
 
 bool dense_ring_ok() { return g_dense_ok.load(std::memory_order_acquire); }
 
+void list_count_high(uint32_t n) {
+    std::lock_guard<std::mutex> g(g_mu);
+    if (g_count_high) return;
+    g_count_high = true;
+    NXLOG_W(kTag, "grass pool: a grass list drawn holds %u instances (the draw counts them in a u16; guard %u): the dense ring falls "
+            "back to %.3gx for the session", n, kListCountGuard, static_cast<double>(kDenseConsolePool));
+    publish_dense();
+}
+
 uint64_t dense_epoch() { return g_dense_epoch.load(std::memory_order_acquire); }
 
 bool pool_block_has(uint64_t addr, uint64_t len) {
@@ -585,6 +609,14 @@ void install_pool(uint64_t main_base) {
     if (nxrt::config_get_int("xc1de", "grass_pool", 1) <= 0) {
         NXLOG_I(kTag, "grass pool: [xc1de] grass_pool = 0: the game's %u KiB cell pool and %u KiB instance stream (dense grass ring at "
                 "most 1.5x)", kPoolNode / 1024, kGameStreamSize / 1024);
+        return;
+    }
+    // The extension serves only a dense ring past the console's (gfx_ns2.cpp grass_dense_cap reads the same key once): without that
+    // the game keeps its own pool and stream, and the dense ring its 1.5x.
+    const double want = nxrt::config_get_double("xc1de", "grass_dense_max", kDenseConsolePool);
+    if (!(want > kDenseConsolePool)) {
+        NXLOG_I(kTag, "grass pool: [xc1de] grass_dense_max = %.3g: the game's %u KiB cell pool and %u KiB instance stream (dense grass "
+                "ring at most %.3gx)", want, kPoolNode / 1024, kGameStreamSize / 1024, static_cast<double>(kDenseConsolePool));
         return;
     }
     for (const Word &w : kPoolWords) {
