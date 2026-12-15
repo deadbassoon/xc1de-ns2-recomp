@@ -2,11 +2,11 @@
 id: 0053
 title: main's job polling spins without waiting: yield when it finds nothing (0047 item 6, 4-core)
 type: feature
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@55194a0
-branch:
+branch: feature/main-spin
 plan:
 reports: []
 soak:
@@ -60,3 +60,4 @@ Before/after table on the masks above; the 0026/0027 checks still pass.
 - 2026-12-14 14:38: new
 - 2026-12-14 (main session): filed (4-core track).
 - 2026-12-14 14:38: status new -> triaged
+- 2026-12-14 21:54: status triaged -> in-progress; branch  -> feature/main-spin
