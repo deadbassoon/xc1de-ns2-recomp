@@ -62,3 +62,7 @@ console, dense x1.5).
 - 2026-12-14 (main session): filed from the user's wish; waits on 0057 for the range.
 - 2026-12-14 22:00: status new -> triaged
 - 2026-12-15 (main session): the 2.5 cap from 0057 was a cost limit of the lifted dense draw (4.2 ms at x2.5, 4.5 at x3); with 0060's native draw (~14x faster, ~0.3 ms at x2.5 derived) it no longer holds. Re-measure the range with the native draw active (after the re-lift): x2.5 / x3 / x4 with fps, pool free, stream high-water, u16 list counts, GPU time and shots; cap = the largest that holds and still looks different (stream high-water barely grew 2.5 -> 3, so the game may fade far grass anyway).
+- 2026-12-15 (main session): precondition from 0064: before the dense ring becomes a user-facing setting past 1.5x, measure a
+  full-grass map (needs a Gaur Plain fixture) at x2.5 / x3 / x4: per-call instance count of the dense draw (the game's list counts
+  in a u16: Colony 9 reaches 36k of 65535 at x2.5) and stream high-water. That picks between a fixed cap with margin and a list
+  split (hook on the list build). The memory for it comes from 0064's install-time reservation (and later 0066's mechanism).
