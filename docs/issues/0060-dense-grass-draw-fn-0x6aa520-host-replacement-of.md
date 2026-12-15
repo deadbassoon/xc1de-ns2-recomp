@@ -2,7 +2,7 @@
 id: 0060
 title: Dense grass draw fn 0x6aa520: host replacement of its per-instance loop
 type: feature
-status: in-progress
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@477f590
@@ -83,7 +83,12 @@ the back with their alpha in the tag).
 - Same operations in the same order, fused (`fma`) exactly where the game's code has fmadd / fmla / fmls, file compiled with
   `fp contract(off)`. sin / cos come from a 256-entry table filled on the first call by the guest's own sinf / cosf (the angle is a hash
   with 256 values), so no tolerance is needed: **bit for bit** for inputs without NaNs (NaN payloads are not reproduced; the grass
-  data has none). It writes no byte the lifted code does not write and has no bounds the lifted code lacks.
+  data has none). It writes no byte the lifted code does not write.
+- Two passes (review round 1): pass 1 writes nothing and computes every instance's fade step and record (`features/grass_draw_rules.h`
+  `classify`), counted per bucket; if a bucket would get more records than the caller's A + B, or any record at all with A = B = 0
+  (`fits`), or the global object / axis pointer is null or unmapped, the call is left to the lifted function. Pass 2 stores and writes.
+  The lifted function has neither check (it loads the bucket pointers from its stack at 0x6abd40 / 0x6abdec whether or not
+  0x6aa6ac / 0x6aa6e8 stored them, and never compares the cursors); fn 0x675bb0 is a plain getter (adrp; add; ldr x0, [x8]; ret).
 - Armed only if the function's code hashes to the known build (FNV-1a over its 0x2084 bytes), its imports are lifted functions and
   the processor has FMA. `[xc1de] native_grass_draw` (default 1) turns it off.
 - **Needs `entryhook 71006aa520` in `xc1de/sites/sites-main.txt` (added) and a re-lift of main**: the function is reached by direct
@@ -123,6 +128,15 @@ sandbox `F:\Games\XB\work\sandbox\grass-draw-native\runs\<stamp>`, agent-run PAS
 - Smoke (install's exe, no hook site, 60 s, reference ini, no -Set): `20261215-024302` PASS, 0 errors, 116.0 fps; the module arms and the
   hook never fires (lifted code, as today).
 
+- **Review round 1 (2026-12-15), after the fixes**, DLL at 04d8e85, same commands: x1.5 `20261215-030204` **PASS** (9201 calls, 114 M
+  instances, 88.7 M front + 2.81 M back, 0 differ; lifted 2.0-2.4 ms, host 0.16-0.19 ms a call); x1 `20261215-031254` **PASS** (9206
+  calls, 52.2 M instances, 34.7 M front + 1.81 M back, 0 differ; lifted 0.80-1.0 ms, host 0.068-0.083 ms). The plan pass costs the host
+  version ~15 %: 12x instead of 14x. No call was refused by the bound and none ran lifted only in either run (the 5216 "other" calls
+  of run `-225449` did not recur: not explained).
+- Unit test `xc1de/tests/grass_draw_rules_test.cpp` (target `xc1de_grass_draw_rules_test`, ctest `xc1de_grass_draw_rules`): the fade
+  step (in, out, snap, crossing 0, NaNs) and the bucket bound (a bucket that was not laid out, one record too many, no wrap). Passed
+  (build\rt, with `xc1de_fx_arena_rules`: 2 of 2). It has no "before": the bound did not exist before this round.
+
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 - `[xc1de] grass_draw_ab` (debug key, promoted: `kDebugKeys`, `config/key-docs.tsv`, MODIFICATIONS.md): the per-call A/B compare and
@@ -157,3 +171,8 @@ sandbox `F:\Games\XB\work\sandbox\grass-draw-native\runs\<stamp>`, agent-run PAS
   3. `[main+0xc0fd10]` and the axis pointer are dereferenced without a null check (the game reads the first through fn 0x675bb0).
   Fix each, keep the A/B compare passing, add a unit test of the classify / bound logic if possible.
 - 2026-12-15 02:59: status fix-ready -> in-progress
+- 2026-12-15 (xc1de-feature, review round 1 fixed at 04d8e85): (1) + (2) a plan pass before any write: each instance classified, the
+  records counted per bucket and checked against the caller's A + B (`rules::fits`; a bucket not laid out has A + B = 0), lifted on any
+  mismatch; the lifted code itself is unchecked on both (addresses in Fix). (3) null and `is_mapped` checks on [main+0xc0fd10] and the
+  axis pointer, lifted otherwise; 0x675bb0 is a plain getter. Unit test of classify / fits added; A/B rerun at x1 and x1.5: 0 differ.
+- 2026-12-15 04:10: status in-progress -> fix-ready
