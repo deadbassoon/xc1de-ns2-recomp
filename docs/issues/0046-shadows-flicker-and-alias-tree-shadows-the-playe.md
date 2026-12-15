@@ -2,7 +2,7 @@
 id: 0046
 title: Shadows flicker and alias (tree shadows, the player's shadow redraws) at some angles
 type: bug
-status: fix-ready
+status: in-progress
 severity: S3
 area: gfx
 found_in: dev@55194a0
@@ -361,3 +361,11 @@ After the fix of part 1 (this branch):
 - 2026-12-15 (xc1de-feature, review round 1 fixed, d85a25f): both findings fixed with unit tests, mask table rerun (s4 2.9 %, s1
   5.3 %; Regression check 3). Status fix-ready.
 - 2026-12-15 04:21: status in-progress -> fix-ready
+- 2026-12-15 (review round 2 of part 1, two important findings): (1) `nvn_block_source.h` `Remembered` is only updated when an edited
+  draw replays in the same submission that captured its address; captures in other submissions and pages re-copied by
+  `cap_ensure_slow` after a lost run never update it, yet rule 2 returns it as if the device copy still held it (frame N+1's ring
+  captured in a submission without the resolve, resolve replays in the next: stale frame-N matrices and taps); (2) the block-source
+  fix does nothing for polled pools (heap pools always, vamm pools with `mirror_capture_at = replay`): only `cap->runs` reach
+  `g_cap_cur`, so it falls back to live pool memory. The reviewer asks to weigh applying the rules in the shader (the block bound
+  exactly as the unscaled path binds it) against patching the reconstruction further. Status back to in-progress.
+- 2026-12-15 04:25: status fix-ready -> in-progress
