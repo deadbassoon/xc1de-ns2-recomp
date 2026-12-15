@@ -29,7 +29,6 @@
 #include "vk_gauges.h"
 #include "nvn_gpu_internal.h"
 #include "nvn_bind_plan.h"
-#include "nvn_block_source.h"
 #include "nvn_capture_order.h"
 #include "nvn_mirror_cap.h"
 #include "nvn_pool_policy.h"
@@ -1764,21 +1763,7 @@ void excl_for(const Mirror* mp, uint64_t done, std::vector<std::pair<uint64_t, u
 }  // namespace
 
 // Start of a submission: the pages the CPU wrote (captured at its submit call, or polled now), copied into the copies before anything of it.
-// The capture of the submission being replayed, as CPU-readable runs (nvn_block_source.h): the arenas live until the submission's deferred
-// destroys run, which is after its replay. Render thread.
-namespace { std::vector<blocksrc::CapSpan> g_cap_cur; }
-bool mirror_capture_bytes(uint64_t gpu_address, void* dst, uint64_t size) {
-    if (g_cap_cur.empty() || !size) return false;
-    MemoryPool* mp = nullptr;
-    PoolGpu* pg = nullptr;
-    uint64_t poff = 0;
-    const BufRef in = resolve_in_pool(gpu_address, size, &mp, &pg, &poff, /*need_import=*/false);
-    if (!in.ok || !pg || !pg->mirror) return false;
-    return blocksrc::read_captured(g_cap_cur.data(), g_cap_cur.size(), pg->mirror, poff, size, dst);
-}
-
 void mirror_capture_begin(Frame& f) {
-    g_cap_cur.clear();
     NXFT_MIN("mirror.capture", 1000000);
     const auto t0 = std::chrono::steady_clock::now();
     g_cap_pc = VK_NULL_HANDLE;
@@ -1805,7 +1790,6 @@ void mirror_capture_begin(Frame& f) {
                 if (track_cpu_wr) r.m->cpu_wr_at[static_cast<size_t>(p)] = cpu_stamp;
             }
             cap_put(f.cb, barrier, *r.m, r.a->buf.buffer, r.src, r.lo, r.hi, excl);
-            g_cap_cur.push_back({r.m, r.lo, r.hi, static_cast<const uint8_t*>(r.a->buf.mapped) + r.src});
             g_cap_poll += static_cast<int64_t>(r.hi - r.lo);
         }
         for (const auto& l : cap->lost)
@@ -2196,7 +2180,6 @@ void mirror_begin_submit(Frame& f, bool on) {
     NXFT_MIN("mirror.begin", 2000000);   // [prof] trace: only the submissions where the copies and the write-watch poll took 2 ms or more
     g_cur_frame = nullptr;
     g_mirror_on = on && mirror_mode() != MirrorMode::Off;
-    g_cap_cur.clear();   // the last submission's capture runs: their arenas may be reused from now on
     out_retire();
     out_log();
     if (!g_mirror_on) {

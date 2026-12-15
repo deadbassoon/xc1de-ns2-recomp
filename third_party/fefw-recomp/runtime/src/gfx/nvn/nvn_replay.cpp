@@ -45,7 +45,6 @@
 #include "nvn_format.h"
 #include "nvn_mask_clear.h"
 #include "nvn_gpu_internal.h"
-#include "nvn_block_source.h"
 #include "nvn_capture_order.h"
 #include "nvn_tess_gen.h"
 #include "nxrt/lowlat.h"
@@ -3151,92 +3150,6 @@ bool tsr_jitter(uint32_t* words, size_t n_words) {
     return extras::temporal_jitter_block(words, n_words, e.width, e.height, g_tsr_frame);
 }
 
-// A uniform block the replay edits before binding, when resolve_read served it from the device copy of [nvn] mirror_capture: `dst` (n bytes,
-// the pool's on entry) gets the bytes that copy holds (nvn_block_source.h). n is the block plus slack past its declared size: when the
-// capture does not hold all of it (the slack runs into a page that was not captured), the declared part alone is tried.
-void block_source_fill(uint64_t addr, uint8_t* dst, size_t n, uint64_t declared) {
-    thread_local blocksrc::Remembered remembered;
-    thread_local std::vector<uint8_t> cap;
-    cap.resize(n);
-    const uint8_t* got = nullptr;
-    if (mirror_capture_bytes(addr, cap.data(), n)) {
-        got = cap.data();
-    } else if (const size_t head = declared && declared < n ? static_cast<size_t>(declared) : 0; head && mirror_capture_bytes(addr, cap.data(), head)) {
-        std::memcpy(cap.data() + head, dst + head, n - head);   // the slack: not captured, so the pool's
-        got = cap.data();
-    }
-    const blocksrc::Source src = remembered.fill(addr, dst, n, got);
-    // the first time each source is used (three lines a run at most): which bytes edited blocks start from
-    static std::atomic<uint32_t> logged{0};
-    const uint32_t bit = 1u << static_cast<int>(src);
-    if (!(logged.fetch_or(bit, std::memory_order_relaxed) & bit))
-        NXLOG_I("nvn", "edited uniform block: first one from %s (0x%llx, %zu bytes)",
-                src == blocksrc::Source::Captured ? "this submission's capture" : src == blocksrc::Source::Remembered ? "an earlier capture (remembered)" : "the pool (never captured)",
-                static_cast<unsigned long long>(addr), n);
-}
-
-// nxrt/gfx_tuning.h TexScaleRule: the rules for uniform block `idx` of this fragment shader whose sampler has a scaled texture in this draw,
-// each with that texture's scale and the game's size of it. 0 for nearly every block of every draw: no rule names the block's index, or
-// the shader is not a listed one (its hash is parsed once per ShaderInfo, which the shader cache keeps for the process's life).
-struct TexScaleHit {
-    const nxrt::gfx::TexScaleRule* rule;
-    float s;
-    uint32_t w, h;
-};
-constexpr uint32_t kTexScaleHits = 16;
-uint32_t tex_scale_hits(const ProgLayout& pl, const BindingDesc& d, int idx, TexScaleHit* out) {
-    const uint32_t blocks = nxrt::gfx::tex_scale_rule_blocks();
-    if (!(blocks >> idx & 1u) || d.nvn_stage != kFragment || !d.shader) return 0;
-    thread_local std::unordered_map<const ShaderInfo*, uint64_t> hashes;
-    auto it = hashes.find(d.shader);
-    if (it == hashes.end()) {
-        size_t n = 0;
-        const nxrt::gfx::TexScaleRule* rules = nxrt::gfx::tex_scale_rules(&n);
-        const uint64_t h = std::strtoull(d.shader->hash.c_str(), nullptr, 16);
-        bool listed = false;
-        for (size_t i = 0; i < n && !listed; ++i) listed = rules[i].fs_hash == h;
-        it = hashes.emplace(d.shader, listed ? h : 0).first;
-    }
-    if (!it->second) return 0;
-    size_t n = 0;
-    const nxrt::gfx::TexScaleRule* rules = nxrt::gfx::tex_scale_rules(&n);
-    uint32_t hits = 0;
-    const char* last_name = nullptr;
-    Texture* last_tex = nullptr;
-    for (size_t i = 0; i < n && hits < kTexScaleHits; ++i) {
-        const nxrt::gfx::TexScaleRule& r = rules[i];
-        if (r.fs_hash != it->second || r.block != idx) continue;
-        if (!last_name || std::strcmp(last_name, r.sampler) != 0) {
-            last_name = r.sampler;
-            last_tex = nullptr;
-            for (const BindingDesc& td : pl.bindings) {
-                if (td.shader != d.shader || td.type != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) continue;
-                if (td.shader->refl.bindings[td.index].name != r.sampler) continue;
-                TexResolved tmp;
-                last_tex = resolve_texture_ref(td, tmp).tex;
-                break;
-            }
-        }
-        // tex_scale only reads: it is 1 for a texture without an image. tex_gpu() here would create that image at scale 1, and a shadow map
-        // first reached through this lookup would then keep 1 (tex_gpu_attachment leaves an existing image alone).
-        if (!last_tex) continue;
-        const float sc = tex_scale(last_tex);
-        if (sc == 1.0f) continue;
-        out[hits++] = {&r, sc, static_cast<uint32_t>(last_tex->b.width), static_cast<uint32_t>(last_tex->b.height)};
-    }
-    if (hits) {
-        // one line per shader and scale (a state change: the setting is live)
-        thread_local std::unordered_map<const ShaderInfo*, float> logged;
-        float& was = logged[d.shader];
-        if (was != out[0].s) {
-            was = out[0].s;
-            NXLOG_I("nvn", "tex-scale constants: fs %s block %d: %u rules, first %s x%g (game size %ux%u)", d.shader->hash.c_str(), idx, hits,
-                    out[0].rule->sampler, static_cast<double>(out[0].s), out[0].w, out[0].h);
-        }
-    }
-    return hits;
-}
-
 // build_set's vectors keep their capacity from call to call (allocated and freed for every set of every draw, they were ~10 % of the render
 // thread in Dagsion, notes/perf.md); a call made while another one builds takes the next scratch.
 struct SetScratch {
@@ -3346,8 +3259,6 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
                         BufRef br = resolve_read(bind.addr, bind.size, kReadUniform);
                         const VkDeviceSize align = device().properties().limits.minUniformBufferOffsetAlignment;
                         const float ufs = ufs_scale_for(d, idx);
-                        TexScaleHit tsh[kTexScaleHits];
-                        const uint32_t tsh_n = tex_scale_hits(pl, d, idx, tsh);
                         const bool tsr = d.nvn_stage == kVertex && idx == 0 && bind.size >= 272 && extras::temporal_wanted() && S.depth_tex;
                         // The console's constants are one flat buffer: a shader reads past the size the game declared for a block
                         // without noticing. XC1DE's shadow caster takes the fourth row of its 4x4 light matrix from a block declared as
@@ -3401,14 +3312,12 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
                         }
                         if (bound_tsr) {
                             // already bound from the cached jittered upload copy
-                        } else if (br.ok && (ufs != 1.0f || tsr || tsh_n)) {
+                        } else if (br.ok && (ufs != 1.0f || tsr)) {
                             // the game's scale on some floats of this block (nxrt/gfx_tuning.h): bound from a patched copy in the upload ring
                             const VkDeviceSize n = std::min<VkDeviceSize>({want, br.avail, 65536});
                             UploadAlloc u = F->upload(n, std::max<VkDeviceSize>(align, 256));
                             if (u) {
                                 std::memcpy(u.ptr, host_ptr(bind.addr), n);
-                                // the bytes the unedited path would have bound (br), not the game's memory as it is by now
-                                if (br.snapped && mirror_capture_on()) block_source_fill(bind.addr, static_cast<uint8_t*>(u.ptr), static_cast<size_t>(n), bind.size);
                                 if (tsr && n >= 272) tsr_jitter(reinterpret_cast<uint32_t*>(u.ptr), static_cast<size_t>(n / 4));   // temporal upscaling
                                 const uint32_t mask = ufs != 1.0f ? nxrt::gfx::tuning().ufs_mask.load(std::memory_order_relaxed) : 0u;
                                 for (uint32_t i = 0; i < 32; ++i) {
@@ -3418,9 +3327,6 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
                                     v *= ufs;
                                     std::memcpy(static_cast<uint8_t*>(u.ptr) + i * 4, &v, 4);
                                 }
-                                // constants tied to the size of a texture this draw samples at a scale (nxrt/gfx_tuning.h TexScaleRule)
-                                for (uint32_t i = 0; i < tsh_n; ++i)
-                                    nxrt::gfx::apply_tex_scale_rule(reinterpret_cast<float*>(u.ptr), static_cast<size_t>(n / 4), *tsh[i].rule, tsh[i].s, tsh[i].w, tsh[i].h);
                                 bi = {u.buffer, u.offset, n};
                             }
                         } else if (br.ok && (br.offset % align) == 0) {

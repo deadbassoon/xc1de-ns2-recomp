@@ -176,9 +176,6 @@ void mirror_destroy(PoolGpu* p);
 // [nvn] mirror_capture (nvn_gpu_pool.cpp): every GPU access to a mirrored pool goes through its copy, filled from submit-time captures
 bool mirror_capture_on();
 BufRef mirror_capture_bind(uint64_t gpu_address, uint64_t size, bool write, bool gfx_no_wb = false, bool is_vertex = false);
-// The bytes the capture of the submission being replayed holds for [gpu_address, +size): what the device copy got for them. False when the
-// range is not (wholly) in that capture: the copy then still holds older bytes (nvn_block_source.h says what the replay does then).
-bool mirror_capture_bytes(uint64_t gpu_address, void* dst, uint64_t size);
 // [nvn] trace_gfx_wb (debug, issue 0011): each graphics storage write binding (shader, size) logged once; the written-back ones of at
 // most 64 B are then watched at every submit-time capture and their CPU-side changes logged. `host`: the binding's bytes in the pool.
 void mirror_gfx_write_probe(uint64_t gpu_address, uint64_t size, const char* hash, bool written_back, const uint8_t* host);
