@@ -23,6 +23,7 @@
 //
 // The function is reached by direct calls only: the hook needs `entryhook 71006aa520` in xc1de/sites/sites-main.txt and a re-lift.
 #include "features/grass_draw.h"
+#include "features/grass_draw_rules.h"
 
 #include <immintrin.h>
 #include <intrin.h>
@@ -54,7 +55,7 @@ constexpr uint64_t kFn = 0x6aa520, kFnEnd = 0x6ac5a4;   // pacibsp .. retab
 constexpr uint64_t kFnHash = 0x2524972a7a2edb03ull;      // FNV-1a 64 of that code
 constexpr uint64_t kSinf = 0x9d1360, kCosf = 0x9d1370;   // main's import stubs
 constexpr uint64_t kAxisPtr = 0xbce538;                  // -> the global axis (4 floats), read per instance as the game does
-constexpr uint32_t kSlot = 0x38, kInst = 0x20, kCellHdr = 0x58, kSplitHdr = 0x80, kBuckets = 32;
+constexpr uint32_t kSlot = 0x38, kInst = 0x20, kCellHdr = 0x58, kSplitHdr = 0x80, kBuckets = rules::kBuckets;
 constexpr uint64_t kGlobalPtr = 0xc0fd10;                // what fn 0x675bb0 returns: [G+0x3b1c] u8 switch, [G+0x38f4] f32 fade rate
 
 nxrt::GuestFn g_orig = nullptr, g_sinf = nullptr, g_cosf = nullptr;
@@ -227,11 +228,61 @@ void call_lifted(::Ctx *c) {
     t_in = false;
 }
 
-// The whole call for a split region with no instance in list 1. False: another case, nothing was written; the lifted function runs.
+// The whole call for a split region with no instance in list 1. False: another case, or one whose records do not fit the buckets;
+// nothing was written, the lifted function runs.
 NGD_FMA bool run_native(::Ctx *c, Counts *out) {
     const uint64_t self = c->x[0], L = c->x[1], cam = c->x[2], W = c->x[3], l1 = c->x[4], l2 = c->x[5];
     if (!rd<uint16_t>(L + 0x20) || !(rd<uint16_t>(L + 0x22) & 4) || count_list(l1, 0x10)) return false;
     const float f0 = c->v[0].f[0];
+    const uint64_t G = rd<uint64_t>(g_main + kGlobalPtr), axis = rd<uint64_t>(g_main + kAxisPtr);
+    // fn 0x675bb0 is a plain getter (adrp; add; ldr x0, [x8]; ret) and the game dereferences both unchecked; here a null or
+    // unmapped one means "not the state this was written for": lifted.
+    if (!G || !axis || !nxrt::mem::is_mapped(G + 0x38f4, 0x3b1d - 0x38f4) || !nxrt::mem::is_mapped(axis, 16)) return false;
+    const uint64_t A = rd<uint64_t>(L), F = rd<uint64_t>(L + 8), B = rd<uint64_t>(L + 0x10), K = rd<uint64_t>(L + 0x18);
+    const float g = rd<float>(rd<uint64_t>(self + 0x38) + static_cast<uint64_t>(rd<uint16_t>(L + 0x24)) * 0x18 + 8);
+    const float g25 = g * 2.5f;
+    const float h = rd<uint8_t>(G + 0x3b1c) ? g25 : 0.0f;
+    const float h2 = h * h;
+
+    // Pass 1, nothing written: every list-2 instance's fade step and record (0x6abc38..0x6abdd8), counted per bucket. A call whose
+    // records do not fit the buckets the caller counted (rules::fits) is left to the lifted function.
+    static thread_local std::vector<rules::Step> steps;
+    steps.clear();
+    {
+        rules::Plan plan;
+        for (uint64_t node = l2; node; node = rd<uint64_t>(node + 0x18)) {
+            const int32_t n = rd<int32_t>(node);
+            if (n < 1) continue;
+            const uint64_t cells = rd<uint64_t>(node + 8);
+            for (int32_t i = 0; i < n; ++i) {
+                const uint64_t cell = rd<uint64_t>(cells + static_cast<uint64_t>(i) * 8);
+                const uint32_t m = rd<uint16_t>(cell);
+                if (!m) continue;
+                const float cr = rd<float>(cell + 0x10);
+                const float r2 = cr * cr;
+                const float alpha = rd<float>(cell + 0x20);
+                const uint8_t *p = hp(cell + kCellHdr);
+                for (uint32_t j = 0; j < m; ++j, p += kInst) {
+                    const float dx = ld<float>(p) - rd<float>(self + 0x50), dy = ld<float>(p + 4) - rd<float>(self + 0x54),
+                                dz = ld<float>(p + 8) - rd<float>(self + 0x58);
+                    const float xx = dx * dx, yy = dy * dy, zz = dz * dz;
+                    const float xy = xx + yy;
+                    const float d2 = xy + zz;
+                    const float step = rd<float>(G + 0x38f4) * fbits(0x3dcccccd);   // 0.1
+                    const bool snap = rd<uint32_t>(cam + 0xae8) != 0;                // no fading this frame: 0 or 1 at once
+                    const rules::Step st = rules::classify(ld<float>(p + 0x1c), step, snap, h2 < d2 && d2 < r2, alpha);
+                    const uint32_t b = bucket_of(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p)));
+                    if (st.rec == rules::Rec::Front) ++plan.front[b];
+                    else if (st.rec == rules::Rec::Back) ++plan.back[b];
+                    steps.push_back(st);
+                }
+            }
+        }
+        uint16_t a[kBuckets], b[kBuckets];
+        std::memcpy(a, hp(A), sizeof a);
+        std::memcpy(b, hp(B), sizeof b);
+        if (!rules::fits(a, b, plan)) return false;
+    }
 
     // Head (0x6aa564..0x6aa7ac): the writer aligned to 32, the buckets laid out behind a 0x80-byte header, L's arrays compacted
     // to the buckets in use (A = front counts, [L+8] = front offsets, B = back counts, [L+0x18] = back offsets).
@@ -241,7 +292,6 @@ NGD_FMA bool run_native(::Ctx *c, Counts *out) {
         wr<uint32_t>(W + 8, pos);
     }
     uint8_t *const base = hp(rd<uint64_t>(W + 0x18) + static_cast<uint32_t>(rd<uint32_t>(W + 0x10) + pos));
-    const uint64_t A = rd<uint64_t>(L), F = rd<uint64_t>(L + 8), B = rd<uint64_t>(L + 0x10), K = rd<uint64_t>(L + 0x18);
     uint8_t *front[kBuckets], *back[kBuckets];
     uint16_t used[kBuckets], slot[kBuckets];
     wr<uint16_t>(L + 0x26, 0);
@@ -271,19 +321,16 @@ NGD_FMA bool run_native(::Ctx *c, Counts *out) {
         }
     }
     wr<uint32_t>(W + 8, rd<uint32_t>(W + 8) + kSplitHdr + rd<uint16_t>(L + 0x20) * kSlot);
-    const float g = rd<float>(rd<uint64_t>(self + 0x38) + static_cast<uint64_t>(rd<uint16_t>(L + 0x24)) * 0x18 + 8);
-    const float g25 = g * 2.5f;
-    const float h = rd<uint8_t>(rd<uint64_t>(g_main + kGlobalPtr) + 0x3b1c) ? g25 : 0.0f;
     if (!l2) return true;
-    const float h2 = h * h;
     Env e;
     e.self = self;
-    e.axis = hp(rd<uint64_t>(g_main + kAxisPtr));
+    e.axis = hp(axis);
     e.f0 = f0;
     e.k = (f0 + f0) * 0.03125f;
 
-    // List 2 (0x6abb58..0x6ac4f8).
+    // Pass 2 (0x6abb58..0x6ac4f8): the fades stored, the records written.
     bool faded = false;
+    const rules::Step *st = steps.data();
     for (uint64_t node = l2; node; node = rd<uint64_t>(node + 0x18)) {
         const int32_t n = rd<int32_t>(node);
         if (n < 1) continue;
@@ -292,52 +339,26 @@ NGD_FMA bool run_native(::Ctx *c, Counts *out) {
             const uint64_t cell = rd<uint64_t>(cells + static_cast<uint64_t>(i) * 8);
             const uint32_t m = rd<uint16_t>(cell);
             if (!m) continue;
-            const float cr = rd<float>(cell + 0x10);
-            const float r2 = cr * cr;
+            const float alpha = rd<float>(cell + 0x20);
             uint8_t *p = hp(cell + kCellHdr);
             out->seen += m;
-            for (uint32_t j = 0; j < m; ++j, p += kInst) {
+            for (uint32_t j = 0; j < m; ++j, p += kInst, ++st) {
+                std::memcpy(p + 0x1c, &st->fade, 4);
+                if (st->rec == rules::Rec::None) continue;
                 const uint32_t b = bucket_of(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p)));
-                float fade = ld<float>(p + 0x1c);
-                const float dx = ld<float>(p) - rd<float>(self + 0x50), dy = ld<float>(p + 4) - rd<float>(self + 0x54),
-                            dz = ld<float>(p + 8) - rd<float>(self + 0x58);
-                const float xx = dx * dx, yy = dy * dy, zz = dz * dz;
-                const float xy = xx + yy;
-                const float d2 = xy + zz;
-                const float step = rd<float>(rd<uint64_t>(g_main + kGlobalPtr) + 0x38f4) * fbits(0x3dcccccd);   // 0.1
-                const uint32_t snap = rd<uint32_t>(cam + 0xae8);   // nonzero: no fading this frame (0 or 1 at once)
-                if (h2 < d2 && d2 < r2) {
-                    if (!snap) fade = fade + step;
-                    if (snap || fade > 1.0f) {
-                        fade = 1.0f;
-                        std::memcpy(p + 0x1c, &fade, 4);
-                    } else {
-                        std::memcpy(p + 0x1c, &fade, 4);
-                        if (fade == 0.0f) continue;
-                    }
-                } else {
-                    if (!snap) fade = fade - step;
-                    if (snap || fade < 0.0f) {
-                        std::memset(p + 0x1c, 0, 4);
-                        continue;
-                    }
-                    std::memcpy(p + 0x1c, &fade, 4);
-                    if (fade == 0.0f) continue;
-                }
-                const float alpha = rd<float>(cell + 0x20);
                 const uint32_t tag = ld<uint32_t>(p + 0xc);
-                if (fade >= 1.0f && alpha >= 1.0f) {   // steady: the next record at the bucket's front
+                if (st->rec == rules::Rec::Front) {   // steady: the next record at the bucket's front
                     uint8_t *o = front[b] + static_cast<size_t>(used[b]) * kSlot;
                     ++used[b];
                     emit(p, o, e);
                     std::memcpy(o + 0x30, &tag, 4);
                     wr<uint16_t>(A + slot[b] * 2, static_cast<uint16_t>(rd<uint16_t>(A + slot[b] * 2) + 1));
                     ++out->front;
-                } else {                               // fading: the next record down from the bucket's back, alpha in the tag
+                } else {                              // fading: the next record down from the bucket's back, alpha in the tag
                     uint8_t *o = back[b] - kSlot;
                     back[b] = o;
                     emit(p, o, e);
-                    const float a255 = fade * 255.0f;
+                    const float a255 = st->fade * 255.0f;
                     const float af = a255 * alpha;
                     // fcvtzs: toward zero, saturating, NaN = 0
                     const int32_t ai = af != af ? 0 : af >= 2147483648.0f ? INT32_MAX : af <= -2147483648.0f ? INT32_MIN : static_cast<int32_t>(af);
@@ -531,7 +552,8 @@ void install(uint64_t main_base) {
         NXLOG_I(kTag, "grass draw: [xc1de] native_grass_draw = 0: the game's own code");
         return;
     }
-    if (!nxrt::mem::is_mapped(main_base + kFn, kFnEnd - kFn) || !nxrt::mem::is_mapped(main_base + kAxisPtr, 8)) {
+    if (!nxrt::mem::is_mapped(main_base + kFn, kFnEnd - kFn) || !nxrt::mem::is_mapped(main_base + kAxisPtr, 8) ||
+        !nxrt::mem::is_mapped(main_base + kGlobalPtr, 8)) {
         NXLOG_W(kTag, "grass draw: main+0x%llx is not mapped: not armed", static_cast<unsigned long long>(kFn));
         return;
     }
