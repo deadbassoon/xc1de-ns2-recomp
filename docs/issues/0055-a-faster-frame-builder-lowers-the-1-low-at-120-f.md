@@ -2,7 +2,7 @@
 id: 0055
 title: A faster frame builder lowers the 1% low at 120 fps (guest waits rise)
 type: bug
-status: in-progress
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -166,6 +166,18 @@ Done (commits on feature/render-pacing; `notes/threads.md` does not exist in thi
    (`render_place = auto: no free physical core ...`). The builder's console core is approximated by "the L3 domain with most console cores".
 2. `gfx/frame_limiter.cpp`, `play.cpp`: `FrameLimiter::set_min_interval_ms`: with vsync on and a fifo mode, the interval between frame
    starts is never under the refresh period (`apply_frame_cap`; key `[latency] refresh_floor`, default on). Not done: stamping the hitch ring after the limiter.
+Review round 1 (commit 59bb611):
+1. Limiter floor: the schedule is now `FrameSchedule` (`include/nxrt/frame_limiter.h`, used by `begin_frame_nohook`); the floor counts from the previous
+   frame's intended release (its scheduled start, or its arrival when it came later), not from the time the thread woke. A late wake-up no longer moves
+   the schedule; a frame that arrives late is still followed by a full floor. An interval can be under the floor by the previous wake-up's lateness.
+2. `auto` is `pick_render_core()` in the new `kernel/host_place_pick.h` (no runtime state, so it is tested on made-up CPUs). Processor 0's core is taken
+   only when another free core remains (7900X3D: five more); as the machine's last free core (4C/4T, 4C/8T with 3 console cores) it is left to Windows.
+3. Cores of other nxrt processes are not taken: a named mutex per processor (`Local\nxrt_cpu_<n>`, `CpuRegistry`) is held for the console cores' physical
+   cores and the render core; `auto` skips processors held elsewhere and takes its core atomically (retry when another process wins). For processes
+   built before this change `sched_slots_held_elsewhere()` (`sched.cpp`) maps the console-core slot mutexes they hold to processors (exact for the
+   same settings and affinity, a guess otherwise).
+4. `auto` candidates are cut to `[sched] host_cpus` when it is set (`si.pool`); without it: the guests' pool plus processor 0's core, inside the process
+   affinity. Efficiency cores are never taken (the pool can contain them on a 6P+E CPU).
 Original proposal:
 1. **Place nvn-render by default** (`kernel/host_place.cpp`): a new `render_place = auto` default that gives the render thread a
    physical core the console core model leaves free **in the same L3 domain as the builder's console core** (on the 7900X3D:
@@ -201,13 +213,42 @@ Fix after the 164140 run: `auto` does nothing when the console cores share physi
 Reading: the 7900X3D unpinned case reaches the issue's target (1% low >= 94; before 69-81). `fff` gains little (floor only; nothing to place).
 On the 4-core stand-in the unplaced base is already at 95-98, and placing the render thread on core 0 made it worse: hence the fallback.
 
+### After review round 1 (DLL 59bb611 clean)
+Unit tests, built standalone with clang-cl (test_main.cpp + the test + the header / frame_limiter.cpp; the runtime's ctest build was not run):
+- `gfx_limiter.floor_keeps_mean_rate_under_jittered_wakeups` (simulated clock, 120 Hz, cap 119.94, wake-ups 0-60 us late, every 50th 0.5 ms):
+  **before (floor from the actual start, `-DNXRT_TEST_FLOOR_FROM_ACTUAL_START`): mean 8.3727 ms = 119.435 fps, FAIL; after: 8.33753 ms = 119.940 fps, pass.**
+  `floor_after_late_arrival_simulated` and the real-clock `min_interval_floor_after_late_frame` (7.75 ms without the floor, 8.333 with) pass; group 14/14.
+- `kernel_render_place` (new, `tests/test_kernel_render_place.cpp`), 6/6 pass. Against the round-0 rules (a scratch copy of the header: processor 0's
+  core always a fallback, no reserve, no usable mask) 4 of 6 fail: 4C/4T and 4C/8T with 3 console cores picked processor 0's core (finding 2),
+  reserved cores were picked (3), `host_cpus` masks were ignored (4), an efficiency core was picked on 6P+4E. `registry_between_processes`: what one
+  registry holds the other sees and cannot take.
+Game runs, same command as above (`-Save film-0027 -Script tests\tt\perf_rotate.tt -Seconds 200 -DebugMode -Wait 3600`, reference ini; `settings` off the
+defaults from -Set: `xc1de.fps=120`, `sched.place_log=1`, `nvn.replay_stats=600`, `debug.enabled=1`; base adds `sched.render_place=off`,
+`latency.refresh_floor=0`; fff adds `sched.host_cpus=fff`; ff adds `sched.host_cpus=ff` with the game started from a shell pinned to ff, affinity
+read back as ff twice per run). Area load `mpfmap/ma0101` in every log. Windows PERF_MEASURE..PERF_END:
+| variant | run | mean fps | 1% low | replay / guestWait ms | nvn-render |
+|---|---|---|---|---|---|
+| unpinned base | 20261214-220357 | 115.9 / 116.0 | 90.6 / 93.0 | 6.0, 5.9 / - | Windows: ideal 22 (frequency CCD) |
+| unpinned base (repeat, paired) | 20261215-024245 | 116.0 / 116.0 | 99.3 / 100.5 | 5.6, 5.5 / 0.2 | Windows: ideal 3 (V-cache CCD, a console core's sibling) |
+| unpinned new | 20261215-040548 | 116.0 / 116.0 | 97.8 / 98.8 | 4.8, 4.7 / 0.4, 0.3 | auto: ideal 1 -> 0, affinity 3 |
+| fff base | 20261214-231310 | 116.0 / 116.0 | 101.5 / 101.8 | 4.8 / 0.2 | Windows: ideal 3 |
+| fff new | 20261214-231846 | 115.7 / 116.0 | 94.1 / 98.0 | 5.4 / 0.5 | auto: no free core (console cores on fff, usable fff): Windows, ideal 15 |
+| ff pinned base | 20261214-235713 | 116.0 / 116.0 | 94.7 / 95.1 | 5.1 / 1.1 | Windows: ideal 2 |
+| ff pinned new | 20261215-000035 | 116.0 / 116.0 | 94.3 / 96.5 | 5.0 / 0.2 | auto: console cores share physical cores: Windows, ideal 2 |
+Reading: every run holds the cap. The base depends on where Windows happens to put nvn-render: on the frequency CCD (22) replay 6.0 ms and 1% low 91-93,
+beside the console cores (3) 5.5 ms and 99-100; `auto` gives 4.7-4.8 ms and 98-99 every time. The lows of 69-81 of the first table's bases did not
+recur tonight (fewer runs overlapped; other agents' builds not recorded), so the pairs do not show a gain from the floor, and fff/ff differ within
+run-to-run noise (fff new 94-98 vs base 101: nothing is placed in either; one run each, not repeated). The fff and ff pairs ran back to back; the
+unpinned "new" run lost the game slot twice (an hour's wait each), so its pair is 024245 / 040548, 80 minutes apart.
+
 ## Diagnostics added
 None new beyond the setting `[latency] refresh_floor` (promoted: keys.tsv/key-docs.tsv, default on; the escape hatch for the limiter floor).
 `[sched] render_place` default is now `auto` and logs what it chose (`render_place = auto: ...`); `place_log` unchanged.
+Round 1: no probes. The `auto` log line now also names the usable mask and the processors reserved by other nxrt processes.
 
 ## Verify steps
 1. Play at 120 fps in the field turning the camera (any 6+ core CPU with a free core): no new hitching; the log has `render_place = auto: ...`.
-2. 4-core CPU (or any case with no free core): log says `render_place = auto: no free physical core ... left to Windows`; frame pacing as before.
+2. 4-core or 6-core CPU (or any case with no free core): log says `render_place = auto: no free physical core ... left to Windows`; frame pacing as before.
 
 ## History
 - 2026-12-14 14:53: new
@@ -237,3 +278,8 @@ None new beyond the setting `[latency] refresh_floor` (promoted: keys.tsv/key-do
      registry): a sandbox next to the user's game can pin onto the other's console cores. Exclude reserved cores, or keep the pool
      as affinity and set only the ideal processor.
   4. `host_place.cpp:91` `auto` ignores `[sched] host_cpus`: intersect candidates with `si.pool` / the configured mask.
+- 2026-12-15 04:30 (xc1de-feature): review round 1 fixed (59bb611): floor from the intended release + mean-interval test; `auto` leaves the machine's
+  last free core alone, skips cores of other nxrt processes (per-processor registry + slot probe), respects host_cpus; unit tests with before/after;
+  table rerun (7 runs). Not done: the runtime's ctest build (tests built standalone), a two-process game run of the registry (one game slot),
+  hitch-ring stamp after the limiter. Open: the floor's gain is not visible in tonight's pairs (bases already at 91-101).
+- 2026-12-15 04:17: status in-progress -> fix-ready
