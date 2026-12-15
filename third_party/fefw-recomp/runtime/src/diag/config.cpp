@@ -123,6 +123,7 @@ constexpr const char* kDebugKeys[][2] = {
     {"nvn", "film_slot_trace"},   // issue 0027 (tools/dev/film_slots.py)
     {"xc1de", "grass_probe"},     // issue 0032 (features/gfx_ns2.cpp: the grass cell pool)
     {"xc1de", "grass_trace"},     // issue 0032 (features/gfx_ns2.cpp: the thread of each wrapped map slot)
+    {"xc1de", "grass_draw_ab"},   // issue 0060 (features/grass_draw.cpp: lifted and host grass draw compared per call)
     {"xc1de", "grass_hold_s"},    // issue 0037 (features/gfx_ns2.cpp: grass held as if the enlarged effect arena were late)
 };
 
