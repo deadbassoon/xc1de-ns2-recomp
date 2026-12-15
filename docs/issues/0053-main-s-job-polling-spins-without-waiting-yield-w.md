@@ -2,7 +2,7 @@
 id: 0053
 title: main's job polling spins without waiting: yield when it finds nothing (0047 item 6, 4-core)
 type: feature
-status: in-progress
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -126,7 +126,7 @@ against 116.0 / 99.7, 0.002 missed events a frame. Leg 3 (job_wait=2): off 100 %
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
 1. Nothing changes by default. To try: `nxrt.ini` `[xc1de] job_wait = 2` and `limiter_wait = 1000`, load a save, play a few minutes
-   at 120 and at 60 fps: frame rate as before, no freeze on boot or loading, and Task Manager shows the game using about one
+   at 120 fps (`limiter_wait` needs `fps` above 60; it does nothing and logs that at 60): frame rate as before, no freeze on boot or loading, and Task Manager shows the game using about one
    core less.
 
 ## History
@@ -170,3 +170,20 @@ against 116.0 / 99.7, 0.002 missed events a frame. Leg 3 (job_wait=2): off 100 %
      frame-rate feature is not armed, or log + document that it needs fps > 60 (key docs and Verify steps say 60 today).
   Also file as NEW: spin-then-sleep (poll ~100 us before sleeping) for the ff000 / 4-core hand-over loss (Guards leg 3).
 - 2026-12-15 10:21: status fix-ready -> in-progress
+- 2026-12-15 (xc1de-feature, review-fix leg), per finding:
+  1. wrap_unlock: unlocks whose return address is in the wait's own test (main+0x9b10e0..0x9b1340) or loop body (main+0x9b1ba0..0x9b2090;
+     the lift shows b1ba0 calls only b10e0, b5ee0 and mutex lock/unlock) no longer count as events (`own_test_unlock`). The posting, taking
+     and job-end unlocks (b5ee0's queue walk and the rest of main+0x9b1000..0x9b6200) still do.
+  2. v8 checked in the lift of main+0x979680: both period call sites (0x97972c, 0x9797b0) are reached only after the timer call at 0x979774 sets
+     v8 (the loop's first entry goes through the same timer call), so v8 is the elapsed time at both; if the timer is absent v8 is never
+     updated and the existing 0..0.25 s guard plus the game's own loop apply. Comment in main_spin.cpp; no code change.
+  3. All three yield sites (0x9b1cd4, 0x9b1d48, 0x9b1fac) lie in main+0x9b1ba0, whose prologue sets x29 = sp + 16 (saved x29/x30 there) and does
+     not touch it until the epilogue; the yield is a host import thunk (f_71009d1850), so [x29 + 8] is the caller's return address for all three.
+     Documented in the code; no change.
+  4. Chose the document-the-limit option: the period hook is registered only for fps > 60 (`arm_frame_rate_ns2`), so `limiter_wait` logs a
+     warning at `[xc1de] fps` <= 60; key docs (`config/key-docs.tsv`, regenerated `keys.tsv`) and Verify steps say it needs fps above 60.
+  Tier 0-2: build ok, `check.ps1` ok, agent-run PASS x3 (`xc1de.fps=120` default keys: `20261215-105057`; `job_wait=2 limiter_wait=1000`:
+  `20261215-105204`; `job_wait=1 limiter_wait=1000`: `20261215-105325`; errors 0, 116.0 fps, 1% low 110.0-110.5 in all). Unit tests: the
+  three ctest targets (xc1de_fx_arena_rules, grass_draw_rules, pad_select) are not built by the default target, not touched by this branch. Spin-then-sleep filed as 0065.
+- 2026-12-15: status in-progress -> fix-ready
+- 2026-12-15 10:55: status in-progress -> fix-ready

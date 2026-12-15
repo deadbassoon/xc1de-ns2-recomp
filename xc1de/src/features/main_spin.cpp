@@ -24,7 +24,7 @@
 //     the next wait). If such a timeout is followed by work or by the end of the loop, something happened without an event the
 //     wrappers see: the thread then polls as the game does for kPenaltyPasses passes, doubling while it keeps happening.
 //   - [xc1de] limiter_wait = N (microseconds, 0 = off): the period hook (framerate.cpp) calls limiter_poll from inside the
-//     limiter loop; the loop's elapsed time is in v8 (callee-saved, set just before the period call). While the deadline is
+//     limiter loop; the loop's elapsed time is in v8 (callee-saved; the loop sets it from the timer before both period call sites, lr 0x97972c and 0x9797b0, checked in the lift). Armed only with [xc1de] fps > 60. While the deadline is
 //     more than N us away the thread sleeps until N us before it; the game's own compare still ends the loop.
 //   - [xc1de] main_probe = <frames> (debug key): one `xc1de.spin` line every <frames> frames with main's frame split into
 //     job waits (per caller of main+0x9b1ba0), the limiter's job and its spin, and the rest; and what main did between the end
@@ -63,6 +63,10 @@ constexpr uint64_t kJobLo = 0x9b1000, kJobSpan = 0x9b6200 - 0x9b1000;   // retur
 constexpr uint32_t kQuietPasses = 2;      // passes without a foreign event before the first wait of a stretch
 constexpr uint32_t kPenaltyPasses = 256;  // passes polled as the game does after a wait missed something; doubles up to kPenaltyMax
 constexpr uint32_t kPenaltyMax = 1u << 16;
+// The wait loop's own mutex traffic is not an event: each pass of main+0x9b1ba0 locks the job mutex to test its job (the test,
+// main+0x9b10e0..0x9b1340, and the loop body, main+0x9b1ba0..0x9b2090, hold the unlocks). Counting those would make every polling thread
+// wake the others after each pass. What stays: unlocks of the posting, taking and job-end code (main+0x9b5ee0's queue walk and the rest).
+inline bool own_test_unlock(uint64_t lr) { return (lr - 0x9b10e0 < 0x9b1340 - 0x9b10e0) || (lr - 0x9b1ba0 < 0x9b2090 - 0x9b1ba0); }
 constexpr uint64_t kLongCaller = 0x9b4ddc;     // main+0x9b4d80's first wait: main waits here for the render job (6 of 8.6 ms at 120 fps)
 constexpr uint64_t kHelpSite = 0x9b1d48;       // the yield of the wait that runs jobs itself (the worker object is in x21)
 constexpr uint64_t kWorkerJobStamp = 464;      // worker: the time its last job ended (main+0x9b60d0: x0 = worker + 464, main+0x970720)
@@ -260,7 +264,7 @@ void wrap_worker_sleep(::Ctx* c) {
 void wrap_unlock(::Ctx* c) {
     const uint64_t lr = c->x[30] - g_main;
     g_orig_unlock(c);
-    if (lr - kJobLo >= kJobSpan) return;
+    if (lr - kJobLo >= kJobSpan || own_test_unlock(lr)) return;
     ++tl_own_events;
     g_events.fetch_add(1, std::memory_order_seq_cst);
     if (g_waiters.load(std::memory_order_seq_cst)) WakeByAddressAll(&g_events);
@@ -290,7 +294,7 @@ void wrap_yield(::Ctx* c) {
     bool waited = false, timed_out = false, missed = false;
     const int mode = g_job_wait.load(std::memory_order_relaxed);
     // Mode 2 waits only in the frame's long wait; the short waits (a job main has just posted and needs back at once) poll as
-    // the game does. The caller of main+0x9b1ba0 is the return address in its frame record ([x29 + 8], as caller_slot reads it).
+    // the game does. The caller of main+0x9b1ba0 is the return address in its frame record ([x29 + 8], as caller_slot reads it). All three yield sites lie in main+0x9b1ba0, which sets x29 = sp + 16 in its prologue (saved x29/x30 there) and does not touch it until the epilogue; the yield is a host import thunk, so x29 is still the frame's (checked in the lift).
     if (mode == 1 || (mode == 2 && *reinterpret_cast<const uint64_t*>(c->x[29] + 8) - g_main == kLongCaller)) {
         // One stretch of waiting (one call of main+0x9b1ba0) is told from the next by the call site, the stack pointer and, on main,
         // the frame.
@@ -415,6 +419,8 @@ void install(uint64_t main_base) {
             wrap_export(kTimedWaitEventName, wrap_worker_sleep<&g_orig_timed_wait_event>, &g_orig_timed_wait_event);
         }
         if (margin_us > 0) g_limiter_margin_us.store(margin_us);
+        if (margin_us > 0 && nxrt::config_get_int("xc1de", "fps", 0) <= 60)
+            NXLOG_W(kCh, "[xc1de] limiter_wait does nothing at [xc1de] fps <= 60: the period hook it runs from (framerate.cpp) is armed only above 60 fps");
         NXLOG_I(kCh, "main's busy waits: job wait %s, limiter wait %s (%lld us before the deadline), probe every %lld frames",
                 g_job_wait.load() == 2 ? "on, the long wait only (main+0x9b4ddc)" : g_job_wait.load() ? "on (the job system's YieldThread waits for an event)" : "off", margin_us > 0 ? "on" : "off",
                 static_cast<long long>(margin_us > 0 ? margin_us : 0), static_cast<long long>(g_probe_frames));
