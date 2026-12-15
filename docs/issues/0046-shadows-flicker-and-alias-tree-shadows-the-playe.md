@@ -102,6 +102,27 @@ Not constant; more noticeable at certain camera angles.
       tap, a soft compare `clamp((ref - d + bias) * 13637)` per texel, and the bilinear weights `fract(uv * fp_c3[34/35] - 0.498)`.
       The frame also has 32 forward draws that sample t139 / t141 with a compare sampler (`cmp 1 func 4`).
 
+- Investigator round 2, 2026-12-14 evening (after the user's A/B; DLL = main checkout's build of dev@477f590 clean = the installed one,
+  this branch has no code change against it). What the shadow pipeline is [measured in run I's trace + read in the SPIR-V]:
+  - Three sun cascades (t138 1024, t140 2048, t142 1024; + t144 256) are **scrolling windows over a static cache**: each frame 4 cached
+    tiles per cascade are copied in (draws #74-#89, whole-texel offsets, per-tile depth offset), then only the moving casters are drawn
+    on top. A fourth map (t2278, 1024, `tcb_10`, light matrix `fp_c3[37..40]`, ~10 world units wide against 55 / 300 for cascades 0 / 1)
+    holds the **characters** (13 skinned objects in run I); the party is not drawn into the cascades at all. The resolve
+    (a299a459f92d0361) writes x = cascades x characters, y = characters, z = cascades into t388, which the lighting draws
+    (#1043-#1047) sample directly: **no temporal filter of the shadow mask in the game's frame**.
+  - Skinned casters get their bone matrices from a 384000-byte storage palette (vs ssbo0) that vertex-shader passes write on the GPU
+    (vs 66795c2bd63770d2 and others: points, raster discard, `vp_s0[gl_VertexID]` = bones x object matrix), 63 such passes a frame,
+    each before the draws that read it; one capture (= one submission) a frame (`mirror_capture ... 1161 captures` in 10 s at 116 fps),
+    so the order palette write -> caster draw -> resolve is kept inside a frame.
+  - In-frame consistency [measured, run I frame 15848 and run J frame 16013]: for every map the resolve's matrix equals the casters'
+    light matrix (`fp_c3[4..15]`, `[37..40]` = bias x `vp_c4` of the caster draws, rotation part bit-equal, offset = exactly +0.5
+    console texel in x and y for all four maps). No map is sampled with another frame's matrix inside one traced frame.
+  - The sampled textures (t139/t141/t143/t2279) are second texture objects over the render targets' storage (same pool address);
+    the runtime shares one image for them (nvn_gpu_texture.cpp:724), so no copy can go stale.
+  - Run J `20261214-215851` (fixture colony9-commercial-1022, `-UserIni`, `xc1de.fps 120 (-Set)`, user's ini otherwise: s4, DLSS K,
+    native, lock_render_size 1): FAIL (freeze: `nvn.shot_frames` with the HDR ini costs ~1.6 s a frame and ran into the end of the
+    script). The fixture loads into a fight in the shade of a building; 15 consecutive presented frames show no sun shadow of Shulk.
+    Not a usable spot as scripted.
 
 ## Root cause
 Found in code with the game's constants measured; not yet seen on screen in a sandbox (the test spot's rock and grass looked the
