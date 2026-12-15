@@ -91,7 +91,7 @@ foreach ($f in $need) { if (-not (Test-Path $f)) { throw "missing $f (build it f
 
 # The boot code: boot.cpp and the feature modules, one object each.
 $bootSrc = @('boot.cpp', 'features\debug_keys.cpp', 'features\dynres.cpp', 'features\film_slot.cpp', 'features\framerate.cpp', 'features\fx_arena.cpp',
-    'features\gfx_ns2.cpp', 'features\input.cpp', 'features\shader_prepare.cpp', 'features\ui_lerp.cpp')
+    'features\gfx_ns2.cpp', 'features\grass_draw.cpp', 'features\input.cpp', 'features\shader_prepare.cpp', 'features\ui_lerp.cpp')
 $objOpus = Join-Path $bd 'opus301.obj'
 $objAudio = Join-Path $bd 'audio301.obj'
 # The headers of the pinned third-party libraries. CMake's FetchContent extracts them into the build directory
