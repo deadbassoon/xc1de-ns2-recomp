@@ -19,9 +19,10 @@
 //     (main+0x9b1000..0x9b6200: posting a job, taking one, the queue walk after a job has ended) counts as an event. A YieldThread
 //     from one of the three sites waits (WaitOnAddress on the event counter) when the passes before it saw no event from
 //     another thread: nothing was posted and no worker finished anything, so the next pass would find what this one found. The
-//     counter value the wait compares is read before the pass, so an event during the pass is never lost. Each wait ends after
-//     1 ms at the latest (one pass, then the next wait). If the loop ends right after such a timeout, what it waited for finished
-//     without an event the wrappers see: the thread then polls as the game does for the next kPenaltyPasses passes.
+//     counter value the wait compares is read before the pass, so an event during the pass is never lost. A pass in which the
+//     thread ran a job itself counts as an event too (see wrap_yield). Each wait ends after 1 ms at the latest (one pass, then
+//     the next wait). If such a timeout is followed by work or by the end of the loop, something happened without an event the
+//     wrappers see: the thread then polls as the game does for kPenaltyPasses passes, doubling while it keeps happening.
 //   - [xc1de] limiter_wait = N (microseconds, 0 = off): the period hook (framerate.cpp) calls limiter_poll from inside the
 //     limiter loop; the loop's elapsed time is in v8 (callee-saved, set just before the period call). While the deadline is
 //     more than N us away the thread sleeps until N us before it; the game's own compare still ends the loop.
@@ -60,7 +61,11 @@ constexpr const char* kTimedWaitEventName = "_ZN2nn2os14TimedWaitEventEPNS0_9Eve
 constexpr uint64_t kLimiter = 0x979680;
 constexpr uint64_t kJobLo = 0x9b1000, kJobSpan = 0x9b6200 - 0x9b1000;   // return addresses inside the job system
 constexpr uint32_t kQuietPasses = 2;      // passes without a foreign event before the first wait of a stretch
-constexpr uint32_t kPenaltyPasses = 256;  // passes polled as the game does after a wait missed the end of what it waited for
+constexpr uint32_t kPenaltyPasses = 256;  // passes polled as the game does after a wait missed something; doubles up to kPenaltyMax
+constexpr uint32_t kPenaltyMax = 1u << 16;
+constexpr uint64_t kHelpSite = 0x9b1d48;       // the yield of the wait that runs jobs itself (the worker object is in x21)
+constexpr uint64_t kWorkerJobStamp = 464;      // worker: the time its last job ended (main+0x9b60d0: x0 = worker + 464, main+0x970720)
+constexpr uint64_t kTimerPtr = 0xbe6000 + 888; // -> the global holding the game's timer object (main+0x970720); state at +76
 
 uint64_t g_main = 0;
 nxrt::GuestFn g_orig_yield = nullptr, g_orig_unlock = nullptr, g_orig_limiter = nullptr, g_orig_wait_event = nullptr, g_orig_timed_wait_event = nullptr;
@@ -267,8 +272,8 @@ void wrap_yield(::Ctx* c) {
         return;
     }
     struct State {
-        uint32_t seen = 0, seen_own = 0, quiet = 0, penalty = 0, ep_frame = 0;
-        uint64_t ep_lr = 0, ep_sp = 0;
+        uint32_t seen = 0, seen_own = 0, quiet = 0, penalty = 0, penalty_len = 0, ep_frame = 0;
+        uint64_t ep_lr = 0, ep_sp = 0, stamp = 0;
         bool last_timed_out = false;
     };
     thread_local State w;
@@ -284,22 +289,38 @@ void wrap_yield(::Ctx* c) {
     bool waited = false, timed_out = false, missed = false;
     if (g_job_wait.load(std::memory_order_relaxed)) {
         // One stretch of waiting (one call of main+0x9b1ba0) is told from the next by the call site, the stack pointer and, on main,
-        // the frame. A stretch whose last wait ended by its timeout ended without an event: the wrappers missed what finished it.
+        // the frame.
         const uint32_t frame = tl_main ? g_frame.load(std::memory_order_relaxed) : 0;
-        if (w.ep_lr != lr || w.ep_sp != c->x[31] || w.ep_frame != frame) {
-            missed = w.last_timed_out;
-            if (missed) w.penalty = kPenaltyPasses;
-            w.quiet = 0;
-            w.ep_lr = lr;
-            w.ep_sp = c->x[31];
-            w.ep_frame = frame;
+        const bool new_stretch = w.ep_lr != lr || w.ep_sp != c->x[31] || w.ep_frame != frame;
+        w.ep_lr = lr;
+        w.ep_sp = c->x[31];
+        w.ep_frame = frame;
+        // The helping site (lr main+0x9b1d48) runs jobs itself between two yields (main+0x9b5ee0 with the worker in x21), and a job
+        // may be all that moves things on (a job that posts itself again makes no event of another thread). Every job the worker
+        // runs stamps the worker's end-of-job time at [worker + 464] (main+0x9b60dc) while the game's timer runs: a pass that
+        // changed the stamp did work, and the thread polls on. Without the timer nothing tells a working pass from an idle one,
+        // so the thread does not wait at all.
+        bool worked = false, can_tell = true;
+        if (lr == kHelpSite) {
+            const uint64_t timer = *reinterpret_cast<const uint64_t*>(*reinterpret_cast<const uint64_t*>(g_main + kTimerPtr));
+            can_tell = timer && (*reinterpret_cast<const uint32_t*>(timer + 76) & ~1u) == 2;
+            const uint64_t stamp = *reinterpret_cast<const uint64_t*>(c->x[21] + kWorkerJobStamp);
+            worked = stamp != w.stamp;
+            w.stamp = stamp;
+        }
+        // The last wait ended by its timeout and then the pass found work, or the stretch was over: something happened without an
+        // event the wrappers see. Poll as the game does for a while, twice as long each time in a row.
+        missed = w.last_timed_out && (new_stretch || worked);
+        if (missed) {
+            w.penalty_len = w.penalty_len ? (w.penalty_len < kPenaltyMax ? w.penalty_len * 2 : kPenaltyMax) : kPenaltyPasses;
+            w.penalty = w.penalty_len;
         }
         w.last_timed_out = false;
         uint32_t g = g_events.load(std::memory_order_seq_cst);
-        if (g - w.seen != tl_own_events - w.seen_own) w.quiet = 0;   // another thread posted, took or finished something
+        if (new_stretch || worked || g - w.seen != tl_own_events - w.seen_own) w.quiet = 0;   // this thread or another did something
         else if (w.quiet < kQuietPasses) w.quiet++;
         if (w.penalty) w.penalty--;
-        if (w.quiet >= kQuietPasses && !w.penalty) {
+        if (can_tell && w.quiet >= kQuietPasses && !w.penalty) {
             const uint64_t t0 = probe ? qpc() : 0;
             g_waiters.fetch_add(1, std::memory_order_seq_cst);
             const BOOL ok = WaitOnAddress(&g_events, &g, sizeof g, 1);
@@ -307,6 +328,7 @@ void wrap_yield(::Ctx* c) {
             g_waiters.fetch_sub(1, std::memory_order_seq_cst);
             waited = true;
             w.last_timed_out = timed_out;
+            if (!timed_out) w.penalty_len = 0;
             if (probe) g_mp.slept_job += qpc() - t0;
         }
     }
