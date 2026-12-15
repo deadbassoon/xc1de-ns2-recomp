@@ -2,7 +2,7 @@
 id: 0046
 title: Shadows flicker and alias (tree shadows, the player's shadow redraws) at some angles
 type: bug
-status: in-progress
+status: fix-ready
 severity: S3
 area: gfx
 found_in: dev@55194a0
@@ -278,9 +278,30 @@ place (Verify steps 1-3), not this fixture.
    The mask check is a manual run (a traced frame and a crop chosen by eye: the fixture is a fight, positions differ run to run);
    the unit test is the automated part. Smoke: the three runs of the fixed DLLs PASS with 0 errors.
 
+3. Review round 1 (commit d85a25f), both findings in `RT/src/gfx/nvn/nvn_replay.cpp`:
+   - (1) edited blocks start from the bytes the unedited path binds: `nvn_block_source.h` (new, pure) + `mirror_capture_bytes`
+     (`nvn_gpu_pool.cpp`): this submission's capture, else the bytes remembered from the last capture of that address, else the pool.
+     Unit test `nvn_block_source` (4 cases: captured bytes win over live memory that already holds the next frame; not captured this
+     submission gives the remembered bytes; never captured gives the pool; one run of the same pool must hold the whole range).
+     Before: no such source (the copy was `host_ptr(bind.addr)`; the header did not exist). After: Passed. In game the resolve's block
+     came from the capture in every frame of both runs below (`nvn: edited uniform block: first one from this submission's capture
+     (..., 784 bytes)`, and no line for the other two sources).
+   - (2) `tex_scale_hits` no longer calls `tex_gpu` (it made the image at scale 1): `tex_scale` only. Test
+     `gfx_nvn_texgpu: tex_scale_reads_without_creating_the_image` (a new 1024 DEPTH16 texture: `tex_scale` returns 1 and leaves
+     `t->gpu` null, `tex_gpu` creates it). Passed; with the old lookup the texture has an image after it.
+   - `ctest -R "tex_scale_rules|nvn_block_source|nvn_texgpu|nvn_capture_order"`: 4 of 4 passed. `check.ps1` ok.
+   - Mask table again on d85a25f clean (same method, crop 1680,1560-1960,1720, both PASS, errors 0):
+     s4 run `20261215-030836` (frames 14900 / 14903): **2.9 % / 2.9 %**, `tex-scale constants ... 12 rules ... x4` logged;
+     s1 run `20261215-035051` (`gfx.shadow_scale 1 (-Set)`, frames 14930 / 14931): 5.3 % / 5.4 % (run L before the fix: 4.9 %), no
+     `tex-scale constants` and no `edited uniform block` line: the copy path is not taken at 1x.
+   - Not changed: the temporal-jitter cached path (`g_tsr_cache`, vertex block 0) still reads the game's memory for its header; it
+     predates this issue.
+
 ## Diagnostics added
 None left as a probe. The Info line `nvn: tex-scale constants: ...` (once per shader and scale, a state change) stays: it tells a
 log whether the resolve was rewritten.
+Also kept: `nvn: edited uniform block: first one from <source>` (once per source, three lines a run at most): where an edited
+block's bytes came from.
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
@@ -337,3 +358,6 @@ After the fix of part 1 (this branch):
   image at scale 1 when none exists yet, so a shadow map first reached through this lookup loses shadow_scale. The follow-up for the
   forward shaders is issue 0061. Status back to in-progress.
 - 2026-12-15 03:03: status fix-ready -> in-progress
+- 2026-12-15 (xc1de-feature, review round 1 fixed, d85a25f): both findings fixed with unit tests, mask table rerun (s4 2.9 %, s1
+  5.3 %; Regression check 3). Status fix-ready.
+- 2026-12-15 04:21: status in-progress -> fix-ready
