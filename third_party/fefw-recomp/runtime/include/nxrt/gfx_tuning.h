@@ -61,8 +61,11 @@ struct TexScaleRule {
     uint16_t first;
     uint8_t rows;
 };
-// The process's rules: set once at start by the game module, before the first shader module is made. `rules` must stay valid (static data).
-void set_tex_scale_rules(const TexScaleRule* rules, size_t count);
+// The process's rules: set once at start by the game module, before the NVN back end starts (the shader prepare and the prewarm make
+// modules and program layouts as soon as it runs, and a layout made without the rules lacks the support buffer the rewritten module
+// reads). `rules` must stay valid (static data). Refused (false, an error in the log, the rules stay as they were) once any module or
+// layout has asked for the rules, so a late call leaves every shader the game's instead of mixing old layouts with new modules.
+bool set_tex_scale_rules(const TexScaleRule* rules, size_t count);
 const TexScaleRule* tex_scale_rules(size_t* count);
 
 }  // namespace nxrt::gfx

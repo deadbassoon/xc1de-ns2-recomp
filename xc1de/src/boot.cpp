@@ -393,6 +393,7 @@ int main(int argc, char **argv) {
         bd.renderer = gfx_renderer.get();
         bd.limiter = frame_limiter;
         bd.keep_aspect = play_disp.keep_aspect;
+        xc1de_gfx::register_shader_rules();   // before the back end: the shader prepare below and the prewarm make modules at once
         if (!nxrt::nvn::install_backend(bd)) die("NVN back end failed to start (see the log)");
         if (prepare_only) {
             const bool ok = xc1de_shader_prepare::run(false, force_prepare, programs_file);

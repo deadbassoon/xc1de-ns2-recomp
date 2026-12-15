@@ -1978,9 +1978,14 @@ constexpr nxrt::gfx::TexScaleRule kShadowResolveRules[] = {
 #undef XC1_SHADOW_CASCADES
 #undef XC1_SHADOW_MAP
 
+// Section 4's rules, before the NVN back end starts (main(), ahead of install_backend and the shader prepare): every module and program
+// layout the prepare or the prewarm makes must already see them.
+void register_shader_rules() {
+    nxrt::gfx::set_tex_scale_rules(kShadowResolveRules, std::size(kShadowResolveRules));
+}
+
 // Called from main() once the modules are mapped: the lib_nx.ini overrides must be in place before the guest first mounts the RomFS.
 void install(uint64_t main_base) {
-    nxrt::gfx::set_tex_scale_rules(kShadowResolveRules, std::size(kShadowResolveRules));   // section 4
     prepare_lib_nx();
     arm_poke_file(main_base);       // XC1DE_GFX_POKE_FILE (development only, debug mode)
     arm_map_distances(main_base);   // grass distance (map data scaled as areas load, and live)
