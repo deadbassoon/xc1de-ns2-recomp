@@ -224,6 +224,15 @@ started was the fd86c78 build in both (built before either started).
     (SOAK_START 143 s to SOAK_END 1395 s), 0 errors, 0 unclaimed write faults, 0 failed queries, 123 windows all at 116.0
     mean, lowest 1% low 90.9, worst frame 15.4 ms, 2 hitch frames; poll mean 0.141 ms (max 0.151).
 
+**Review round (2026-12-15, DLL 2d68db0).** Finding fixed: see History. Regression check
+`svc_memory.map_physical_memory_run_reserve_arm_races_unmap` (a test hook arms a page of the emptied granule between the
+unmap's forget and its decommit): without the fix FAIL (`d.armed == 0` left 1), with it PASS; `unit-tests.ps1` 162/162
+(svc_memory 24/24), `check.ps1` ok. Game, both keys on, `sched.render_place=3`, `xc1de.fps=120`:
+- `perf_rotate.tt`, run `20261215-034837`: PASS, 0 errors, 0 unclaimed faults; 116.0 fps, 1% low 101.3, poll 0.142 ms
+  (1.9 GetWriteWatch a region poll), guestWait 1.2 ms.
+- `save_pictures_0011.tt` (`-DebugMode`): run `20261215-035730`: PASS, 0 errors, 0 unclaimed faults;
+  `save_pictures_0011_check.py` PASS (corr 0.959 / 0.906 / 0.844).
+
 **Ready to default on?** Every guard of the brief passes with both keys on, on this PC (NVIDIA, 16 threads), with the
 render thread placed. **Not switched on in this branch**, for two reasons the main session decides on:
 1. Without render placement the split on cost frames (first round: 1% low 66-78 against 98). 0055's `render_place = auto`
@@ -261,6 +270,14 @@ Both keys are off by default: without step 1 the build plays as before.
    `mirror_capture poll` shows `hot/cold on`; there is no `unclaimed write fault` line.
 
 ## History
+- 2026-12-15 (review, 1 important finding, fixed in 2d68db0): with `vamm_run_reserve`, UnmapPhysicalMemory forgot an
+  emptied granule's tracked pages in its loop and decommitted the granule only at the end, keeping the reservation. A
+  page `arm()` armed in between (VirtualQuery still saw it committed; no OsWriteScope over the range) stayed armed and
+  valid over memory that was gone, and since the reservation lives on, the poll's GetWriteWatch no longer fails for it
+  (the old safety net: a released granule's query fails and its pages are dropped). Fix (`svc_memory.cpp`, after each
+  MEM_DECOMMIT): `mem::ww::forget` of the decommitted stretch again; from then on `arm` refuses the pages (not committed).
+  Not changed: the per-page decommit of a granule that keeps other mapped pages has the same order (forget, then
+  decommit) with and without the key; it is older than this issue.
 - 2026-12-15 (xc1de-feature, second round): found why the poll could not get under 0.4 ms (GetWriteWatch cannot cross two
   reservations; MapPhysicalMemory made one per granule) and added `[memory] vamm_run_reserve` (8c421e6, fd86c78). Measured
   the four key combinations with `sched.render_place=3`: no frame loss with the split on; poll 2.0 -> 0.16 ms with both
