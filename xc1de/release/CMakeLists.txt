@@ -121,6 +121,12 @@ target_include_directories(xc1de_fx_arena_rules_test PRIVATE "${XC1DE_ROOT}/xc1d
 enable_testing()
 add_test(NAME xc1de_fx_arena_rules COMMAND xc1de_fx_arena_rules_test)
 
+# No-game test of the dense grass draw's fade step and bucket bound (features/grass_draw_rules.h, header-only; issue 0060):
+#   cmake --build <build> --target xc1de_grass_draw_rules_test && ctest --test-dir <build> -R xc1de_grass_draw_rules
+add_executable(xc1de_grass_draw_rules_test EXCLUDE_FROM_ALL "${XC1DE_ROOT}/xc1de/tests/grass_draw_rules_test.cpp")
+target_include_directories(xc1de_grass_draw_rules_test PRIVATE "${XC1DE_ROOT}/xc1de/src")
+add_test(NAME xc1de_grass_draw_rules COMMAND xc1de_grass_draw_rules_test)
+
 # No-game test of the pad the button icons follow and the per-pad face mapping (features/pad_select.h, header-only):
 #   cmake --build <build> --target xc1de_pad_select_test && ctest --test-dir <build> -R xc1de_pad_select
 add_executable(xc1de_pad_select_test EXCLUDE_FROM_ALL "${XC1DE_ROOT}/xc1de/tests/pad_select_test.cpp")
