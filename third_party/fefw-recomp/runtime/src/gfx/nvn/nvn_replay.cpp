@@ -920,10 +920,10 @@ void rs_report() {
         {   // issue 0058: what the game's barriers met, and where the occlusion-counter queries live
             double all = 0;
             for (int k = 0; k < kRbN; ++k) all += static_cast<double>(pl.barrier[k]);
-            NXLOG_I("nvn.rstats", "barriers/frame %.1f: %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f (barrier_keeps_pass %s); occlusion windows/frame: %.1f in a pass, %.1f outside",
+            NXLOG_I("nvn.rstats", "barriers/frame %.1f: %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f (barrier_keeps_pass %s); occlusion windows/frame: %.1f in a pass, %.1f outside",
                     all * spf, rs_barrier_name(kRbClosed), pl.barrier[kRbClosed] * spf, rs_barrier_name(kRbKept), pl.barrier[kRbKept] * spf,
                     rs_barrier_name(kRbUnsafe), pl.barrier[kRbUnsafe] * spf, rs_barrier_name(kRbLayout), pl.barrier[kRbLayout] * spf,
-                    rs_barrier_name(kRbFeedback), pl.barrier[kRbFeedback] * spf,
+                    rs_barrier_name(kRbFeedback), pl.barrier[kRbFeedback] * spf, rs_barrier_name(kRbReports), pl.barrier[kRbReports] * spf,
                     barrier_keeps_pass() ? "on: kept passes go on" : "off: they end too", pl.occ_in_pass * spf, pl.occ_outside * spf);
         }
         const RsSetLog& sl = g_rs_setlog;
@@ -8484,10 +8484,9 @@ void run_list(const CmdList& list, int depth) {
                     bool pending_shared = false;
                     for (const PendingWrite& w : g_pending)
                         pending_shared |= w.layout == VK_IMAGE_LAYOUT_GENERAL || w.layout == VK_IMAGE_LAYOUT_ATTACHMENT_FEEDBACK_LOOP_OPTIMAL_EXT;
-                    const RsBarrier what = barrier_in_pass(g_pass_unsafe, P.color_general != 0 || P.color_feedback != 0 || P.depth_general, pending_shared);
+                    const RsBarrier what = barrier_in_pass(g_pass_unsafe, P.color_general != 0 || P.color_feedback != 0 || P.depth_general, pending_shared, !g_pending_reports.empty());
                     if (rs_on()) ++g_rs_pass.barrier[what];
-                    // Kept: nothing to order inside this pass. Query reports waiting for their copy wait on: every command that reads
-                    // their memory asks first (pending_reports_before_op), and the submission's end writes the rest.
+                    // Kept: nothing to order inside this pass and no query report waits for its copy (barrier_in_pass).
                     if (what == kRbKept && barrier_keeps_pass()) break;
                 } else if (rs_on()) {
                     ++g_rs_pass.barrier[kRbClosed];
