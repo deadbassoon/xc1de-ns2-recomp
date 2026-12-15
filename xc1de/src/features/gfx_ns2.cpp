@@ -1127,13 +1127,13 @@ constexpr float kGrassFineRadius = 40.f;
 //    (fn 0x6a00c0 -> 0x6a87e0, fn 0x742de0 -> 0x6a6ec0) follow what is placed, and past x4 they add game-thread time and only tiny far
 //    tufts. The material fade ends (a shader constant, no per-frame cost) keep the full factor.
 constexpr float kGrassSparseMax = 4.f;
-// Issues 0057 / 0064: with fx_arena.cpp's pool blocks and the 24 MiB instance stream (its rules 6-8) the ring may pass 1.5x.
-// Measured with pool_grass.tt in Colony 9 with issue 0060's native draw (issue 0064): x2.5 / x3 / x4 all held the 116 fps present
-// rate (dense draw 0.58 / 0.66 / 0.67 ms a frame walking level, game thread 4.7 / 4.8 / 5.0 ms), pool in use ~3.1 / ~3.5 / ~5.1 MiB of
-// 10.5, frame instances 36151 / 38241 / 46644. The limit is the u16 instance count of a list (0x6a88c8 / 0x6aa620): x3 adds 6 % to
-// x2.5's instances (far grass fades out), x4 22 %. A map covered with grass (Gaur Plain, not measured) could pass 65535, so the cap
-// stays at x2.5 (36151 of 65535 in Colony 9) until one is measured (issue 0064 review 1.5); a list drawn with
-// xc1de_fx_arena::kListCountGuard instances turns the ring back to 1.5x (features/grass_draw.cpp, review 2.3).
+// Issues 0057 / 0064: with fx_arena.cpp's pool blocks and the 24 MiB instance stream (its rules 6-8, reserved behind [memory]
+// grass_extra_mb) the ring may pass 1.5x. Measured with pool_grass.tt in Colony 9 only, with issue 0060's native draw (issue 0064):
+// x2.5 / x3 / x4 all held the 116 fps present rate (dense draw 0.58 / 0.66 / 0.67 ms a frame walking level, game thread 4.7 / 4.8 /
+// 5.0 ms), pool in use ~3.1 / ~3.5 / ~5.1 MiB of 10.5, frame instances 36151 / 38241 / 46644. The limit is the u16 instance count of a
+// list (0x6a88c8 / 0x6aa620), not guarded at run time: x3 adds 6 % to x2.5's instances (far grass fades out), x4 22 %. A map covered
+// with grass (Gaur Plain, not measured) could pass 65535, so the cap stays at x2.5 (36k of 65535 per call in Colony 9) and a debug key;
+// measuring a full-grass map is issue 0056's precondition for a setting (a fixed cap with margin, or a list split).
 constexpr float kGrassDenseMax = 2.5f;
 constexpr float kGrassDenseConsolePool = xc1de_fx_arena::kDenseConsolePool;   // what the game's own cell pool and stream hold
 constexpr float kGrassDenseRadius = 50.f;   // fn 0x6a3ba0's radius for 5-unit cells (0x6a3c6c: mov w13, #0x42480000)
@@ -1290,24 +1290,26 @@ inline float grass_radius(float r0, float f) { return grass_scaled(r0, (std::min
 inline float grass_dense_cap() {
     static const float cap = [] {
         const double want = nxrt::config_get_double("xc1de", "grass_dense_max", kGrassDenseConsolePool);
-        if (!(want > kGrassDenseConsolePool) || !xc1de_fx_arena::dense_extended()) return kGrassDenseConsolePool;
+        if (!(want > kGrassDenseConsolePool)) return kGrassDenseConsolePool;
         const float c = (std::min)(static_cast<float>(want), kGrassDenseMax);
         NXLOG_I("xc1de", "graphics: grass: [xc1de] grass_dense_max = %.3g: the dense ring reaches up to radius %.0f", static_cast<double>(c),
                 static_cast<double>(kGrassDenseRadius * c));
         return c;
     }();
     if (cap <= kGrassDenseConsolePool) return cap;
-    // Past the console's pool only while X's constructor hook has run, every X alive holds a block set and the instance stream is ours
-    // (fx_arena.cpp rule 8; else a radius-125 ring runs 3.5 MiB dry). It is false with an exe without the hook sites and until the
-    // first X is constructed; the grass watcher re-applies the cap live when the answer changes (dense_epoch()), so a ring written at
-    // either cap is corrected, whichever of X's construction and the area's radius write comes first.
+    // Past the console's pool only while the memory for it is reserved, X's constructor hook has run, every X alive holds a block set
+    // and the instance stream is ours (fx_arena.cpp rules 7-8; else a radius-125 ring runs 3.5 MiB dry). It is false with [memory]
+    // grass_extra_mb = 0, with an exe without the hook sites and until the first X is constructed; the grass watcher re-applies the
+    // cap live when the answer changes (dense_epoch()), so a ring written at either cap is corrected, whichever of X's construction
+    // and the area's radius write comes first.
     const bool ok = xc1de_fx_arena::dense_ring_ok();
     static std::atomic<int> told{-1};
     static std::atomic<int> lines{0};
     if (told.exchange(ok ? 1 : 0) != (ok ? 1 : 0) && lines.fetch_add(1) < 20)
         NXLOG_I("xc1de", "graphics: grass: dense ring cap %.3gx (%s)", static_cast<double>(ok ? cap : kGrassDenseConsolePool),
                 ok ? "every X alive holds cell pool blocks and the instance stream is ours"
-                   : "until X's constructor hook has run, every X alive holds cell pool blocks and the instance stream is ours");
+                   : "until [memory] grass_extra_mb is reserved, X's constructor hook has run, every X alive holds cell pool blocks "
+                     "and the instance stream is ours");
     return ok ? cap : kGrassDenseConsolePool;
 }
 inline float grass_dense(float f) { return (std::clamp)(f, 1.f, grass_dense_cap()); }

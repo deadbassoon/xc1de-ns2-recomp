@@ -24,8 +24,6 @@
 // The function is reached by direct calls only: the hook needs `entryhook 71006aa520` in xc1de/sites/sites-main.txt and a re-lift.
 #include "features/grass_draw.h"
 #include "features/grass_draw_rules.h"
-#include "features/fx_arena.h"
-#include "features/fx_arena_rules.h"
 
 #include <immintrin.h>
 #include <intrin.h>
@@ -63,7 +61,6 @@ constexpr uint64_t kGlobalPtr = 0xc0fd10;                // what fn 0x675bb0 ret
 nxrt::GuestFn g_orig = nullptr, g_sinf = nullptr, g_cosf = nullptr;
 uint64_t g_main = 0;
 bool g_ab = false;
-bool g_armed = false;   // the entry hook is registered (armed())
 std::atomic<int> g_table{0};   // 0 none, 1 being filled, 2 ready
 struct SinCos {
     float s, c;
@@ -533,19 +530,6 @@ bool fill_table(::Ctx *c) {
 
 NGD_FMA int hook(::Ctx *c, uint64_t, void *) {
     if (t_in) return 0;   // our own call of the function: run it
-    // Issue 0064 review 2.3 / 3.2 / 4.2 / 4.3: with the dense ring extended (fx_arena.cpp rule 7, [xc1de] grass_dense_max > 1.5),
-    // the call's instances (both lists, 32-bit sums of the cells' u16 counts) against the u16 the function counts them in; near it,
-    // the dense ring falls back to 1.5x and the call is not drawn: L is left as a group with nothing visible (rules::draw_nothing, W
-    // untouched), some frames of missing grass until the watcher has re-applied the ring. Every call, native or lifted. A default
-    // install (the game's pool and stream) never gets here: its calls run as before issue 0064.
-    if (xc1de_fx_arena::dense_extended()) {
-        if (const uint32_t n = count_list(c->x[4], 0x10) + count_list(c->x[5], 0x18);
-            !xc1de_fx_arena::rules::count_draws(n, xc1de_fx_arena::kListCountGuard)) {
-            xc1de_fx_arena::list_count_high(n);
-            xc1de_fx_arena::rules::draw_nothing(hp(c->x[1]));
-            return 1;
-        }
-    }
     if (g_table.load(std::memory_order_acquire) != 2 && !fill_table(c)) return 0;
     if (g_ab) return run_ab(c);
     Counts k;
@@ -593,12 +577,9 @@ void install(uint64_t main_base) {
     }
     g_main = main_base;
     nxrt::hook_add_entry(main_base + kFn, hook);
-    g_armed = true;
     NXLOG_I(kTag, "grass draw: host code for the dense grass draw main+0x%llx (needs the entry hook 71006aa520 in sites-main.txt: "
             "without it the game's own code runs, and no `first call` line follows)%s", static_cast<unsigned long long>(kFn),
             g_ab ? "; [xc1de] grass_draw_ab = 1 (debug)" : "");
 }
-
-bool armed() { return g_armed; }
 
 }  // namespace xc1de_grass_draw

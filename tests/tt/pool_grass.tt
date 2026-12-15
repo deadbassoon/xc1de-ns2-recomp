@@ -1,9 +1,10 @@
 # Issues 0057 / 0064: the dense grass ring past 1.5x: the cell pool, the frame instance stream and the cost. Loads save slot 2 of fixture
 # film-0027 (Colony 9 outskirts by day, the grass field towards the shore, as walk_grass.tt / ring_grass.tt), then walks forward and
 # back and turns once, with the camera level and with it tilted each way. Log only: tests\tt\grass_pool_check.py.
-# Needs an exe with the entry hook sites 71006d8920 / 71006d9470 (X's constructor and teardown, issue 0064) and 71006aa520 (the native
-# grass draw, issue 0060): a re-lift, or before it the test exe of F:\Games\XB\work\measure\grass-pool\build.py.
-#   powershell -File tools\dev\agent-run.ps1 -Exe F:\Games\XB\work\measure\grass-pool\xc1de_boot.exe -Save film-0027 -Script tests\tt\pool_grass.tt -Seconds 490 -Wait 3600 -DebugMode -Set xc1de.fps=120,xc1de.grass_distance=4,xc1de.grass_probe=1,xc1de.grass_dense_max=N[,prof.sample_hz=250]
+# Needs an exe with the entry hook sites 710075b2a0 (the heaps' creator), 71006d8920 / 71006d9470 (X's constructor and teardown,
+# issue 0064) and 71006aa520 (the native grass draw, issue 0060): a re-lift, or before it the test exe of
+# F:\Games\XB\work\measure\grass-pool\build.py; and [memory] grass_extra_mb at the reservation's size or more (64).
+#   powershell -File tools\dev\agent-run.ps1 -Exe F:\Games\XB\work\measure\grass-pool\xc1de_boot.exe -Save film-0027 -Script tests\tt\pool_grass.tt -Seconds 490 -Wait 3600 -DebugMode -Set memory.grass_extra_mb=64,xc1de.fps=120,xc1de.grass_distance=4,xc1de.grass_probe=1,xc1de.grass_dense_max=N[,prof.sample_hz=250]
 # Check the place first (log: mpfmap/ma0101 loaded; shot `loaded`). The `grass probe:` lines between POOL start and POOL end are
 # judged; the 10 s `hitch:` windows and the sampler's labels (level_walk, level_turn, tilt_walk, tilt_turn, down_turn) give the cost.
 # Then two area changes: the system menu (PLUS, UP = title screen, A, UP = yes (the dialog starts on no), A) back to the title map and

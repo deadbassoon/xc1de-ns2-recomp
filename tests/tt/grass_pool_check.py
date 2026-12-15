@@ -1,13 +1,14 @@
 # Issues 0057 / 0064 regression check for tests/tt/pool_grass.tt: the dense grass ring past 1.5x has room.
 #   py -3 tests/tt/grass_pool_check.py <run dir> [dense radius, default 125]
 # PASS when the log shows:
-#   - fx_arena enlarged the instance stream and offers the pool block sets, and X's constructor hook (entry hook 71006d8920, issue
-#     0064) appended a set to a renderer's cell pool,
+#   - fx_arena reserved the memory ([memory] grass_extra_mb: the pool block sets and the larger GPU heap for the instance stream,
+#     entry hook 710075b2a0) and X's constructor hook (entry hook 71006d8920, issue 0064) appended a set to a renderer's cell pool,
 #   - Colony 9's dense group (group 0 of ma0101) at the wanted radius in every probe line between POOL start and POOL end,
 #   - in those lines: the cell pool never empty, counted over X0 and the blocks (free KiB "of" more than the game's 3584), the frame
 #     instance stream's high-water under half of a frame's room and under 65535 instances (the game keeps a list's count in a u16),
-#   - none of: the stream pointer check failing at install, the instance stream not ours (E line), an X constructed with the game's
-#     pool only, a set kept out for good (cells still in use at X's teardown), the code check failing,
+#   - none of: nothing reserved (the setting short, the kernel region, the heap's config or size), the stream pointer check failing at
+#     install, the instance stream not ours (E line), an X constructed with the game's pool only, a set kept out for good (cells still
+#     in use at X's teardown), the code check failing,
 #   - with an area change in the script (AREA start / AREA loaded / AREA end): between AREA start and AREA loaded a renderer X torn
 #     down with its set free again (teardown hook 71006d9470) and a set appended to a new X, and the probe lines between AREA loaded
 #     and AREA end judged as the POOL ones (the reloaded ring back at the wanted radius),
@@ -40,7 +41,7 @@ def main():
     empty = 0; min_free = None; total = set(); smax = 0; room = set(); inst = 0; radii = set()
     starts, ends, open_scene = {}, {}, None
     for line in open(log, encoding='utf-8', errors='replace'):
-        if 'grass pool:' in line and 'for the grass cell pool' in line: offered = True
+        if 'grass pool: reserved ' in line: offered = True
         if 'grass pool:' in line and 'appended to its cell pool' in line:
             linked = True
             if pending is not None: order.append('no write')
@@ -53,7 +54,7 @@ def main():
             pending = None
         if 'graphics: grass: dense ring cap' in line: caps.append(re.search(r'cap ([\d.]+)x', line).group(1))
         for key in ('grass pool: the pointer at', 'grass pool: the instance stream', 'kept out for good', 'cell pool only',
-                    'is not the expected code'):
+                    'is not the expected code', 'nothing reserved', 'the GPU heap came out', 'not lifted functions'):
             if key in line and ('grass pool:' in line or 'grass:' in line): bad.append(line.strip()[:160])
         m = re.search(r'script: (POOL start|POOL end|AREA start|AREA loaded|AREA end|SCENE start (\w+)|SCENE end (\w+))', line)
         if m:
@@ -73,13 +74,13 @@ def main():
         smax = max(smax, int(m.group(8))); room.add(int(m.group(9))); inst = max(inst, int(m.group(10)))
         r = re.search(r'ma0101/bin x[\d.]+: (-?\d+)', m.group(11))
         radii.add(int(r.group(1)) if r else None)
-    print('block sets offered: %s, a set appended by the constructor hook: %s; probe lines judged: %d' % (offered, linked, n))
+    print('memory reserved: %s, a set appended by the constructor hook: %s; probe lines judged: %d' % (offered, linked, n))
     print('dense ring cap changes: %s; set linked vs the next ma0101 radius write: %s%s' % (
           ' -> '.join(caps) or 'none', ', '.join(order) or 'none',
           '' if area is None else '; area change: X torn down (set free) %s, set appended %s, section %s' % (area_down, area_link, area)))
     print('dense radius %s (want %d); pool empty in %d samples, least free %s KiB of %s; stream max %d KiB of %s (%d instances)' %
           (sorted(radii, key=str), want_r, empty, min_free, sorted(total), smax, sorted(room), inst))
-    if not offered: fails.append('no "grass pool: ... for the grass cell pool" line (the pool blocks and the stream are the game\'s)')
+    if not offered: fails.append('no "grass pool: reserved" line ([memory] grass_extra_mb 0 or short, or an exe without the site 710075b2a0)')
     if not linked: fails.append('no set appended by the constructor hook (an exe without the site 71006d8920?)')
     if not n: fails.append('no probe line with the stream between POOL start and POOL end (grass_probe on? a build before issue 0057?)')
     else:

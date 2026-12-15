@@ -11,9 +11,4 @@ namespace xc1de_grass_draw {
 // needs `entryhook 71006aa520` in xc1de/sites/sites-main.txt (a re-lift of main): on an exe without the site the game's own code runs.
 void install(uint64_t main_base);
 
-// True once install() registered the entry hook on main+0x6aa520 (on, the code and the processor checked). Issue 0064 review 4.1: the
-// u16 count guard of the dense ring runs in that hook, so features/fx_arena.cpp lets the ring pass 1.5x only while this holds. Call
-// after install().
-bool armed();
-
 }  // namespace xc1de_grass_draw

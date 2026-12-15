@@ -63,10 +63,12 @@ inline bool grass_may_rise(bool armed, unsigned reserved, unsigned ready, unsign
 
 // Issue 0064: the grass cell pool's block sets (fx_arena.cpp rules 6-8), kept by entry hooks on X's constructor and teardown. The
 // bookkeeping only: fx_arena.cpp reads and writes the free lists and passes what it found (fresh, clean).
-constexpr unsigned kPoolSets = 4;   // sets made at most (each a few blocks of 3.5 MiB), as X's are constructed; one or two X live at once
+// The sets are reserved all at once (reserve, rule 7): the most X alive at once in the runs (1: each area change tears X down
+// before the next one is constructed, pool_grass.tt) + 1.
+constexpr unsigned kPoolSets = 2;
 
 struct PoolSet {
-    uint64_t base = 0;     // 0: not made yet
+    uint64_t base = 0;     // 0: not reserved
     uint64_t holder = 0;   // the X whose free list holds its blocks, 0 = free, kKept = kept out for good
 };
 
@@ -75,6 +77,12 @@ struct PoolBook {
     std::set<uint64_t> bare;   // X's constructed and not torn down that hold no set (they have the game's pool only)
     bool hooked = false;       // X's constructor hook has run: the exe has the site
 
+    // Rule 7: every set from one reservation of kPoolSets x set_bytes at base, or none (base 0: nothing changes).
+    bool reserve(uint64_t base, uint64_t set_bytes) {
+        if (!base) return false;
+        for (unsigned i = 0; i < kPoolSets; ++i) sets[i] = PoolSet{base + i * set_bytes, 0};
+        return true;
+    }
     // Sets kept out for good (review 4.6: the dense ring's fallback when an X finds none left is logged with this count).
     unsigned kept() const {
         unsigned n = 0;
@@ -86,33 +94,26 @@ struct PoolBook {
             if (sets[i].base && sets[i].holder == x) return static_cast<int>(i);
         return -1;
     }
-    // X's teardown, or its constructor running again over a live X (both end the free list that held the set). clean: no node of the
-    // set is in use (each block is one free node of its full size again), so no cell there can be freed or read later: the set is
-    // free at once. Else it is kept out for good, never reclaimed: a cell freed late goes into the list at [X+0x128] of the dead X,
-    // and an X built again at that address would hold it in a live list (review round 2 of issue 0064). Returns the set's index, -1
-    // if X held none.
+    // X's teardown, or its constructor running again over a live X (both end the free list that held the set). clean: no node of
+    // X is in use (X0's pool and each block of the set one free node of its full size again), so no cell there can be freed or read
+    // later: the set is free at once. Else it is kept out for good, never reclaimed: a cell freed late goes into the list at [X+0x128]
+    // of the dead X, and an X built again at that address would hold it in a live list (review round 2 of issue 0064). Returns the
+    // set's index, -1 if X held none.
     int release(uint64_t x, bool clean) {
         bare.erase(x);
         const int i = set_of(x);
         if (i >= 0) sets[i].holder = clean ? 0 : kKept;
         return i;
     }
-    // X's constructor has run. fresh: X's free list is the one node the constructor makes (nothing taken from it yet). A set for X: a
-    // free one, else a new one from make() (its base, 0 if no memory), else none. -1: X keeps the game's pool and counts as bare
-    // until its teardown. A live X's set is released by the caller first (release), so no X ever holds two.
-    template <class Make> int construct(uint64_t x, bool fresh, Make make) {
+    // X's constructor has run. fresh: X's free list is the one node the constructor makes (nothing taken from it yet). A free
+    // reserved set for X, else none. -1: X keeps the game's pool and counts as bare until its teardown. A live X's set is released by
+    // the caller first (release), so no X ever holds two.
+    int construct(uint64_t x, bool fresh) {
         hooked = true;
         bare.erase(x);   // a bare X constructed again over the same address is judged anew (a stale entry kept the ring at 1.5x for good)
         int pick = -1;
-        if (fresh) {
-            for (unsigned i = 0; i < kPoolSets && pick < 0; ++i)
-                if (sets[i].base && !sets[i].holder) pick = static_cast<int>(i);
-            for (unsigned i = 0; i < kPoolSets && pick < 0; ++i)
-                if (!sets[i].base) {
-                    if (!(sets[i].base = make())) break;
-                    pick = static_cast<int>(i);
-                }
-        }
+        for (unsigned i = 0; fresh && i < kPoolSets && pick < 0; ++i)
+            if (sets[i].base && !sets[i].holder) pick = static_cast<int>(i);
         if (pick < 0) {
             bare.insert(x);
             return -1;
@@ -122,30 +123,22 @@ struct PoolBook {
     }
 };
 
-// The dense grass ring may pass 1.5x (features/gfx_ns2.cpp): the extension is in place (the stream enlarged at install, the hooks
-// registered), the u16 count guard is armed (features/grass_draw.cpp's entry hook on main+0x6aa520 is registered: without it no
-// list's count is ever seen, review 4.1), the stream of the frames drawn so far is ours, X's constructor hook has run (an exe without
-// the site never gets here: the cap stays 1.5x, the behaviour before issue 0057), every X alive holds a set, and no grass list drawn
-// so far came near the u16 instance count of the draw (count_ok, kListCountGuard).
-inline bool dense_ok(bool extended, bool guard_armed, bool stream_ok, bool count_ok, const PoolBook &b) {
-    return extended && guard_armed && stream_ok && count_ok && b.hooked && b.bare.empty();
+// Rule 7 (issue 0064 re-brief): what the dense ring past 1.5x needs, reserved all at once or not at all. The sets come from the
+// runtime's kernel region; the instance stream's storage from the game's GPU heap, which is made larger where the game creates it.
+struct Reserve {
+    uint64_t sets = 0;   // bytes of the kPoolSets block sets (kernel region)
+    uint64_t heap = 0;   // bytes the GPU heap grows by (the larger instance stream of every renderer alive, with a margin)
+    uint64_t total() const { return sets + heap; }
+};
+// Whether to reserve: [memory] grass_extra_mb (budget_mb) covers the whole need, and the kernel region keeps `headroom` after the sets
+// (what the effect arena's blocks may still ask of it, rule 2). Anything short: nothing is reserved.
+inline bool reserve_fits(int64_t budget_mb, const Reserve &need, uint64_t kernel_left, uint64_t headroom) {
+    return budget_mb > 0 && (static_cast<uint64_t>(budget_mb) << 20) >= need.total() && kernel_left >= need.sets + headroom;
 }
 
-// Review 3.2: one call of the dense draw (main+0x6aa520) whose two lists hold n instances is drawn only below the guard: at or over
-// it the call draws nothing (features/grass_draw.cpp writes draw_nothing and returns it handled), so its u16 count never wraps
-// while the watcher brings the ring back to 1.5x some frames later. Every call is judged on its own count, so the calls after the fallback draw again.
-inline bool count_draws(uint32_t n, uint32_t guard) { return n < guard; }
-
-// Review 4.2: a call that is not drawn leaves the result the game itself leaves for a group with nothing visible: u16 [L+0x20] (the
-// group's instance count; the grid's update fn 0x69f7c0 zeroes it through fn 0x69fa40 before its cull adds to it again) = 0. The
-// readers of L read in the lift check that count first and pass over the group: the frame builder fn 0x6a00c0 before it calls
-// the draw (ldrh at main+0x6a0198), the draw itself (main+0x6aa554: it returns at once and writes nothing) and both submit paths,
-// fn 0x6a0580 (main+0x6a065c) and fn 0x6a0720 (main+0x6a07dc). So nothing reads L's bucket counts and stream offsets as an earlier
-// frame left them (they point into a stream half since rewritten), and W is not touched.
-constexpr unsigned kListInstances = 0x20;   // u16 in the group's list L (x1 of the draw)
-inline void draw_nothing(uint8_t *l) {
-    l[kListInstances] = 0;
-    l[kListInstances + 1] = 0;
-}
+// Rule 8: the dense grass ring may pass 1.5x (features/gfx_ns2.cpp): everything was reserved (rule 7: the sets, the GPU heap grown
+// and the stream size written, the hooks registered), the stream of the frames drawn so far is ours, X's constructor hook has run
+// (an exe without the site never gets here: the cap stays 1.5x, the behaviour before issue 0057) and every X alive holds a set.
+inline bool dense_ok(bool reserved, bool stream_ok, const PoolBook &b) { return reserved && stream_ok && b.hooked && b.bare.empty(); }
 
 }  // namespace xc1de_fx_arena::rules
