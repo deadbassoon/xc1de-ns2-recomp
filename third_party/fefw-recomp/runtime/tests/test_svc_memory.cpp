@@ -7,6 +7,7 @@
 #include "nxrt/kernel.h"
 #include "nxrt/memory.h"
 #include "nxrt/svc.h"
+#include "nxrt/write_watch.h"
 
 #include <windows.h>
 
@@ -18,6 +19,7 @@ NXTEST_GROUP(svc_memory)
 
 namespace nxrt {
 void svc_memory_reset_for_tests();  // src/kernel/svc_memory.cpp: releases alias windows and the MapMemory list
+void svc_memory_set_unmap_hook_for_tests(void (*fn)());   // called between an unmap's bookkeeping and its decommit of emptied granules
 }
 
 namespace {
@@ -525,5 +527,46 @@ NXTEST(map_physical_memory_run_reserve) {
     CHECK_EQ(reinterpret_cast<uint64_t>(host(addr + 0x10000).AllocationBase), addr + 0x10000);
     CHECK_EQ(svc(0x2D, addr, kMiB).rc, 0u);
     CHECK_EQ(svc(0x2D, addr + size, kMiB).rc, 0u);
+    teardown();
+}
+
+// [memory] vamm_run_reserve (issue 0050 review): an unmap that empties a granule of a live reservation forgets its tracked pages, then
+// decommits. A page the write tracker arms in between (it still looks committed) must not stay armed: the reservation lives on, so the
+// poll's GetWriteWatch keeps answering for it and nothing else would drop the stale copy.
+namespace {
+nxrt::mem::ww::Region* g_race_region = nullptr;
+uint64_t g_race_page = 0;
+bool g_race_armed = false;
+void arm_in_the_unmap() { g_race_armed = nxrt::mem::ww::arm(g_race_region, g_race_page, 1); }
+}  // namespace
+
+NXTEST(map_physical_memory_run_reserve_arm_races_unmap) {
+    namespace ww = nxrt::mem::ww;
+    setup();
+    nxrt::config_set("memory", "vamm_run_reserve", "1");
+    const uint64_t addr = mem::kAliasBase + 0x800000;
+    const uint64_t hole = addr + 0x40000;                       // one granule out of the middle of the 2 MiB reservation
+    CHECK_EQ(svc(0x2C, addr, 2 * kMiB).rc, 0u);
+    ww::Region* r = ww::region_create(addr, 2 * kMiB);
+    REQUIRE(r != nullptr);
+    REQUIRE(ww::region_is_vamm(r));
+    ww::CaptureDiag d;
+    g_race_region = r;
+    g_race_page = (hole - addr) / kPg + 3;
+    g_race_armed = false;
+    nxrt::svc_memory_set_unmap_hook_for_tests(arm_in_the_unmap);
+    CHECK_EQ(svc(0x2D, hole, 0x10000).rc, 0u);
+    nxrt::svc_memory_set_unmap_hook_for_tests(nullptr);
+    CHECK(g_race_armed);                                        // the race happened: the page was still committed
+    ww::capture_diag(&d);
+    CHECK_EQ(d.armed, 0u);                                      // and the unmap dropped it after the decommit
+    CHECK(!ww::arm(r, g_race_page, 1));                         // not committed any more: refused
+    CHECK_EQ(svc(0x2C, hole, 0x10000).rc, 0u);                  // mapped again: zero pages, tracked from scratch
+    CHECK(ww::arm(r, g_race_page, 1));
+    ww::capture_diag(&d);
+    CHECK_EQ(d.armed, 1u);
+    ww::region_destroy(r);
+    nxrt::config_set("memory", "vamm_run_reserve", "0");
+    CHECK_EQ(svc(0x2D, addr, 2 * kMiB).rc, 0u);
     teardown();
 }

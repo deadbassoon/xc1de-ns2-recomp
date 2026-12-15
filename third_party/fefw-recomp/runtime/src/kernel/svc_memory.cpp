@@ -734,6 +734,7 @@ struct PhysRun {
     uint64_t live = 0;
 };
 std::map<uint64_t, PhysRun> g_phys_runs;
+void (*g_unmap_hook_for_tests)() = nullptr;   // called by an unmap between its bookkeeping and the decommit of emptied granules
 std::map<uint64_t, PhysRun>::iterator run_of(uint64_t g) {
     auto it = g_phys_runs.upper_bound(g);
     if (it == g_phys_runs.begin()) return g_phys_runs.end();
@@ -940,11 +941,16 @@ void unmap_physical_memory(::Ctx* c) {
                 mem::vm_set(g + i * mem::kPage, mem::kPage, mem::kMemFree, 0);
             }
     }
+    if (g_unmap_hook_for_tests && !emptied.empty()) g_unmap_hook_for_tests();
     for (size_t i = 0; i < emptied.size();) {   // decommitted, one call per stretch (a decommit may cross granules of one reservation)
         size_t j = i + 1;
         const auto run = run_of(emptied[i]);
         while (j < emptied.size() && emptied[j] == emptied[j - 1] + kGranule && run_of(emptied[j]) == run) ++j;
         VirtualFree(reinterpret_cast<void*>(emptied[i]), static_cast<SIZE_T>((j - i) * kGranule), MEM_DECOMMIT);
+        // Forgotten again, now that the pages are gone: the write tracker may have armed one between the forget in the loop above and
+        // this decommit (arm saw it committed), and the reservation lives on, so GetWriteWatch still answers for it and nothing else
+        // would drop a tracked copy of memory that reads as zero after the next map. From here arm refuses the pages (not committed).
+        mem::ww::forget(emptied[i], (j - i) * kGranule, false);
         i = j;
     }
     NXLOG_D(kTag, "UnmapPhysicalMemory(addr %llx, size %llx)", U(addr), U(size));
@@ -1018,6 +1024,8 @@ void svc_register_memory_group() {
 
 // Tests only: releases every alias-region window and forgets the MapMemory list and the heap size. The heap itself and
 // the vm map are reset by mem::shutdown().
+void svc_memory_set_unmap_hook_for_tests(void (*fn)()) { g_unmap_hook_for_tests = fn; }
+
 void svc_memory_reset_for_tests() {
     release_wait();
     std::lock_guard lk(g_mu);
