@@ -79,7 +79,7 @@
 //        main+0x76f270..0x76f2ac, so the pool follows the heap's size), 0x7200000 bytes (114 MiB), the immediate at main+0x75f358 that fn
 //        0x75f2d0 passes to the heaps' creator fn 0x75b2a0 as u32 [x0+8] (the parent heap is the sum of the config, so it follows).
 //        W's 18 MiB more come from there: the entry hook on fn 0x75b2a0 (site 710075b2a0, one direct caller main+0x75f374) makes
-//        that heap kHeapExtra larger (every renderer's larger stream, kPoolSets of them, and a margin), so the game keeps all of its
+//        that heap kHeapExtra larger (every W's larger stream, rules::kPool of them, and a margin), so the game keeps all of its
 //        own headroom; only then is kStreamSize written for W. W itself is not touched: its storage stays the game's, mapped for the
 //        GPU by the game (fn 0x770bd0).
 //     The hook reserves the sets first (the kernel region was checked at install): if they cannot be had, the heap and the stream
@@ -361,8 +361,11 @@ void publish_dense() {
 
 constexpr uint64_t kSetBytes = static_cast<uint64_t>(kPoolBlocks) * kPoolNode;   // a page multiple
 constexpr uint64_t kSetHeadroom = 1ull << 30;   // the kernel region (4 GiB) keeps this much after the sets: the arena's blocks may still grow
-// Rule 7: the GPU heap grows by the larger stream of each renderer that can be alive at once (the sets' count) and a margin.
-constexpr uint64_t kHeapExtra = rules::kPoolSets * static_cast<uint64_t>(kStreamSize - kGameStreamSize) + (4ull << 20);
+// Rule 7: the GPU heap grows by the larger stream of every W that can be alive at once and a margin. The stream size word is global:
+// each W made after it is written is kStreamSize, also a renderer's without a block set, and the arena plans for up to rules::kPool
+// of them (review round 5). Fn 0x75b2a0 sums its config struct (the +8 word included, read in the lift: f_710075b2a0, c_001d.cpp)
+// after this hook's write, so the parent heap G0 grows with the child and no sibling is squeezed; R_b has ~217 MiB free (0066).
+constexpr uint64_t kHeapExtra = rules::kPool * static_cast<uint64_t>(kStreamSize - kGameStreamSize) + (4ull << 20);
 constexpr rules::Reserve kNeed{rules::kPoolSets * kSetBytes, kHeapExtra};
 static_assert(kGameGpuHeap + kHeapExtra < (1ull << 32), "the heap's size is a u32");
 
@@ -392,7 +395,10 @@ template <class... A> void pool_line(bool warn, const char *fmt, A... a) {
 // Rule 6, after X's constructor ran (its hook, any thread; nothing else knows X yet): a set appended to its fresh free list.
 void pool_constructed(uint64_t x) {
     std::lock_guard<std::mutex> g(g_mu);
-    if (!g_pool_reserved) return;   // rule 7 reserved nothing: X keeps the game's pool, as without the hook
+    if (!g_pool_reserved) {   // before the reservation (or none): X keeps the game's pool and stays bare, so a later X cannot turn dense_ok true
+        g_book.construct(x, false);
+        return;
+    }
     if (const int old = g_book.set_of(x); old >= 0) {   // the constructor again over a live X: its list was set up anew
         const uint64_t b = g_book.sets[old].base;
         const bool clean = set_clean(b);
@@ -467,7 +473,10 @@ Clean pool_clean_now(uint64_t x) {
 // caller: the teardown's return address (main offset), for the log.
 void pool_torn_down(uint64_t x, Clean clean, uint64_t caller) {
     std::lock_guard<std::mutex> g(g_mu);
-    if (!g_pool_reserved) return;
+    if (!g_pool_reserved) {
+        g_book.release(x, true);   // a bare X torn down before the reservation
+        return;
+    }
     const int i = g_book.set_of(x);
     const uint64_t base = i >= 0 ? g_book.sets[i].base : 0;
     g_book.release(x, clean.all());

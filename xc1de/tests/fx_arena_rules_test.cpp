@@ -216,6 +216,17 @@ void pool_constructed_again() {   // the constructor over a live X (its list set
     CHECK(held == 1);
 }
 
+void pool_x_before_reservation() {   // review round 5: an X built before the reservation is bare, so a later X cannot turn dense_ok true
+    PoolBook b;   // nothing reserved yet: fx_arena.cpp pool_constructed records the X as bare (construct, not fresh)
+    CHECK(b.construct(kX1, false) == -1);
+    CHECK(b.reserve(0x4000000000ull, 0x700000));
+    const int s = b.construct(kX2, true);
+    CHECK(s >= 0);
+    CHECK(!dense_ok(true, true, b));   // kX1 holds the game's pool only
+    b.release(kX1, true);              // its teardown (before or after the reservation)
+    CHECK(dense_ok(true, true, b));
+}
+
 }  // namespace
 
 int main() {
@@ -235,6 +246,7 @@ int main() {
     pool_exhausted();
     pool_not_fresh();
     pool_constructed_again();
+    pool_x_before_reservation();
     std::printf("%s (%d check(s) failed)\n", g_failed ? "FAIL" : "OK", g_failed);
     return g_failed ? 1 : 0;
 }

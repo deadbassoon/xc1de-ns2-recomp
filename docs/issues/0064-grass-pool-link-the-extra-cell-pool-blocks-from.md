@@ -464,3 +464,14 @@ Debug mode on, `[xc1de] grass_distance = 4`, `grass_dense_max = 2.5`, `[memory] 
      sibling is squeezed; a full heap returns NULL silently, 0066 finding 1), and say so in the code comment.
   Runs are on hold (the user is playing): do code, build, unit tests, check.ps1; then report and wait for the go for the two
   pending runs (no-site smoke; test exe with grass_extra_mb=0) plus a pool_grass.tt at x2.5 with the new budget.
+- 2026-12-15 (xc1de-feature, review round 5 fixes; no game runs, held): (1) `kHeapExtra` = `rules::kPool` (4) x 18 MiB + 4 MiB = 76 MiB
+  (was 40): the stream size word is global, so every W made after it is 24 MiB. The setting's need is now 90 MiB (14 MiB sets + 76 MiB
+  heap): `config/key-docs.tsv` / `keys.tsv` say 90 / 76 (a `grass_extra_mb` of 54..89 now reserves nothing; the ini default is 0).
+  The GPU heap becomes 114 + 76 = 190 MiB; R_b has ~217 MiB free (0066), so it fits. (2) `pool_constructed` before the reservation
+  now records the X as bare (`g_book.construct(x, false)`) and `pool_torn_down` releases it, so a later X cannot turn `dense_ok` true
+  while an earlier one has only the game's pool; unit test `pool_x_before_reservation` (OK, 0 failed). (3) Evidence, read in the lift
+  (F:\Games\XB\build\lift\main\c_001d.cpp `f_710075b2a0`): the function reads the config struct x0 (x19) after the hook's write: G0 is
+  the sum of the words at +0,+4,+8,+12,+16,+24,+36,+44,+52 plus 0x20000 (instructions 0x75b2c8..0x75b2f0 after the call to 0x75b4f0),
+  so G0 grows with the +8 child (114 MiB) and no sibling is squeezed; comment added at `kHeapExtra`. Build ok; unit OK; check.ps1 below.
+  Pending runs (for the main session's go): no-site default smoke; test exe with grass_extra_mb=0; pool_grass.tt at x2.5 with
+  grass_extra_mb >= 90 (the budget changed from 54).
