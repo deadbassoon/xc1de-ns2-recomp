@@ -75,6 +75,12 @@ struct PoolBook {
     std::set<uint64_t> bare;   // X's constructed and not torn down that hold no set (they have the game's pool only)
     bool hooked = false;       // X's constructor hook has run: the exe has the site
 
+    // Sets kept out for good (review 4.6: the dense ring's fallback when an X finds none left is logged with this count).
+    unsigned kept() const {
+        unsigned n = 0;
+        for (const PoolSet &s : sets) n += s.base && s.holder == kKept;
+        return n;
+    }
     int set_of(uint64_t x) const {
         for (unsigned i = 0; i < kPoolSets; ++i)
             if (sets[i].base && sets[i].holder == x) return static_cast<int>(i);
@@ -117,16 +123,29 @@ struct PoolBook {
 };
 
 // The dense grass ring may pass 1.5x (features/gfx_ns2.cpp): the extension is in place (the stream enlarged at install, the hooks
-// registered), the stream of the frames drawn so far is ours, X's constructor hook has run (an exe without the site never gets
-// here: the cap stays 1.5x, the behaviour before issue 0057), every X alive holds a set, and no grass list drawn so far came near
-// the u16 instance count of the draw (count_ok, kListCountGuard).
-inline bool dense_ok(bool extended, bool stream_ok, bool count_ok, const PoolBook &b) {
-    return extended && stream_ok && count_ok && b.hooked && b.bare.empty();
+// registered), the u16 count guard is armed (features/grass_draw.cpp's entry hook on main+0x6aa520 is registered: without it no
+// list's count is ever seen, review 4.1), the stream of the frames drawn so far is ours, X's constructor hook has run (an exe without
+// the site never gets here: the cap stays 1.5x, the behaviour before issue 0057), every X alive holds a set, and no grass list drawn
+// so far came near the u16 instance count of the draw (count_ok, kListCountGuard).
+inline bool dense_ok(bool extended, bool guard_armed, bool stream_ok, bool count_ok, const PoolBook &b) {
+    return extended && guard_armed && stream_ok && count_ok && b.hooked && b.bare.empty();
 }
 
 // Review 3.2: one call of the dense draw (main+0x6aa520) whose two lists hold n instances is drawn only below the guard: at or over
-// it the call writes nothing (features/grass_draw.cpp returns it handled), so its u16 count never wraps while the watcher brings the
-// ring back to 1.5x some frames later. Every call is judged on its own count, so the calls after the fallback draw again.
+// it the call draws nothing (features/grass_draw.cpp writes draw_nothing and returns it handled), so its u16 count never wraps
+// while the watcher brings the ring back to 1.5x some frames later. Every call is judged on its own count, so the calls after the fallback draw again.
 inline bool count_draws(uint32_t n, uint32_t guard) { return n < guard; }
+
+// Review 4.2: a call that is not drawn leaves the result the game itself leaves for a group with nothing visible: u16 [L+0x20] (the
+// group's instance count; the grid's update fn 0x69f7c0 zeroes it through fn 0x69fa40 before its cull adds to it again) = 0. The
+// readers of L read in the lift check that count first and pass over the group: the frame builder fn 0x6a00c0 before it calls
+// the draw (ldrh at main+0x6a0198), the draw itself (main+0x6aa554: it returns at once and writes nothing) and both submit paths,
+// fn 0x6a0580 (main+0x6a065c) and fn 0x6a0720 (main+0x6a07dc). So nothing reads L's bucket counts and stream offsets as an earlier
+// frame left them (they point into a stream half since rewritten), and W is not touched.
+constexpr unsigned kListInstances = 0x20;   // u16 in the group's list L (x1 of the draw)
+inline void draw_nothing(uint8_t *l) {
+    l[kListInstances] = 0;
+    l[kListInstances + 1] = 0;
+}
 
 }  // namespace xc1de_fx_arena::rules

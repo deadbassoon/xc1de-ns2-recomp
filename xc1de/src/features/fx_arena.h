@@ -34,8 +34,8 @@ uint64_t last_x();
 // grass_dense_max above kDenseConsolePool, the code check passed, the frame instance stream was enlarged at install and the entry hooks on X's constructor and teardown are registered (they
 // run only with the sites 71006d8920 / 71006d9470 in the exe). Call after install().
 bool dense_extended();
-// Rule 8: dense_extended(), X's constructor hook has run, every X alive holds a block set, the instance stream drawn is ours and no
-// grass list came near the u16 count (list_count_high). The
+// Rule 8: dense_extended(), the count guard armed (xc1de_grass_draw::armed()), X's constructor hook has run, every X alive holds a
+// block set, the instance stream drawn is ours (its room and storage) and no grass list came near the u16 count (list_count_high). The
 // dense ring passes 1.5x only while this holds (features/gfx_ns2.cpp); dense_epoch() changes with every change of the answer, so the
 // loaded rings are re-capped live. False with an exe without the sites. Any thread.
 bool dense_ring_ok();

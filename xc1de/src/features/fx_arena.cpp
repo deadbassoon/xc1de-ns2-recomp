@@ -73,12 +73,13 @@
 //     kStreamSize there before the game makes W (main+0x6dd9d8 reads it once, through the pointer at main+0xbe3c30), after checking the
 //     code and the pointer, and only when [xc1de] grass_dense_max asks for more than kDenseConsolePool (a default install keeps the
 //     console's 6 MiB: W's storage comes from the allocator object at [main+0xbe35d8] through fn 0x770bd0, whose headroom is not
-//     known). Each new W drawn is checked once: its frame room u32 [W+4] (fn 0x775bb0) must be ours, else the dense ring falls back
-//     for good (E line). A grass list drawn with kListCountGuard instances or more (features/grass_draw.cpp, list_count_high) turns
-//     the dense ring off for good as well (W line), and that call is not drawn (rules::count_draws): the draw counts a list's
-//     instances in a u16.
+//     known). Each new W drawn is checked once: its frame room u32 [W+4] (fn 0x775bb0) must be ours and its storage [W+0x18] mapped
+//     for all of kStreamSize (stream_check), else the dense ring falls back for good (E / W line). With the stream ours, a grass list
+//     drawn with kListCountGuard instances or more (features/grass_draw.cpp, list_count_high) turns the dense ring off for good as well
+//     (W line), and that call draws nothing (rules::count_draws, rules::draw_nothing): the draw counts a list's instances in a u16.
+//     That guard lives in grass_draw's entry hook, so without that hook (xc1de_grass_draw::armed()) the ring never passes 1.5x.
 //  8. dense_ring_ok() (features/gfx_ns2.cpp lets the dense ring pass 1.5x only while it holds) = rules::dense_ok: the extension in
-//     place, the constructor hook has run, every X alive holds a set, the stream is ours and no list came near the u16 count. With an
+//     place, the count guard armed, the constructor hook has run, every X alive holds a set, the stream is ours and no list came near the u16 count. With an
 //     exe lifted without the sites the
 //     hooks never run and the ring stays at 1.5x (as before issue 0057). Each change bumps dense_epoch(); gfx_ns2.cpp's grass watcher
 //     then re-applies the cap to the loaded rings live, so the order of X's construction and the area's radius write does not matter.
@@ -90,6 +91,7 @@
 // (The arena blocks keep this inference; the cell pool's sets follow X's constructor and teardown through entry hooks, rule 6.)
 #include "features/fx_arena.h"
 #include "features/fx_arena_rules.h"
+#include "features/grass_draw.h"
 
 #include <algorithm>
 #include <atomic>
@@ -325,7 +327,7 @@ template <class T> void wr(uint64_t a, T v) { std::memcpy(reinterpret_cast<void 
 
 // Rule 8, under g_mu: the dense ring's answer, and a new epoch when it changed.
 void publish_dense() {
-    const bool d = rules::dense_ok(g_pool_on, !g_stream_bad, !g_count_high, g_book);
+    const bool d = rules::dense_ok(g_pool_on, xc1de_grass_draw::armed(), !g_stream_bad, !g_count_high, g_book);
     if (g_dense_ok.exchange(d, std::memory_order_acq_rel) != d) g_dense_epoch.fetch_add(1, std::memory_order_acq_rel);
 }
 
@@ -356,12 +358,18 @@ uint64_t make_set() {
     return b;
 }
 
-// Rule 6: no node of the set is in use: each block is again the one free node of its full size that was appended (every free merges
-// with its free physical neighbours, so a block whose cells all came back is a single node).
+// Rule 6: no node of the set is in use: each block is again the one free node of its full size that was appended, with no physical
+// neighbour either way (+0x38 next, +0x40 prev), as pool_constructed wrote it. Read in the lift (review 4.5): the free fn 0x6a0970
+// merges a node into its free physical prev (+0x40) and then the next free one into the survivor, so the survivor is always the lower
+// node and keeps its own +0x40; the only +0x40 it writes is the one of the node after the survivor (main+0x6a099c, 0x6a09f8). The
+// split fn 0x6a1030 writes +0x40 only of the new remainder node (the node split) and of the node after it (the remainder). A block's
+// first node has nothing before it in its own chain, so its +0x40 stays 0 for the set's life: a whole block back as one free node
+// reads +0x40 == 0.
 bool set_clean(uint64_t base) {
     for (unsigned i = 0; i < kPoolBlocks; ++i) {
         const uint64_t b = base + static_cast<uint64_t>(i) * kPoolNode;
-        if ((rd<uint16_t>(b + 2) & 2) || rd<uint32_t>(b + 0x1c) != kPoolNode || rd<uint64_t>(b + 0x38)) return false;
+        if ((rd<uint16_t>(b + 2) & 2) || rd<uint32_t>(b + 0x1c) != kPoolNode || rd<uint64_t>(b + 0x38) || rd<uint64_t>(b + 0x40))
+            return false;
     }
     return true;
 }
@@ -393,6 +401,16 @@ void pool_constructed(uint64_t x) {
         pool_line(true, "grass pool: X 0x%llx (X0 0x%llx) constructed with the game's cell pool only: %s (the dense ring stays at 1.5x "
                   "while it lives)", static_cast<unsigned long long>(x), static_cast<unsigned long long>(x0),
                   fresh ? "no block set is free and the kernel region gave no new one" : "its free list is not the constructor's one node");
+        // Review 4.6: kept sets are never reclaimed (rule 6), so this is the fallback they cost; said once, outside the line budget.
+        if (const unsigned kept = g_book.kept(); fresh && kept) {
+            static bool told = false;
+            if (!told) {
+                told = true;
+                NXLOG_W(kTag, "grass pool: dense ring fallback to 1.5x: no block set left for X 0x%llx, %u of %u sets kept out for good%s",
+                        static_cast<unsigned long long>(x), kept, rules::kPoolSets,
+                        kept == rules::kPoolSets ? " (none can come free again: for the session)" : " (while it lives)");
+            }
+        }
         publish_dense();
         return;
     }
@@ -475,15 +493,37 @@ int dtor_hook(::Ctx *c, uint64_t, void *) {
     return 1;
 }
 
-// Rule 7: a W drawn for the first time has our room per frame (u32 [W+4], fn 0x775bb0); else the dense ring falls back for good.
+// Rule 7: a W drawn for the first time has our room per frame (u32 [W+4], fn 0x775bb0) and storage behind it for all of kStreamSize;
+// else the dense ring falls back for good. Read in the lift (review 4.4): fn 0x775bb0 (x0 = W, w1 = size) writes [W] = size and
+// [W+4] = size / 2, has fn 0x75b6f0 allocate size bytes into the buffer object at W+0x18 (u64 [W+0x18] = the storage, for a size above
+// 1 KiB from the game's heap fn 0x9bc9a0; u32 [W+0x20] its kind, 6 or 7) and fn 0x770bd0 (the allocator object at [main+0xbe35d8])
+// map it for the GPU into [W+0x28]. A frame writes from [W+0x18] + u32 [W+0x10] (its half) + u32 [W+8] (fn 0x775c50). The heap behind
+// fn 0x9bc9a0 keeps no free size that this module reads, so none is logged: W's storage itself is checked instead.
 void stream_check(uint64_t w) {
-    if (!w || g_stream_seen.exchange(w, std::memory_order_relaxed) == w || !nxrt::mem::is_mapped(w + 4, 4)) return;
-    const uint32_t room = rd<uint32_t>(w + 4);
-    if (room >= kStreamSize / 2) return;
+    if (!w || g_stream_seen.exchange(w, std::memory_order_relaxed) == w || !nxrt::mem::is_mapped(w, 0x30)) return;
+    const uint32_t size = rd<uint32_t>(w), room = rd<uint32_t>(w + 4);
+    const uint64_t store = rd<uint64_t>(w + 0x18);
+    const bool room_ok = room >= kStreamSize / 2;
+    const bool store_ok = size >= kStreamSize && store && nxrt::mem::is_mapped(store, kStreamSize);
     std::lock_guard<std::mutex> g(g_mu);
-    if (!g_stream_bad)
-        NXLOG_E(kTag, "grass pool: the instance stream 0x%llx has %u KiB a frame, not our %u: the dense ring stays at 1.5x",
-                static_cast<unsigned long long>(w), room / 1024, kStreamSize / 2048);
+    if (room_ok && store_ok) {
+        static bool told = false;
+        if (!told) {
+            told = true;
+            NXLOG_I(kTag, "grass pool: the instance stream 0x%llx: %u KiB a frame, its storage 0x%llx holds %u KiB", static_cast<unsigned long long>(w),
+                    room / 1024, static_cast<unsigned long long>(store), size / 1024);
+        }
+        return;
+    }
+    if (!g_stream_bad) {
+        if (!room_ok)
+            NXLOG_E(kTag, "grass pool: the instance stream 0x%llx has %u KiB a frame, not our %u: the dense ring stays at 1.5x",
+                    static_cast<unsigned long long>(w), room / 1024, kStreamSize / 2048);
+        else
+            NXLOG_W(kTag, "grass pool: the instance stream 0x%llx has no storage for our %u KiB (size %u KiB, storage 0x%llx%s): the dense "
+                    "ring stays at 1.5x", static_cast<unsigned long long>(w), kStreamSize / 1024, size / 1024,
+                    static_cast<unsigned long long>(store), store ? ", not all mapped" : "");
+    }
     g_stream_bad = true;
     publish_dense();
 }
