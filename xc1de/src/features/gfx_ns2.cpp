@@ -1128,8 +1128,11 @@ constexpr float kGrassFineRadius = 40.f;
 //    tufts. The material fade ends (a shader constant, no per-frame cost) keep the full factor.
 constexpr float kGrassSparseMax = 4.f;
 // Issues 0057 / 0064: with fx_arena.cpp's pool blocks and the 24 MiB instance stream (its rules 6-8) the ring may pass 1.5x.
-// MEASURING (issue 0064): 4 while x2.5 / x3 / x4 are re-measured with the native draw; set to the result before review.
-constexpr float kGrassDenseMax = 4.f;
+// Measured with pool_grass.tt in Colony 9 with issue 0060's native draw (issue 0064): x2.5 / x3 / x4 all held the 116 fps present
+// rate (dense draw 0.58 / 0.66 / 0.67 ms a frame walking level, game thread 4.7 / 4.8 / 5.0 ms), pool in use ~3.1 / ~3.5 / ~5.1 MiB of
+// 10.5, frame instances 36151 / 38241 / 46644. The limit is the u16 instance count of a list (0x6a88c8 / 0x6aa620): x3 adds 6 % to
+// x2.5's instances (far grass fades out), x4 22 %; a map covered with grass (Gaur Plain, not measured) could pass 65535 at x4.
+constexpr float kGrassDenseMax = 3.f;
 constexpr float kGrassDenseConsolePool = 1.5f;   // the most the game's own cell pool and instance stream hold (issues 0037, 0057)
 constexpr float kGrassDenseRadius = 50.f;   // fn 0x6a3ba0's radius for 5-unit cells (0x6a3c6c: mov w13, #0x42480000)
 inline nxrt::GuestFn g_chunk_orig[2] = {nullptr, nullptr};

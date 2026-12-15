@@ -7,7 +7,7 @@ severity: S3
 area: gfx
 found_in: dev@0bd998f
 branch: feature/grass-pool-hooks
-plan:
+plan: docs/plans/grass-pool-hooks.md
 reports: []
 soak:
 ---
@@ -39,11 +39,48 @@ Not a visible defect: a design simplification. The 0057 review findings (its His
 - Actual: frame-begin polling and guessing (xc1de/src/features/fx_arena.cpp, pool_link / pool_revalidate / pool_release / dense_ring_ok).
 
 ## Evidence
+[read in code, the install's lift `F:\Games\XB\build\lift\main` and `work\fps120\main_ns2.bin`, 2026-12-15]
+1. Entries: X's constructor `f_71006d8920` (0x6d8920..0x6d946c) and teardown `f_71006d9470` (0x6d9470..0x6d94f0) are function
+   entries in `c_001b.cpp` (0x6aa520 is in `c_001a.cpp`). Both are reached by direct calls only: `bl 0x6d8920` at 0x67d7e0 (the owner's
+   acquire f_710067d790: new 0x7280, construct, `str x19, [x20, #0x20]`), `bl 0x6d9470` at 0x67c794 (the ctx teardown, then delete,
+   `str xzr, [x19, #0x20]`) and 0x67d830 (the owner's release f_710067d800). No other code or data names either address. x0 = X at
+   both entries (`mov x19, x0` at 0x6d8958 / 0x6d9480). The teardown frees X0 (`ldr x0, [x19, #0x7168]` 0x6d94a4, bl 0x9bca60, clear).
+2. X is refcounted: u32 [X+8] (constructor: 1; 0x6d9ba0 ++ from the acquire when X exists; 0x6d9bb0 -- from the release, which tears X
+   down and deletes it when the count was 1). The map's grass destroy f_710069e670 runs the grid teardown 0x69ee60 (it frees every
+   cell into [grid+0x168] = X, merging with free physical neighbours) and then tail-calls the release 0x67d800. So when X's teardown
+   runs, the grids that used it have given their cells back: each of our blocks is again one free node of 0x380000. The other grid
+   teardown callers (0x7425a0, 0x742a40) were not traced; the teardown hook checks each block (rule 6 `set_clean`) and keeps a set
+   with a node in use out for good, so an untraced path costs a set, never a reuse.
 
 ## Root cause
-<!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+0057's design could see X only at the effect renderer's frame begin (the draw thunk main+0x653c10, the one hook it had), so X's
+construction, rebuild and teardown were guessed from its free list and arena layout, and the dense cap was decided at the area's
+radius write before any of that was known. Every review finding of 0057 (rounds 1-3) was one of those guesses: a rebuild missed or
+misread, a set released by a frame count while the old grid could still hold cells in it, a refused X never retried, a ring written
+before the X it meets was linked. X's constructor f_71006d8920 and teardown f_71006d9470 are function entries reached by direct calls
+only (Evidence 1), so only an entry hook site in the lifted code (a re-lift) can see them.
 
 ## Fix
+Done (xc1de/src/features/fx_arena.cpp rules 6-8, fx_arena_rules.h `PoolBook` / `dense_ok`; written from feature/grass-pool @c83c5b2,
+not merged):
+- `xc1de/sites/sites-main.txt`: `entryhook 71006d8920` (constructor) and `entryhook 71006d9470` (teardown).
+- Constructor hook: runs the constructor, checks the fresh free list (head = tail = X0 + 0x2000, one free node of 0x380000), then
+  appends a set (2 blocks of 0x380000, zeroed header, own physical chain) at the tail, as the game's free does. A free set, else a new
+  one from the kernel region (made on demand, at most 4; an exe without the sites reserves nothing).
+- Teardown hook (before X0 is freed): X's set is free again at once when each block is a single free node of its full size (the grid
+  freed its cells before releasing X, Evidence 2); otherwise kept out for good (W line). No kRetireFrames, no frame-begin scan of
+  free lists for the sets, no rebuild detection.
+- Rule 7: the frame instance stream 0x600000 -> 0x1800000 (main+0xbf60d8) at install after the code / value / pointer checks (as
+  0057); each new W drawn is checked once (u32 [W+4]); a short one turns the dense ring off for good (E line).
+- Rule 8, `dense_ring_ok()` = extension in place and the stream ours and the constructor hook has run and every X alive holds a set.
+  Without the sites it never holds: the ring stays at 1.5x (the pre-0057 behaviour). Each change bumps `dense_epoch()`; gfx_ns2.cpp's
+  grass watcher re-applies the radius live (`grass_dense_due`), so the order of X's construction and the radius write does not matter.
+- gfx_ns2.cpp: `grass_dense_cap()` (debug key `[xc1de] grass_dense_max`, default 1.5, up to `kGrassDenseMax`), the probe extension
+  (pool blocks counted, stream high-water), the watcher epoch. Keys: `[xc1de] grass_pool` (default 1), `grass_dense_max` (debug).
+- Not taken from 0057: `free_kernel_tail` (the sets are made one at a time as X's are constructed, so a short kernel region gives
+  fewer sets, never a reservation to give back; an X without a set holds the cap at 1.5x while it lives).
+
+The brief (kept):
 Proposed (main session, 2026-12-15; to be checked against the code):
 - `entryhook` sites in `xc1de/sites/sites-main.txt` (as 0060's `entryhook 71006aa520`) on the function that builds X's pool (X0
   allocated at main+0x6d91d0, the free list set up at main+0x6d9224..0x6d9250) and on the teardown main+0x6d9470 (direct calls only,
