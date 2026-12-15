@@ -1948,8 +1948,9 @@ inline void arm_map_distances(uint64_t main_base) {
 // light matrix (the resolve's matrix is the casters' matrix + exactly 0.5 console texel in u and v, measured). With the maps rendered 2x
 // or 4x larger those numbers no longer describe a texel: each tap's gather returns four fine texels under weights that ramp over a console
 // texel, and the taps sit 2 / 4 fine texels apart, so the penumbra was four hard copies of the shadow half a console texel apart (five
-// grey levels) instead of a filter. The runtime rewrites the listed floats per draw by the scale of the map bound to each sampler
-// (nxrt/gfx_tuning.h TexScaleRule): the console's filter on the finer grid. At scale 1 nothing is touched.
+// grey levels) instead of a filter. The runtime makes the listed shaders scale the listed floats, as they load them, by the scale of the map
+// bound to each sampler (nxrt/gfx_tuning.h TexScaleRule; the scale comes with the draw's support buffer, the block stays the game's): the
+// console's filter on the finer grid. At scale 1 every value is the game's.
 // Rows are vec4 indices of fp_c3 (the fragment stage's NVN uniform block 0; float index = 4 * row + component), read from the translated
 // shaders with spirv-cross:
 //   a299a459f92d0361  A, C, E and 10 by textureGather (manual bilinear PCF): matrices, taps and sizes

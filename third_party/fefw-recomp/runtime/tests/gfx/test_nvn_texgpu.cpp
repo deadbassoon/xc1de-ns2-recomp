@@ -557,7 +557,7 @@ NXTEST(depth_textures) {
 
 // Issue 0046 (review round 1): a lookup that only wants a texture's scale must not make its image. tex_gpu() creates the image at scale 1,
 // and an attachment keeps the scale of the image it already has, so a shadow map first reached through tex_gpu() would lose
-// [gfx] shadow_scale; tex_scale() reads 1 for a texture without an image and creates nothing (nvn_replay.cpp tex_scale_hits uses it).
+// [gfx] shadow_scale; tex_scale() reads 1 for a texture without an image and creates nothing.
 NXTEST(tex_scale_reads_without_creating_the_image) {
     Rig r;
     if (!bring_up(r)) {
