@@ -2,11 +2,11 @@
 id: 0058
 title: Fewer render-pass restarts: barrier_keeps_pass and the one-draw occlusion/feedback enders (0047 item 4)
 type: feature
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@477f590
-branch:
+branch: feature/pass-restarts
 plan:
 reports: []
 soak:
@@ -67,3 +67,4 @@ Pass counts before/after in one table; the rendering checks above.
 - 2026-12-14 22:03: new
 - 2026-12-14 (main session): filed from 0052; next: fix (xc1de-feature).
 - 2026-12-14 22:03: status new -> triaged
+- 2026-12-14 22:03: status triaged -> in-progress; branch  -> feature/pass-restarts
