@@ -527,6 +527,12 @@ void apply_frame_cap(const Settings& s) {
         if (cap <= 0 || (hz > 0 && cap >= hz)) cap = (vsync_cap && hz > 0) ? static_cast<double>(hz) * 0.9995 : 0;
     }
     st.limiter.set_target_fps(cap);
+    {   // with vsync on a frame is never released sooner than one refresh period after the previous one (issue 0055)
+        const float hz = st.window ? platform::display_refresh_hz() : 0.f;
+        const gfx::PresentMode pm = present_mode_for(s.display);
+        const bool floor_on = s.display.vsync && hz > 0 && (pm == gfx::PresentMode::Fifo || pm == gfx::PresentMode::FifoRelaxed) && config_get_bool("latency", "refresh_floor", true);
+        st.limiter.set_min_interval_ms(floor_on ? 1000.0 / static_cast<double>(hz) : 0.0);
+    }
     extras::lowlat_note_cap(cap);     // Reflex / Anti-Lag pace to the same cap (remembered for a renderer that is created later)
 }
 

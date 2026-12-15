@@ -28,6 +28,12 @@ public:
     double game_fps() const;
     double effective_fps() const;       // the rate begin_frame paces to: the lower of target_fps and game_fps that is set (0 = none)
 
+    // A floor under the interval between two frame starts, in ms (0 = none): with vsync on, the display's refresh period. A late frame is
+    // carried by up to 10 % of a period, which at a cap 3 % under the refresh rate leaves the next interval under the refresh period; the
+    // frame then queues behind the display and its present blocks (issue 0055). With the floor a late frame is never followed by an early one.
+    void set_min_interval_ms(double ms);
+    double min_interval_ms() const;
+
     // A function that runs at the very start of every begin_frame(), on the thread that calls it (the presenting thread). Play mode uses it to
     // apply present-mode changes at a point where nothing else touches the swapchain. nullptr removes it. Safe to call from any thread.
     using PreFrameFn = void (*)(void* user);

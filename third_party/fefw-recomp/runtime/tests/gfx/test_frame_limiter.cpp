@@ -265,3 +265,25 @@ NXTEST(nohook_still_paces_at_target_rate) {
     std::printf("    6 begin_frame_nohook calls at 100 fps: first to last start %.3f ms\n", ns_to_ms(static_cast<double>(last - first)));
     CHECK_MSG(last - first >= 38000000ull, "begin_frame_nohook did not pace: 6 starts at 100 fps spanned less than 38 ms");
 }
+
+// Issue 0055: a cap just under the refresh rate (116 on 120 Hz) with a frame that runs 4 ms late must not be followed by an interval
+// under the refresh period: that frame would queue behind the display and block its present.
+NXTEST(min_interval_floor_after_late_frame) {
+    ScopedBoost boost;
+    const double refresh_ms = 1000.0 / 120.0;
+    double shortest[2] = {1e9, 1e9};
+    for (int with_floor = 0; with_floor < 2; ++with_floor) {
+        FrameLimiter l;
+        l.set_target_fps(116.0);
+        l.set_min_interval_ms(with_floor ? refresh_ms : 0.0);
+        std::vector<uint64_t> starts;
+        for (int i = 0; i < 40; ++i) {
+            starts.push_back(l.begin_frame());
+            spin_ns(i == 20 ? 12500000ull : 3000000ull);   // frame 20: a late frame (4 ms over the period)
+        }
+        for (std::size_t i = 21; i < starts.size(); ++i) shortest[with_floor] = (std::min)(shortest[with_floor], ns_to_ms(static_cast<double>(starts[i] - starts[i - 1])));
+    }
+    std::printf("    shortest interval after a late frame: no floor %.3f ms, floor %.3f ms (refresh period %.3f ms)\n", shortest[0], shortest[1], refresh_ms);
+    CHECK_MSG(shortest[1] >= refresh_ms - 0.05, "an interval after the late frame was shorter than the refresh period with the floor on");
+    CHECK_MSG(shortest[0] < refresh_ms - 0.2, "without the floor the late frame was not followed by a short interval: the test does not exercise the carry");
+}

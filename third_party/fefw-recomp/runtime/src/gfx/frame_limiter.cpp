@@ -32,6 +32,7 @@ constexpr std::size_t kRing = 8192;         // frame intervals kept for stats()
 struct FrameLimiter::Impl {
     std::atomic<double> target_fps{0.0};
     std::atomic<double> game_fps{0.0};
+    std::atomic<double> min_interval_ns{0.0};
     std::atomic<FrameLimiter::PreFrameFn> pre_fn{nullptr};
     std::atomic<void*> pre_user{nullptr};
     HANDLE timer = nullptr;  // high-resolution waitable timer; null means the Sleep(1) coarse wait
@@ -121,6 +122,10 @@ void FrameLimiter::set_target_fps(double fps) { impl_->target_fps.store(fps > 0.
 
 double FrameLimiter::target_fps() const { return impl_->target_fps.load(); }
 
+void FrameLimiter::set_min_interval_ms(double ms) { impl_->min_interval_ns.store(ms > 0.0 ? ms * 1e6 : 0.0, std::memory_order_relaxed); }
+
+double FrameLimiter::min_interval_ms() const { return impl_->min_interval_ns.load(std::memory_order_relaxed) * 1e-6; }
+
 void FrameLimiter::set_game_fps(double fps) { impl_->game_fps.store(fps > 0.0 ? fps : 0.0, std::memory_order_relaxed); }
 
 double FrameLimiter::game_fps() const { return impl_->game_fps.load(std::memory_order_relaxed); }
@@ -179,6 +184,9 @@ uint64_t FrameLimiter::begin_frame_nohook() {
             if (now > next + kResyncPeriods * period) next = now;  // stall: restart from now, no catch-up burst
             else if (now > next + kMaxCarryPeriods * period) next = now - kMaxCarryPeriods * period;  // late: carry only a little
         }
+        // never release a frame sooner than the floor after the previous one (no short interval after a late frame)
+        const double floor_ns = s.min_interval_ns.load(std::memory_order_relaxed);
+        if (floor_ns > 0.0 && s.has_prev && next < static_cast<double>(s.prev_start) + floor_ns) next = static_cast<double>(s.prev_start) + floor_ns;
         s.sched_ns = next;
         s.has_sched = true;
     }
