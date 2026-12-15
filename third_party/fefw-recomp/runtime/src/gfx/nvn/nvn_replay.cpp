@@ -497,6 +497,8 @@ bool g_occ_tried = false;
 uint32_t g_occ_next = 0;
 uint32_t g_occ_reset_block = UINT32_MAX;
 int32_t g_occ_active = -1, g_occ_last = -1;
+int32_t g_occ_lazy = -1;        // [nvn] occ_in_pass: the slot ResetCounter reserved; its query begins in the pass of the window's draw
+bool g_occ_in_pass = false;     // g_occ_active began inside the open pass: it must end before that pass does (end_pass sees to it)
 gfx::Buffer g_rep_scratch;
 
 bool occ_ready() {
@@ -773,9 +775,19 @@ void draw_occ_report() {
 // of them costs a pass break apiece; nxnative's XC1DE port keeps them inside the pass ("104 a frame take a barrier inside
 // the pass, none ends it", docs/reference/rendering.md "Ordering barriers before a draw that writes"). Vulkan allows a
 // memory barrier inside a render pass as long as it involves no layout transition, which memory_barrier() never does.
-// Measured with [nvn] replay_stats; the default keeps the old behaviour until a run says it is safe.
+// Issue 0058: that is not so under dynamic rendering (VUID-vkCmdPipelineBarrier2-None-09553: no barrier inside vkCmdBeginRendering
+// without dynamicRenderingLocalRead, and then only between framebuffer stages), so the key no longer emits one. 1 (default): a barrier
+// that has nothing to order inside the open pass (barrier_in_pass, nvn_replay_stats.h) is dropped and the pass goes on; every other
+// barrier ends the pass as before. 0: every barrier ends the pass. [nvn] replay_stats counts both ("barriers/frame").
 bool barrier_keeps_pass() {
-    static const bool on = nxrt::config_get_bool("nvn", "barrier_keeps_pass", false);
+    static const bool on = nxrt::config_get_bool("nvn", "barrier_keeps_pass", true);
+    return on;
+}
+// [nvn] occ_in_pass = 1 (default; issue 0058): an occlusion-counter window that holds one draw and only state changes (XC1DE: ~90 a
+// frame, one test box each) has its query begun and ended inside that draw's render pass, so neither the reset nor the report ends the
+// pass. 0: the query always starts and ends outside any pass (a pass end at each).
+bool occ_in_pass_on() {
+    static const bool on = nxrt::config_get_bool("nvn", "occ_in_pass", true);
     return on;
 }
 
@@ -905,6 +917,15 @@ void rs_report() {
             NXLOG_I("nvn.rstats", "pass ends #%d: %.1f/frame by %s:%u%s, %.1f draws each", k + 1, c.n * spf, c.fn ? c.fn : "?", c.line, c.to_pass ? " (to a new pass)" : "",
                     c.n ? static_cast<double>(c.draws) / static_cast<double>(c.n) : 0.0);
         }
+        {   // issue 0058: what the game's barriers met, and where the occlusion-counter queries live
+            double all = 0;
+            for (int k = 0; k < kRbN; ++k) all += static_cast<double>(pl.barrier[k]);
+            NXLOG_I("nvn.rstats", "barriers/frame %.1f: %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f (barrier_keeps_pass %s); occlusion windows/frame: %.1f in a pass, %.1f outside",
+                    all * spf, rs_barrier_name(kRbClosed), pl.barrier[kRbClosed] * spf, rs_barrier_name(kRbKept), pl.barrier[kRbKept] * spf,
+                    rs_barrier_name(kRbUnsafe), pl.barrier[kRbUnsafe] * spf, rs_barrier_name(kRbLayout), pl.barrier[kRbLayout] * spf,
+                    rs_barrier_name(kRbFeedback), pl.barrier[kRbFeedback] * spf, rs_barrier_name(kRbReports), pl.barrier[kRbReports] * spf,
+                    barrier_keeps_pass() ? "on: kept passes go on" : "off: they end too", pl.occ_in_pass * spf, pl.occ_outside * spf);
+        }
         const RsSetLog& sl = g_rs_setlog;
         NXLOG_I("nvn.rstats", "set builds/frame %.0f: cache hit with the inputs of the layout's last build %.0f, hit with other inputs %.0f, miss with the last build's inputs %.0f, miss %.0f (hit+same = skippable)",
                 sl.total() * spf, sl.hit_same * spf, sl.hit_diff * spf, sl.miss_same * spf, sl.miss_diff * spf);
@@ -1033,6 +1054,12 @@ bool end_pass(bool to_pass = false, const char* rs_fn = __builtin_FUNCTION(), un
         return false;
     }
     xfb_end_in_pass();
+    if (g_occ_in_pass && g_occ_active >= 0) {   // [nvn] occ_in_pass: begun in this pass, so it ends in it; the report reads g_occ_last
+        vkCmdEndQuery(F->cb, g_occ_pool, static_cast<uint32_t>(g_occ_active));
+        g_occ_last = g_occ_active;
+        g_occ_active = -1;
+    }
+    g_occ_in_pass = false;
     vkCmdEndRendering(F->cb);
     if (rs_on()) g_rs_pass.end(rs_fn, rs_line, to_pass, g_pass_draws);
     P.open = false;
@@ -5705,6 +5732,12 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
     rs_mark(kRsVb);
     ++g_rs.draws;
     ++g_split_since;          // [nvn] split_draws
+    if (g_occ_lazy >= 0) {    // [nvn] occ_in_pass: the one draw of an occlusion-counter window; its pass is open and nothing ends it before the draw
+        vkCmdBeginQuery(F->cb, g_occ_pool, static_cast<uint32_t>(g_occ_lazy), device().features().occlusion_query_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+        g_occ_active = g_occ_lazy;
+        g_occ_lazy = -1;
+        g_occ_in_pass = true;
+    }
     return true;
 }
 
@@ -7761,6 +7794,31 @@ bool counter_window_has_gpu_draw(RecordReader look, uint32_t type) {
     return false;
 }
 
+// [nvn] occ_in_pass: does the occlusion-counter window that starts after `look` (a ResetCounter) hold at most one draw and otherwise only
+// commands that neither end a pass nor write memory, up to its report in the same list? Then the query can live inside that draw's pass.
+bool occ_window_one_draw(RecordReader look) {
+    uint32_t draws = 0;
+    while (look.next()) {
+        const Op op = look.op();
+        if (op < Op::DrawArrays || op == Op::PushDebugGroup || op == Op::PopDebugGroup || op == Op::PushConstants) continue;   // state only
+        if (op == Op::DrawArrays || op == Op::DrawElements || op == Op::DrawIndirect || op == Op::DrawXfb) {
+            if (++draws > 1) return false;   // a second draw may start another pass: the count would be cut in two
+            continue;
+        }
+        return op == Op::ReportCounter && look.payload<P_Counter>().type == NVN_COUNTER_TYPE_SAMPLES_PASSED;
+    }
+    return false;
+}
+// Ends the active occlusion query where it began: inside the open pass, or outside any.
+void occ_end_query() {
+    if (g_occ_active < 0) return;
+    if (!g_occ_in_pass) end_pass(true);
+    vkCmdEndQuery(F->cb, g_occ_pool, static_cast<uint32_t>(g_occ_active));
+    g_occ_last = g_occ_active;
+    g_occ_active = -1;
+    g_occ_in_pass = false;
+}
+
 void run_list(const CmdList& list, int depth) {
     if (depth > kMaxDepth) { log_once("depth", "CallCommands nesting too deep"); return; }
     ++g_sub_lists;
@@ -8289,11 +8347,18 @@ void run_list(const CmdList& list, int depth) {
                 const auto& p = r.payload<P_Counter>();
                 struct { uint64_t counter, timestamp; } rep = {1, timestamp_ns()};   // counters other than the ones handled below are reported as non-zero
                 if (p.type == NVN_COUNTER_TYPE_SAMPLES_PASSED && occ_ready()) {
-                    end_pass(true);
-                    if (g_occ_active >= 0) {
-                        vkCmdEndQuery(F->cb, g_occ_pool, static_cast<uint32_t>(g_occ_active));
-                        g_occ_last = g_occ_active;
-                        g_occ_active = -1;
+                    TRACE("report counter samples passed -> %llx (query %d%s)", static_cast<unsigned long long>(p.address),
+                          g_occ_lazy >= 0 ? g_occ_lazy : g_occ_active >= 0 ? g_occ_active : g_occ_last,
+                          g_occ_lazy >= 0 ? ", no draw" : g_occ_active < 0 ? ", ended" : g_occ_in_pass ? ", in the pass" : ", outside");
+                    if (g_occ_lazy >= 0) {   // [nvn] occ_in_pass: the window's draw was skipped; an empty query reports its 0 (both calls on the same side of the pass)
+                        vkCmdBeginQuery(F->cb, g_occ_pool, static_cast<uint32_t>(g_occ_lazy), 0);
+                        vkCmdEndQuery(F->cb, g_occ_pool, static_cast<uint32_t>(g_occ_lazy));
+                        g_occ_last = g_occ_lazy;
+                        g_occ_lazy = -1;
+                    } else if (g_occ_active >= 0) {
+                        occ_end_query();
+                    } else if (!occ_in_pass_on()) {
+                        end_pass(true);
                     }
                     if (p.address) report_from_query(p.address, rep.timestamp, g_occ_pool, g_occ_last, false);
                     break;
@@ -8332,10 +8397,14 @@ void run_list(const CmdList& list, int depth) {
             case Op::ResetCounter: {
                 const auto& p = r.payload<P_Counter>();
                 if (p.type == NVN_COUNTER_TYPE_SAMPLES_PASSED && occ_ready()) {
-                    end_pass(true);
-                    if (g_occ_active >= 0) vkCmdEndQuery(F->cb, g_occ_pool, static_cast<uint32_t>(g_occ_active));
+                    const bool lazy = occ_in_pass_on() && occ_window_one_draw(r);
+                    TRACE("reset counter samples passed%s", lazy ? " (one draw: query in its pass)" : "");
+                    if (rs_on()) ++(lazy ? g_rs_pass.occ_in_pass : g_rs_pass.occ_outside);
+                    g_occ_lazy = -1;                     // a window that was reset again before its draw: nothing was begun
+                    occ_end_query();                     // an unreported window is over
                     const uint32_t slot = g_occ_next++ % kOccSlots;
                     const uint32_t block = slot / kOccBlock;
+                    if (!lazy || block != g_occ_reset_block) end_pass(true);   // the query begins outside a pass / a pool reset must be outside one
                     if (block != g_occ_reset_block) {
                         const uint32_t bstart = block * kOccBlock;
                         const uint32_t bend = bstart + kOccBlock;
@@ -8350,9 +8419,14 @@ void run_list(const CmdList& list, int depth) {
                     } else if (!g_pending_reports.empty()) {
                         flush_pending_reports_for_query(g_occ_pool, slot);
                     }
-                    vkCmdBeginQuery(F->cb, g_occ_pool, slot, device().features().occlusion_query_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
-                    g_occ_active = static_cast<int32_t>(slot);
                     g_occ_last = -1;
+                    if (lazy) {
+                        g_occ_lazy = static_cast<int32_t>(slot);   // begins at the window's draw (begin_draw)
+                    } else {
+                        vkCmdBeginQuery(F->cb, g_occ_pool, slot, device().features().occlusion_query_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+                        g_occ_active = static_cast<int32_t>(slot);
+                        g_occ_in_pass = false;
+                    }
                 } else if (p.type == NVN_COUNTER_TYPE_PRIMITIVES_GENERATED || p.type == NVN_COUNTER_TYPE_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN) {
                     const bool gen = p.type == NVN_COUNTER_TYPE_PRIMITIVES_GENERATED;
                     (gen ? g_prims_generated : g_prims_xfb) = 0;
@@ -8385,6 +8459,7 @@ void run_list(const CmdList& list, int depth) {
                     Texture* fb_color[8] = {};
                     const uint32_t fb_n = std::min<uint32_t>(P.ncolor, 8u);
                     for (uint32_t i = 0; i < fb_n; ++i) fb_color[i] = P.color[i].tex;
+                    if (rs_on()) ++g_rs_pass.barrier[kRbFeedback];
                     end_pass(true);
                     // Only clear the current color attachments covered by the narrow color feedback barrier below;
                     // preserve P.depth and any earlier passes' unflushed entries in g_pending.
@@ -8403,15 +8478,17 @@ void run_list(const CmdList& list, int depth) {
                     vkCmdPipelineBarrier2(F->cb, &di);
                     break;
                 }
+                if (rs_on() && P.open && !g_pending_reports.empty()) ++g_rs_pass.barrier[kRbReports];
                 flush_pending_reports();
                 if (P.open) {
-                    if (barrier_keeps_pass()) {
-                        memory_barrier_in_pass(F->cb);
-                        g_pass_unsafe = true;
-                    } else {
-                        end_pass();
-                    }
+                    bool pending_shared = false;
+                    for (const PendingWrite& w : g_pending)
+                        pending_shared |= w.layout == VK_IMAGE_LAYOUT_GENERAL || w.layout == VK_IMAGE_LAYOUT_ATTACHMENT_FEEDBACK_LOOP_OPTIMAL_EXT;
+                    const RsBarrier what = barrier_in_pass(g_pass_unsafe, P.color_general != 0 || P.color_feedback != 0 || P.depth_general, pending_shared);
+                    if (rs_on()) ++g_rs_pass.barrier[what];
+                    if (what != kRbKept || !barrier_keeps_pass()) end_pass();   // kept: nothing to order inside this pass (barrier_in_pass)
                 } else {
+                    if (rs_on()) ++g_rs_pass.barrier[kRbClosed];
                     memory_barrier(F->cb);
                     g_pending.clear();
                     g_pending_write_mem = false;
@@ -8881,7 +8958,8 @@ void replay_abort_submit() {
     g_pending.clear();
     g_occ_next = (g_occ_next + kOccBlock - 1u) & ~(kOccBlock - 1u);
     g_occ_reset_block = UINT32_MAX;
-    g_occ_active = -1;
+    g_occ_active = g_occ_lazy = -1;
+    g_occ_in_pass = false;
     for (int k = 0; k < 2; ++k) g_cw[k].active = -1;
     g_dbg_depth = 0;
     g_fb_use.clear();
@@ -8917,7 +8995,8 @@ void replay_shutdown() {
     g_occ_tried = false;
     g_occ_next = 0;
     g_occ_reset_block = UINT32_MAX;
-    g_occ_active = g_occ_last = -1;
+    g_occ_active = g_occ_last = g_occ_lazy = -1;
+    g_occ_in_pass = false;
     if (g_rep_scratch) device().destroy_buffer(g_rep_scratch);
     g_rep_scratch = gfx::Buffer();
     g_prims_generated = g_prims_xfb = 0;
