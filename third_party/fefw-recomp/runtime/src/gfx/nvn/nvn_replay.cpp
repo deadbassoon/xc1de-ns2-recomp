@@ -888,24 +888,26 @@ void rs_report() {
             (g_fb_memo_hits - fb_hits_last) * pf, s.draws * pf, fb_memo_mode(), static_cast<unsigned long long>(g_fb_memo_bad));
     fb_hits_last = g_fb_memo_hits;
     {   // issue 0052: render passes (why they start, who ends them) and set builds that repeated the last one of their layout
+        // Counted only on the sampled frames (rs_on(), 1 in 16): per sampled frame, not per present (review round 1).
+        const double spf = 1.0 / frames;
         const RsPassLog& pl = g_rs_pass;
         NXLOG_I("nvn.rstats", "passes/frame %.1f started (by what differed: %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f); draws per pass: 0 %.1f, 1 %.1f, 2-3 %.1f, 4-15 %.1f, 16+ %.1f",
-                pl.begun * pf, rs_pass_reason_name(kPrClosed), pl.reason[kPrClosed] * pf, rs_pass_reason_name(kPrTargets), pl.reason[kPrTargets] * pf,
-                rs_pass_reason_name(kPrDepthRo), pl.reason[kPrDepthRo] * pf, rs_pass_reason_name(kPrDepthGeneral), pl.reason[kPrDepthGeneral] * pf,
-                rs_pass_reason_name(kPrColorGeneral), pl.reason[kPrColorGeneral] * pf, rs_pass_reason_name(kPrColorFeedback), pl.reason[kPrColorFeedback] * pf,
-                rs_pass_reason_name(kPrExtent), pl.reason[kPrExtent] * pf, pl.size_hist[0] * pf, pl.size_hist[1] * pf, pl.size_hist[2] * pf, pl.size_hist[3] * pf, pl.size_hist[4] * pf);
+                pl.begun * spf, rs_pass_reason_name(kPrClosed), pl.reason[kPrClosed] * spf, rs_pass_reason_name(kPrTargets), pl.reason[kPrTargets] * spf,
+                rs_pass_reason_name(kPrDepthRo), pl.reason[kPrDepthRo] * spf, rs_pass_reason_name(kPrDepthGeneral), pl.reason[kPrDepthGeneral] * spf,
+                rs_pass_reason_name(kPrColorGeneral), pl.reason[kPrColorGeneral] * spf, rs_pass_reason_name(kPrColorFeedback), pl.reason[kPrColorFeedback] * spf,
+                rs_pass_reason_name(kPrExtent), pl.reason[kPrExtent] * spf, pl.size_hist[0] * spf, pl.size_hist[1] * spf, pl.size_hist[2] * spf, pl.size_hist[3] * spf, pl.size_hist[4] * spf);
         uint64_t taken = 0;   // the six callers that ended the most passes (fn:line; to = ensure_pass/texture prep, else another command; draws/pass in it)
         for (int k = 0; k < 6; ++k) {
             const int i = pl.top(taken);
             if (i < 0 || pl.closers[i].n == 0) break;
             taken |= 1ull << i;
             const RsPassLog::Closer& c = pl.closers[i];
-            NXLOG_I("nvn.rstats", "pass ends #%d: %.1f/frame by %s:%u%s, %.1f draws each", k + 1, c.n * pf, c.fn ? c.fn : "?", c.line, c.to_pass ? " (to a new pass)" : "",
+            NXLOG_I("nvn.rstats", "pass ends #%d: %.1f/frame by %s:%u%s, %.1f draws each", k + 1, c.n * spf, c.fn ? c.fn : "?", c.line, c.to_pass ? " (to a new pass)" : "",
                     c.n ? static_cast<double>(c.draws) / static_cast<double>(c.n) : 0.0);
         }
         const RsSetLog& sl = g_rs_setlog;
         NXLOG_I("nvn.rstats", "set builds/frame %.0f: cache hit with the inputs of the layout's last build %.0f, hit with other inputs %.0f, miss with the last build's inputs %.0f, miss %.0f (hit+same = skippable)",
-                sl.total() * pf, sl.hit_same * pf, sl.hit_diff * pf, sl.miss_same * pf, sl.miss_diff * pf);
+                sl.total() * spf, sl.hit_same * spf, sl.hit_diff * spf, sl.miss_same * spf, sl.miss_diff * spf);
         if (pl.closers_lost) NXLOG_W("nvn.rstats", "pass closer table full: %llu ends not listed", static_cast<unsigned long long>(pl.closers_lost));
         g_rs_pass = RsPassLog();
         g_rs_setlog.clear_counts();
