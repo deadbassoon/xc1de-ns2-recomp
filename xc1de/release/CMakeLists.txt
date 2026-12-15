@@ -67,6 +67,7 @@ add_library(xc1de_rt SHARED
     "${XC1DE_ROOT}/xc1de/src/features/framerate.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/fx_arena.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/gfx_ns2.cpp"
+    "${XC1DE_ROOT}/xc1de/src/features/grass_draw.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/input.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/prompts.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/shader_prepare.cpp"
