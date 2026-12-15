@@ -2,11 +2,11 @@
 id: 0052
 title: Replay counters: pass-restart reasons and unchanged-input set-cache hits (0047 diagnostics, before items 4 and 7)
 type: chore
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@55194a0
-branch:
+branch: feature/replay-counters
 plan:
 reports: []
 soak:
@@ -59,3 +59,4 @@ A unit test of the counting where possible; the rstats line present in a run log
 - 2026-12-14 14:38: new
 - 2026-12-14 (main session): filed (4-core track); after 0049 and 0050 (same files: nvn_replay.cpp).
 - 2026-12-14 14:38: status new -> triaged
+- 2026-12-14 16:05: status triaged -> in-progress; branch  -> feature/replay-counters
