@@ -158,7 +158,15 @@ Not the builder: two runtime properties that any change of the guest's timing ex
 The +1 ms `guestWait` is the builder idling (`WaitProcessWideKeyAtomic` for the next frame's work) and costs nothing.
 
 ## Fix
-Proposed (for xc1de-feature; this issue gates 0050 and 0054):
+Done (commits on feature/render-pacing; `notes/threads.md` does not exist in this repo, so the "no fps change" note lives only in the
+`render_place` key text, now updated in config/keys.tsv and key-docs.tsv):
+1. `kernel/host_place.cpp`: `[sched] render_place` default `auto`: a whole physical core no console core uses, inside the process affinity,
+   in the L3 domain holding most console cores (`GetLogicalProcessorInformationEx(RelationCache)`), a core other than processor 0's preferred.
+   None free, or console cores sharing physical cores (4-core CPUs, SMT as cores): left to Windows (= `off`), logged
+   (`render_place = auto: no free physical core ...`). The builder's console core is approximated by "the L3 domain with most console cores".
+2. `gfx/frame_limiter.cpp`, `play.cpp`: `FrameLimiter::set_min_interval_ms`: with vsync on and a fifo mode, the interval between frame
+   starts is never under the refresh period (`apply_frame_cap`; key `[latency] refresh_floor`, default on). Not done: stamping the hitch ring after the limiter.
+Original proposal:
 1. **Place nvn-render by default** (`kernel/host_place.cpp`): a new `render_place = auto` default that gives the render thread a
    physical core the console core model leaves free **in the same L3 domain as the builder's console core** (on the 7900X3D:
    processors 0-1, i.e. today's `render_place=3`; on a one-CCD CPU: any free core; never an SMT sibling of a console core). The
@@ -172,19 +180,29 @@ Proposed (for xc1de-feature; this issue gates 0050 and 0054):
 Either one alone helps; 1 is measured (render_place=3), 2 is reasoned from the traces. Land 1 first, then re-measure 0050 on/off.
 
 ## Regression check
-<!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
-golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
-`agent-run.ps1 -Save film-0027 -Script tests\tt\perf_rotate.tt -Seconds 200 -DebugMode -Set xc1de.fps=120,memory.ww_hot_cold=1,sched.place_log=1`
-(plus `prof.trace=<file>` for the p99): before (render_place off) 1% low 75-84 in the measured windows, trace p99 12.2 ms, 49 frames
-over 11 ms; target (as `render_place=3`, run 154130): 1% low >= 94, trace p99 <= 9 ms, no frame over 13 ms, `place_log` shows
-nvn-render on the builder's L3 domain. For fix 2 a frame_limiter unit test: after a frame late by 2 periods, the next two
-release times are >= 1/refresh apart.
+Unit test `gfx_limiter.min_interval_floor_after_late_frame` (`runtime/tests/gfx/test_frame_limiter.cpp`; built standalone with clang-cl
+against frame_limiter.cpp): a 116 fps limiter, a frame 4 ms late, shortest interval after it: **7.79 ms without the floor (before),
+8.33 ms with it (after)**, refresh period 8.33.
+Game runs (sandbox `render-pacing`, DLL of this branch, reference ini, `-Save film-0027 -Script tests\tt\perf_rotate.tt -Seconds 200 -DebugMode`,
+-Set `xc1de.fps=120,sched.place_log=1,nvn.replay_stats=600`; "base" adds `sched.render_place=off,latency.refresh_floor=0`; windows PERF_MEASURE..PERF_END,
+two 10 s hitch lines each; the 0054 survey agent's games ran between mine, never during: the agent-run lock; its process-affinity watchers also
+caught one of my runs, see History). Run folders under `F:\Games\XB\work\sandbox\render-pacing\runs\20261214-...`:
+| variant | run | mean fps | 1% low | replay / guestWait ms | nvn-render |
+|---|---|---|---|---|---|
+| unpinned base | 163439 | 110.9 / 114.7 | 69.0 / 81.2 | 7.0, 6.3 / 0.8, 0.5 | Windows (15) |
+| unpinned new (auto + floor) | 161028 | 116.0 / 116.0 | **97.0 / 98.9** | 4.9, 5.0 / 0.9 | `auto`: ideal 15 -> 0, affinity 3 |
+| fff base (0047 reproducer) | 161714 | 115.5 / 115.3 | 74.6 / 70.1 | 6.2 / 1.1 | Windows |
+| fff new | 162044 | 114.3 / 115.6 | 77.7 / 85.7 | 6.7, 6.6 / 1.2, 1.0 | auto: no free core (6 console cores on fff): left to Windows |
+| ff (4 cores + SMT, pinned) base | 162412 | 116.0 / 116.0 | 95.3 / 98.1 | 5.0 / 0.8 | Windows |
+| ff new, first try (auto on core 0) | 164140 | 115.8 / 115.8 | **81.1 / 83.1** | 5.2 / 0.4 | auto: affinity 3 (core 0, which the 4-core model leaves for interrupts) |
+Fix after that run: `auto` does nothing when the console cores share physical cores (SMT used as cores = 4-core CPUs). Rerun: see History.
+(162741: the stand-in's pin was overwritten 3 s after start by another agent's watcher (0xFF000): not used.)
+Reading: the 7900X3D unpinned case reaches the issue's target (1% low >= 94; before 69-81). `fff` gains little (floor only; nothing to place).
+On the 4-core stand-in the unplaced base is already at 95-98, and placing the render thread on core 0 made it worse: hence the fallback.
 
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
-None (existing keys only: `diag.wait_sites`, `diag.hitch_ms`, `prof.trace`, `sched.place_log`, `sched.render_place`). Traces:
-`F:\Games\XB\work\sandbox\builder-pacing\ft-*.txt`; the analysis was ad-hoc scripts over `ftrace_report.load` (frame-mark
-intervals, zones per frame, present.end sequences).
+None new beyond the setting `[latency] refresh_floor` (promoted: keys.tsv/key-docs.tsv, default on; the escape hatch for the limiter floor).
+`[sched] render_place` default is now `auto` and logs what it chose (`render_place = auto: ...`); `place_log` unchanged.
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
@@ -199,3 +217,7 @@ intervals, zones per frame, present.end sequences).
 - 2026-12-14 15:57: status in-progress -> triaged; branch feature/builder-pacing -> 
 - 2026-12-14 (main session): findings taken to dev from feature/builder-pacing (an investigation branch carrying the unreviewed 0050 code; not merged). Fix goes on feature/render-pacing from dev; reproducer on dev: sched.host_cpus=fff (0047 hcfff) or present_ahead/fps 120 perf_rotate; 0050 reruns its key on/off after this lands.
 - 2026-12-14 15:57: status triaged -> in-progress; branch  -> feature/render-pacing
+- 2026-12-14 16:50 (xc1de-feature): implemented fix 1+2, unit test, runs in the table above. Paused for the 17:00 stop. Next: (a) read the `new-ff3`
+  run (4-core stand-in with the SMT fallback; expect nvn-render left to Windows and 1% low back near base 95-98), (b) fill Verify steps, set status fix-ready,
+  (c) optional: unpinned floor-only vs place-only attribution; hitch ring stamp after the limiter. Pin tool: scratchpad pin.ps1 must start
+  before agent-run and check the log says `host_cpus ff: using processors ff of ff`; another agent's watcher can re-pin a run (seen once).

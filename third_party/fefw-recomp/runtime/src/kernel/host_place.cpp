@@ -105,6 +105,20 @@ uint64_t pick_auto(const SchedInfo& si, std::string* why) {
     snprintf(b, sizeof b, "L3 domain %llx holds %d console cores, console cores on physical cores %llx", (unsigned long long)dom, best, (unsigned long long)console_phys);
     *why = b;
     const uint64_t cpu0 = phys_core_of(0);
+    // Console cores that share physical cores (SMT siblings used as cores: 4-core CPUs) leave no core to spare: the render thread would
+    // crowd the builder's core or take the one the system's interrupts use (measured, 4-core stand-in: 1% low 96 -> 82). Left to Windows.
+    int distinct = 0;
+    for (uint64_t m = console_phys, seen = 0; m;) {
+        const uint64_t core = m & (~m + 1);
+        const uint64_t full = phys_core_of(low_bit(core));
+        seen |= full;
+        m &= ~full;
+        ++distinct;
+    }
+    if (distinct < si.cores) {
+        *why += "; console cores share physical cores";
+        return 0;
+    }
     uint64_t pick = 0, fallback = 0;
     for (int p = 0; p < 64; ++p) {
         if (!(dom >> p & 1)) continue;
