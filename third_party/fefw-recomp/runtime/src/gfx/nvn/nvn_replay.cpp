@@ -45,6 +45,7 @@
 #include "nvn_format.h"
 #include "nvn_mask_clear.h"
 #include "nvn_gpu_internal.h"
+#include "nvn_block_source.h"
 #include "nvn_capture_order.h"
 #include "nvn_tess_gen.h"
 #include "nxrt/lowlat.h"
@@ -3150,6 +3151,30 @@ bool tsr_jitter(uint32_t* words, size_t n_words) {
     return extras::temporal_jitter_block(words, n_words, e.width, e.height, g_tsr_frame);
 }
 
+// A uniform block the replay edits before binding, when resolve_read served it from the device copy of [nvn] mirror_capture: `dst` (n bytes,
+// the pool's on entry) gets the bytes that copy holds (nvn_block_source.h). n is the block plus slack past its declared size: when the
+// capture does not hold all of it (the slack runs into a page that was not captured), the declared part alone is tried.
+void block_source_fill(uint64_t addr, uint8_t* dst, size_t n, uint64_t declared) {
+    thread_local blocksrc::Remembered remembered;
+    thread_local std::vector<uint8_t> cap;
+    cap.resize(n);
+    const uint8_t* got = nullptr;
+    if (mirror_capture_bytes(addr, cap.data(), n)) {
+        got = cap.data();
+    } else if (const size_t head = declared && declared < n ? static_cast<size_t>(declared) : 0; head && mirror_capture_bytes(addr, cap.data(), head)) {
+        std::memcpy(cap.data() + head, dst + head, n - head);   // the slack: not captured, so the pool's
+        got = cap.data();
+    }
+    const blocksrc::Source src = remembered.fill(addr, dst, n, got);
+    // the first time each source is used (three lines a run at most): which bytes edited blocks start from
+    static std::atomic<uint32_t> logged{0};
+    const uint32_t bit = 1u << static_cast<int>(src);
+    if (!(logged.fetch_or(bit, std::memory_order_relaxed) & bit))
+        NXLOG_I("nvn", "edited uniform block: first one from %s (0x%llx, %zu bytes)",
+                src == blocksrc::Source::Captured ? "this submission's capture" : src == blocksrc::Source::Remembered ? "an earlier capture (remembered)" : "the pool (never captured)",
+                static_cast<unsigned long long>(addr), n);
+}
+
 // nxrt/gfx_tuning.h TexScaleRule: the rules for uniform block `idx` of this fragment shader whose sampler has a scaled texture in this draw,
 // each with that texture's scale and the game's size of it. 0 for nearly every block of every draw: no rule names the block's index, or
 // the shader is not a listed one (its hash is parsed once per ShaderInfo, which the shader cache keeps for the process's life).
@@ -3192,7 +3217,9 @@ uint32_t tex_scale_hits(const ProgLayout& pl, const BindingDesc& d, int idx, Tex
                 break;
             }
         }
-        if (!last_tex || !tex_gpu(last_tex)) continue;
+        // tex_scale only reads: it is 1 for a texture without an image. tex_gpu() here would create that image at scale 1, and a shadow map
+        // first reached through this lookup would then keep 1 (tex_gpu_attachment leaves an existing image alone).
+        if (!last_tex) continue;
         const float sc = tex_scale(last_tex);
         if (sc == 1.0f) continue;
         out[hits++] = {&r, sc, static_cast<uint32_t>(last_tex->b.width), static_cast<uint32_t>(last_tex->b.height)};
@@ -3380,6 +3407,8 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
                             UploadAlloc u = F->upload(n, std::max<VkDeviceSize>(align, 256));
                             if (u) {
                                 std::memcpy(u.ptr, host_ptr(bind.addr), n);
+                                // the bytes the unedited path would have bound (br), not the game's memory as it is by now
+                                if (br.snapped && mirror_capture_on()) block_source_fill(bind.addr, static_cast<uint8_t*>(u.ptr), static_cast<size_t>(n), bind.size);
                                 if (tsr && n >= 272) tsr_jitter(reinterpret_cast<uint32_t*>(u.ptr), static_cast<size_t>(n / 4));   // temporal upscaling
                                 const uint32_t mask = ufs != 1.0f ? nxrt::gfx::tuning().ufs_mask.load(std::memory_order_relaxed) : 0u;
                                 for (uint32_t i = 0; i < 32; ++i) {
