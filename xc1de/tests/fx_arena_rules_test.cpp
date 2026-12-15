@@ -147,6 +147,26 @@ void pool_exhausted() {   // no set for an X: it keeps the game's pool, the ring
     CHECK(!dense_ok(true, true, c));
 }
 
+void pool_bare_again() {   // review 1.1: a bare X constructed again over the same address with a set free must not stay bare
+    PoolBook b;
+    for (unsigned i = 0; i < kPoolSets; ++i) CHECK(b.construct(0x3000000000ull + i * 0x10000, true, make_ok) >= 0);
+    CHECK(b.construct(kX3, true, make_ok) == -1);
+    CHECK(!dense_ok(true, true, b));
+    CHECK(b.release(0x3000000000ull, true) == 0);   // a set comes free; kX3's constructor runs again without a teardown
+    CHECK(b.construct(kX3, true, make_ok) == 0);
+    CHECK(dense_ok(true, true, b));
+}
+
+void pool_reclaim() {   // review 1.2: a kept set comes free once its nodes are all back
+    PoolBook b;
+    const int s = b.construct(kX1, true, make_ok);
+    CHECK(b.release(kX1, false) == s);
+    CHECK(!b.reclaim([](uint64_t) { return false; }));
+    CHECK(b.sets[s].holder == kKept);
+    CHECK(b.reclaim([](uint64_t) { return true; }));
+    CHECK(b.construct(kX2, true, make_ok) == s);
+}
+
 void pool_not_fresh() {   // a free list not as the constructor leaves it: no set appended, the ring falls back while X lives
     PoolBook b;
     CHECK(b.construct(kX1, false, make_ok) == -1);
@@ -184,6 +204,8 @@ int main() {
     pool_no_hook();
     pool_area_change();
     pool_two_alive();
+    pool_bare_again();
+    pool_reclaim();
     pool_unclean_kept();
     pool_exhausted();
     pool_not_fresh();

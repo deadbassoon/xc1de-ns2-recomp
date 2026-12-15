@@ -80,6 +80,13 @@ struct PoolBook {
             if (sets[i].base && sets[i].holder == x) return static_cast<int>(i);
         return -1;
     }
+    // A set kept out for good whose nodes have all come back since (X's cells freed after its teardown): free again. Returns whether any.
+    template <class Clean> bool reclaim(Clean clean) {
+        bool any = false;
+        for (auto &s : sets)
+            if (s.base && s.holder == kKept && clean(s.base)) s.holder = 0, any = true;
+        return any;
+    }
     // X's teardown, or its constructor running again over a live X (both end the free list that held the set). clean: no node of the
     // set is in use (each block is one free node of its full size again), so no cell there can be freed or read later: the set is
     // free at once. Else it is kept out for good. Returns the set's index, -1 if X held none.
@@ -94,6 +101,7 @@ struct PoolBook {
     // until its teardown. A live X's set is released by the caller first (release), so no X ever holds two.
     template <class Make> int construct(uint64_t x, bool fresh, Make make) {
         hooked = true;
+        bare.erase(x);   // a bare X constructed again over the same address is judged anew (a stale entry kept the ring at 1.5x for good)
         int pick = -1;
         if (fresh) {
             for (unsigned i = 0; i < kPoolSets && pick < 0; ++i)

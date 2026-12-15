@@ -213,6 +213,8 @@ std::atomic<uint64_t> g_dense_epoch{0};      // dense_epoch(): changes of g_dens
 std::atomic<uint64_t> g_last_stream{0};      // last_stream()
 nxrt::GuestFn g_ctor = nullptr;              // the lifted constructor, run by its hook
 thread_local bool t_in_ctor = false;         // the hook's own call of it
+nxrt::GuestFn g_dtor = nullptr;              // the lifted teardown, run by its hook
+thread_local bool t_in_dtor = false;
 int g_pool_lines = 0;                        // I/W lines of the hooks (first 40)
 
 template <class T> T rd(uint64_t a) {
@@ -315,10 +317,16 @@ void publish_dense() {
 }
 
 constexpr uint64_t kSetBytes = static_cast<uint64_t>(kPoolBlocks) * kPoolNode;   // a page multiple
+constexpr uint64_t kSetHeadroom = 1ull << 30;   // the region (4 GiB) keeps this much after a set: 4 sets are 28 MiB, the install's blocks 64 MiB
 
 // Rule 6: a new set from the kernel region, 0 if it has no room (logged once).
 uint64_t make_set() {
-    const uint64_t b = nxrt::mem::alloc_kernel(kSetBytes);
+    // The sets and the arena's frame-time blocks (rule 2) share the region's bump allocator, which never frees: a set is refused when
+    // the region would be left with less than kSetHeadroom (what the arena may still ask for).
+    const uint64_t left = nxrt::mem::kernel_free();
+    const uint64_t b = left >= kSetBytes + kSetHeadroom ? nxrt::mem::alloc_kernel(kSetBytes) : 0;
+    NXLOG_I(kTag, "grass pool: block set: kernel region left %llu MiB before, %llu MiB after%s", static_cast<unsigned long long>(left >> 20),
+            static_cast<unsigned long long>(nxrt::mem::kernel_free() >> 20), b ? "" : " (refused)");
     if (!b) {
         static bool told = false;
         if (!told) {
@@ -363,6 +371,7 @@ void pool_constructed(uint64_t x) {
                                 : "grass pool: X 0x%llx constructed again: its block set at 0x%llx still has cells in use: kept out for good",
                   static_cast<unsigned long long>(x), static_cast<unsigned long long>(b));
     }
+    if (g_book.reclaim(set_clean)) pool_line(false, "grass pool: a kept block set came free again (its cells were freed after the teardown)");
     const uint64_t x0 = rd<uint64_t>(x + kXBlock);
     const uint64_t node = x0 + kGamePoolOff, head = rd<uint64_t>(x + kXPoolHead), tail = rd<uint64_t>(x + kXPoolTail);
     const bool fresh = x0 && rd<uint64_t>(x + kXPoolBase) == node && head == node && tail == node && rd<uint32_t>(node + 0x1c) == kPoolNode &&
@@ -415,8 +424,13 @@ int ctor_hook(::Ctx *c, uint64_t, void *) {
 }
 
 int dtor_hook(::Ctx *c, uint64_t, void *) {
-    if (c->x[0]) pool_torn_down(c->x[0]);
-    return 0;   // the teardown runs as lifted
+    if (t_in_dtor) return 0;   // the call below, running the teardown itself
+    const uint64_t x = c->x[0];
+    t_in_dtor = true;
+    g_dtor(c);   // the teardown walks X's free list (the set's blocks): the set stays X's until it has returned
+    t_in_dtor = false;
+    if (x) pool_torn_down(x);
+    return 1;
 }
 
 // Rule 7: a W drawn for the first time has our room per frame (u32 [W+4], fn 0x775bb0); else the dense ring falls back for good.
@@ -600,7 +614,8 @@ void install_pool(uint64_t main_base) {
         return;
     }
     g_ctor = nxrt::fn_lookup(main_base + kCtor);
-    if (!g_ctor || !nxrt::fn_lookup(main_base + kDtor)) {
+    g_dtor = nxrt::fn_lookup(main_base + kDtor);
+    if (!g_ctor || !g_dtor) {
         NXLOG_W(kTag, "grass pool: main+0x%llx / 0x%llx are not lifted functions of this build: the game's cell pool and instance stream",
                 static_cast<unsigned long long>(kCtor), static_cast<unsigned long long>(kDtor));
         return;

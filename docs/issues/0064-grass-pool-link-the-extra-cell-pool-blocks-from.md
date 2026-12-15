@@ -2,7 +2,7 @@
 id: 0064
 title: Grass pool: link the extra cell-pool blocks from entry hooks on X's constructor and teardown (re-lift)
 type: chore
-status: in-progress
+status: fix-ready
 severity: S3
 area: gfx
 found_in: dev@0bd998f
@@ -204,3 +204,15 @@ Needs a re-lift with the new sites (`xc1de/sites/sites-main.txt`: 71006d8920, 71
      is unmeasured. Default stays 1.5 (debug key), but add a run-time guard (list count near 65535 -> ring back to 1.5 via the
      existing epoch/watcher) or keep the cap at 2.5 until a full-grass map is measured.
 - 2026-12-15 13:17: status fix-ready -> in-progress
+- 2026-12-15 (xc1de-feature): review round 1 fixed. (1) `PoolBook::construct` erases x from `bare` first; test `pool_bare_again`.
+  (2) `PoolBook::reclaim(set_clean)` frees a kept set once all its nodes are back, called at every constructor hook; test `pool_reclaim`.
+  Frequency measured: in `pool_grass.tt` (title return + 2 area changes, 4 teardowns) every teardown found its set clean; the untraced
+  callers 0x7425a0 / 0x742a40 did not occur, and reclaim covers them if they do. (3) `dtor_hook` runs the lifted teardown first
+  (`g_dtor`, thread_local guard as the ctor hook) and releases the set after it returns. Both hooks ran on one thread (guest-83) in the
+  run, so the race was not seen, only made impossible. (4) RT `mem::kernel_free()` (MODIFICATIONS.md); `make_set` refuses when the
+  region would keep < 1 GiB, and logs region left before/after (run: 4030 -> 4023 MiB; install blocks 64 MiB + 4 sets 28 MiB are 2% of 4 GiB).
+  (5) Not guarded at run time (count lives in the lifted lists, no cheap hook): `kGrassDenseMax` back to 2.5 until a full-grass map is
+  measured; x3/x4 numbers stay in the comment. Runs @ fixes: test exe x3 requested -> clamped 2.5, radius 125:
+  `F:\Games\XB\work\sandbox\grass-pool-hooks\runs\20261215-131942` agent-run PASS (0 errors, 116 fps), check PASS (set linked, torn down
+  free, reused; stream max 1966 KiB, 35950 instances). No-site smoke (install exe, `-DebugMode -Set xc1de.grass_distance=4,xc1de.grass_dense_max=3`): `...\runs\20261215-132856` PASS, 0 errors. Unit test OK, check.ps1 ok.
+- 2026-12-15 13:30: status in-progress -> fix-ready

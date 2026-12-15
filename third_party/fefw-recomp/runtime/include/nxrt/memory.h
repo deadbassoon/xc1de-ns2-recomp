@@ -55,6 +55,7 @@ bool commit(uint64_t addr, uint64_t size, Prot p = Prot::RW);   // MEM_COMMIT (i
 bool decommit(uint64_t addr, uint64_t size);
 bool protect(uint64_t addr, uint64_t size, Prot p);
 uint64_t alloc_kernel(uint64_t size, uint64_t align = kPage);   // committed RW memory from the kernel region (bump allocator)
+uint64_t kernel_free();   // bytes left in the kernel region (bump allocator headroom)
 bool is_mapped(uint64_t addr, uint64_t size);                // every byte of the range is committed and accessible (VirtualQuery)
 
 // ---- heap section ---------------------------------------------------------------------------------------------------
