@@ -65,3 +65,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-15 04:56: new
 - 2026-12-15 (main session): moved from feature/set-skip (filed there as 0060, a number dev had taken).
 - 2026-12-15 07:42: status new -> triaged
+- 2026-12-15 (main session): 0059 closed wontfix; its replay_stats counter of why texture sets are built lives on feature/set-skip (nvn_replay.cpp, nvn_set_skip.h) for reuse here.
