@@ -2,7 +2,7 @@
 id: 0055
 title: A faster frame builder lowers the 1% low at 120 fps (guest waits rise)
 type: bug
-status: fix-ready
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -283,3 +283,12 @@ Round 1: no probes. The `auto` log line now also names the usable mask and the p
   table rerun (7 runs). Not done: the runtime's ctest build (tests built standalone), a two-process game run of the registry (one game slot),
   hitch-ring stamp after the limiter. Open: the floor's gain is not visible in tonight's pairs (bases already at 91-101).
 - 2026-12-15 04:17: status in-progress -> fix-ready
+- 2026-12-15 (main session): review round 2, 2 findings (fix each with a unit check, then a short confirmation run):
+  1. `gfx/play/play.cpp:532` with Reflex / Anti-Lag pacing the frame (`ll->paces_frames()`), `play.cpp:1037` skips `limiter.begin_frame_nohook()`
+     and `lowlat_note_cap` only gets the cap: the refresh floor never applies under `[latency] mode = auto` on NVIDIA with vsync on. Hand the floor
+     to the low-latency pacer (minimum interval >= refresh period) or keep the limiter wait while a floor is set. Check which mode the reference ini /
+     the user's ini actually run.
+  2. `kernel/host_place_pick.h` `CpuRegistry::others()` counts a processor as free when `OpenMutexA` fails for any reason, including
+     ERROR_ACCESS_DENIED (an elevated nxrt process's mutex); `hold()` then fails and `pick_auto` retries the same core 4 times. Treat any failure
+     other than ERROR_FILE_NOT_FOUND as held; same in `sched_slots_held_elsewhere`'s `held` lambda.
+- 2026-12-15 04:25: status fix-ready -> in-progress
