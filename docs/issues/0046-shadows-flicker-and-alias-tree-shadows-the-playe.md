@@ -2,7 +2,7 @@
 id: 0046
 title: Shadows flicker and alias (tree shadows, the player's shadow redraws) at some angles
 type: bug
-status: in-progress
+status: fix-ready
 severity: S3
 area: gfx
 found_in: dev@55194a0
@@ -233,21 +233,28 @@ not the GPU (5.5 ms, of it DLSS 1.57 ms, shadows 0.63 ms at s4). shadow_scale 4 
 run-to-run noise here; it is not where 120 fps is lost, and the fix above adds no GPU work. No cheap shadow-side win found; s2 would
 save ~0.5 ms GPU and ~600 MB of VRAM.
 
-**Implemented (xc1de-feature, 2026-12-15, part 1 only; commits 6dfd6a9 + cf6f80a):**
-- Runtime: `nxrt::gfx::TexScaleRule` + `set_tex_scale_rules` / `apply_tex_scale_rule` (`RT/include/nxrt/gfx_tuning.h`,
+**Implemented (xc1de-feature, 2026-12-15, part 1 only; first design 6dfd6a9 + cf6f80a + d85a25f, replaced in review round 2 by
+21b4242):** the listed resolve shaders scale their constants themselves; the uniform block is bound exactly as the unscaled path binds it.
+- Runtime: `nxrt::gfx::TexScaleRule` + `set_tex_scale_rules` / `tex_scale_rules` (`RT/include/nxrt/gfx_tuning.h`,
   `RT/src/gfx/gfx_tuning.cpp`): a game lists pairs of floats of a fragment shader's uniform block tied to a sampler's texture, with a
-  rule (`Mul` size, `Div` texel offset, `HalfTexel` translation). `build_set` (`nvn_replay.cpp`, `tex_scale_hits` next to the `ufs`
-  path) resolves each listed sampler's texture for the draw and, only when its own `tex_scale` is not 1, binds the block from a copy
-  in the upload ring with the rules applied; the game's memory is untouched and scale 1 takes the old path. One Info line per shader
-  and scale: `nvn: tex-scale constants: fs <hash> block 0: 12 rules, first fp_t_tcb_A x4 (game size 1024x1024)`.
+  rule (`Mul` size, `Div` texel offset, `HalfTexel` translation). `spirv_tex_scale_floats` (`RT/src/gfx/nvn/nvn_spirv_patch.{h,cpp}`)
+  rewrites the listed shader when its module is made (`create_module`, `nvn_pipeline.cpp`): every `OpLoad` of a listed float through a
+  constant `OpAccessChain` is followed by the rule with `s = abs(support_buffer.render_scale[1 + i])` of the rule's sampler (the scale
+  `support_for_draw` already puts there for the texture the draw binds); `HalfTexel` takes the image's size from `textureSize`, so
+  `value - 0.5 (s - 1) / size` = `0.5 / w (1 - 1/s)` of the game's size. At s = 1 every result is the loaded value. A listed float reached
+  any other way (whole-row load, computed index, pointer stored or passed) refuses the module (Warn line, the shader stays the game's).
+  `prog_layout` binds the support buffer to a listed fragment shader even though its translation only declares it.
 - Game data: `kShadowResolveRules` in `xc1de/src/features/gfx_ns2.cpp` section 4, registered in `install()`. Layouts read with
   spirv-cross: a299a459f92d0361 (tcb_A: matrix row 7, taps 16-19, size [34].zw; tcb_C: 11, 20-23, [35].xy; tcb_E: 15, 24-27, [35].zw;
   tcb_10: 40, 41-44, [34].xy: the [guess] about [35] is confirmed), 3bfd76e981a8a250 (same rows, sizes only for tcb_10),
   477de85c14a28f96 and d1e33c5fce50011a (cascades only; d1e33c5f's tcb_10 is a plain texture with another layout, left alone).
-- Found on the way: the resolve's `fp_c3` is NVN uniform block **0** (N - 3), not 3; the first build listed block 3 and changed
-  nothing (run `20261214-224722`: no log line, mask still terraced). gfx_tuning.h says so now for `TexScaleRule::block`.
-- Not done: the forward shaders that sample the cascades with a compare sampler (32 draws in run I; hashes and constants not read),
-  the F1 label, part 2. The forward shaders need their own issue (not filed from this worktree: its issue numbers are behind dev's).
+  The resolve's `fp_c3` is NVN uniform block **0** (N - 3); the first build listed block 3 and changed nothing (run `20261214-224722`).
+- Gone with 21b4242 (verified 2026-12-15: no reference left outside this file): the per-draw copy of the block with the rules applied
+  (`apply_tex_scale_rule`, `tex_scale_hits` in `build_set`), the block-source reconstruction of review round 1 (`nvn_block_source.h`,
+  `mirror_capture_bytes`) and their tests (`test_tex_scale_rules`, `test_nvn_block_source`), and the log lines `tex-scale constants` /
+  `edited uniform block`. Kept from round 1: the `gfx_nvn_texgpu` case `tex_scale_reads_without_creating_the_image` (the support
+  buffer's scale comes from `tex_scale`, which must not create an image).
+- Not done: the forward shaders that sample the cascades with a compare sampler (issue 0061), the F1 label, part 2.
 
 **Step 0 result (presented frames at 1x during the turn)** [measured]: run `20261214-224102` (`-Shots 14300:14317:1` as proposed)
 shows Shulk in the building's shade at those frames, no sun shadow of him: not usable. Repeated as run `20261214-224818`
@@ -258,50 +265,42 @@ moves under 1 px a frame at that spot, and the shadow's contrast in this scene i
 place (Verify steps 1-3), not this fixture.
 
 ## Regression check
-1. Unit test `tex_scale_rules` (`RT/tests/gfx/test_tex_scale_rules.cpp`, 5 cases): a 720-byte block with run I's values and the a299a459
-   rules at s = 4 gives `[34]` = 4096, `[35]` = (8192, 8192, 4096, 4096), taps +-1/8192 and +-1/16384 with their depth bias kept, the
-   uv translation of rows 7 / 11 / 15 / 40 smaller by 0.375 console texel, 48 floats changed and no other; s = 1 leaves the block
-   alone; a short block is not written past its end. Before the fix: does not build (no such function). After:
-   `ctest --test-dir third_party\fefw-recomp\runtime\build\release -R tex_scale_rules`: Passed.
-2. Raw mask, run K's method (fixture colony9-commercial-1022, `-UserIni -DebugMode`, `xc1de.fps 120 (-Set)`, `nvn.trace_compact 2`,
-   `trace_span 2`, `trace_snap_fs a299a459`, `trace_targets 388`, `NXRT_NVN_TRACE_FRAME=14900,14901,14902,14903` from the environment,
-   the user's ini otherwise: `gfx.shadow_scale 4`, DLSS K, native, `lock_render_size 1`; sandbox `shadow-flicker`). Metric: in a crop of
-   a party member's ground shadow in t388 (1680,1560-1960,1720, channel G), the share of penumbra pixels that sit on the three levels
-   a sum of four hard taps gives (140 / 178 / 217, +-1):
-   - before, s4: run K `20261214-221038` (dev cbe96c8) 29.7 % (crop 1300,1440-1580,1640), and run `20261214-224722` (6dfd6a9, the
-     build whose rules did not match) 24.1 % / 24.4 % (frames 14900 / 14903): terraces, most frequent penumbra levels 178, 140, 217.
-   - after, s4: run `20261215-024336` (cf6f80a clean, PASS, errors 0): **3.3 % / 3.1 %**, one smooth ramp about a quarter as wide,
-     the log has the `tex-scale constants ... 12 rules ... x4` line; the moire on the flat stone slab in the character channel is
-     gone as well.
-   - s1 unchanged: run L `20261214-222025` (dev) 4.9 %; run `20261214-224818` (6dfd6a9, `gfx.shadow_scale 1 (-Set)`, frames 14930 /
-     14931) 4.8 % / 4.7 %, no `tex-scale constants` line (the copy path is not taken).
+1. Unit tests `gfx_nvn_tex_scale_spirv` (`RT/tests/gfx/test_nvn_tex_scale_spirv.cpp`, 3 cases): a hand-built resolve-like module: each
+   listed load is followed by its rule (half texel = `OpFSub`, tap = `OpFDiv`, size = `OpFMul`), the depth bias `.z` stays a plain load,
+   the support buffer becomes used and the module passes `spirv-val`; refusals (whole-row load of a listed row, no such sampler, no
+   load of a listed float); the four real resolve shaders from `work/shader_cache/spirv` with the game's rules rewrite with 108 / 68 /
+   50 / 50 sites (counted independently from spirv-dis) and pass `spirv-val`. Before the fix: does not build (no
+   `spirv_tex_scale_floats`). After (2026-12-15, 41fad1a): `ctest --test-dir third_party\fefw-recomp\runtime\build\release -R
+   "tex_scale_spirv|nvn_texgpu|nvn_capture_order|spirv"` 4 of 4 passed; all `^gfx_` groups 61 of 61 passed.
+2. Raw mask, run K's method (fixture colony9-commercial-1022, `-UserIni -DebugMode`, script = load slot 1, 4x A, `@rate 120`, right
+   stick 0.3, 4 `@shot`s; `-Set xc1de.fps=120,nvn.trace_compact=2,nvn.trace_span=2,nvn.trace_snap_fs=a299a459,nvn.trace_targets=388`,
+   `NXRT_NVN_TRACE_FRAME=14900,14901,14902,14903` from the environment; the user's ini otherwise: `gfx.shadow_scale 4`, DLSS K, native,
+   `lock_render_size 1`; sandbox `shadow-flicker`). Metric: in a crop of a party member's ground shadow in t388 (1680,1560-1960,1720,
+   channel G), the share of penumbra pixels (104..253) that sit on the three levels a sum of four hard taps gives (140 / 178 / 217, +-1).
+   One script recomputes every row (the earlier rows were measured with slightly other penumbra bounds and read 0.2-1 % lower):
+   - before, s4: run `20261214-224722` (6dfd6a9, rules did not match = unfixed): **25.2 %** (frame 14900), terraces; run K
+     `20261214-221038` (dev) 29.7 % in its own crop.
+   - first design (block copy), s4: `20261215-024336` (cf6f80a) 3.5 %, `20261215-030836` (d85a25f) 3.1 %.
+   - **SPIR-V design, s4**: `20261215-043340` (21b4242 clean, PASS, errors 0) **3.0 % / 2.8 %** (frames 14900 / 14903), penumbra 5.2 k px;
+     `20261215-075121` (41fad1a = 21b4242 + dev, clean, PASS, errors 0, 16001 frames) **2.9 % / 3.1 %**, penumbra 6.8 k px: one narrow
+     smooth ramp, no terraces (crops compared by eye with the unfixed run). The log lists `tex_scale_floats: patched fs ...` for all
+     four resolve shaders (108 / 50 / 50 / 68 loads).
+   - **SPIR-V design, s1 unchanged**: `20261215-051522` (21b4242, `gfx.shadow_scale 1 (-Set)`, frames 14930 / 14931, PASS, errors 0)
+     **5.3 % / 5.4 %**, penumbra 19 k px (about 3.7x the s4 width); first design at s1 (`20261215-035051`) 5.3 / 5.4 %, run L (dev) 4.9 %.
+     The shaders are rewritten at s1 as well; the scale they read is 1, so every value is the game's.
    The mask check is a manual run (a traced frame and a crop chosen by eye: the fixture is a fight, positions differ run to run);
-   the unit test is the automated part. Smoke: the three runs of the fixed DLLs PASS with 0 errors.
-
-3. Review round 1 (commit d85a25f), both findings in `RT/src/gfx/nvn/nvn_replay.cpp`:
-   - (1) edited blocks start from the bytes the unedited path binds: `nvn_block_source.h` (new, pure) + `mirror_capture_bytes`
-     (`nvn_gpu_pool.cpp`): this submission's capture, else the bytes remembered from the last capture of that address, else the pool.
-     Unit test `nvn_block_source` (4 cases: captured bytes win over live memory that already holds the next frame; not captured this
-     submission gives the remembered bytes; never captured gives the pool; one run of the same pool must hold the whole range).
-     Before: no such source (the copy was `host_ptr(bind.addr)`; the header did not exist). After: Passed. In game the resolve's block
-     came from the capture in every frame of both runs below (`nvn: edited uniform block: first one from this submission's capture
-     (..., 784 bytes)`, and no line for the other two sources).
-   - (2) `tex_scale_hits` no longer calls `tex_gpu` (it made the image at scale 1): `tex_scale` only. Test
-     `gfx_nvn_texgpu: tex_scale_reads_without_creating_the_image` (a new 1024 DEPTH16 texture: `tex_scale` returns 1 and leaves
-     `t->gpu` null, `tex_gpu` creates it). Passed; with the old lookup the texture has an image after it.
-   - `ctest -R "tex_scale_rules|nvn_block_source|nvn_texgpu|nvn_capture_order"`: 4 of 4 passed. `check.ps1` ok.
-   - Mask table again on d85a25f clean (same method, crop 1680,1560-1960,1720, both PASS, errors 0):
-     s4 run `20261215-030836` (frames 14900 / 14903): **2.9 % / 2.9 %**, `tex-scale constants ... 12 rules ... x4` logged;
-     s1 run `20261215-035051` (`gfx.shadow_scale 1 (-Set)`, frames 14930 / 14931): 5.3 % / 5.4 % (run L before the fix: 4.9 %), no
-     `tex-scale constants` and no `edited uniform block` line: the copy path is not taken at 1x.
-   - Not changed: the temporal-jitter cached path (`g_tsr_cache`, vertex block 0) still reads the game's memory for its header; it
-     predates this issue.
+   the unit test is the automated part.
+3. Review rounds. Round 1 (d85a25f): the copy's byte source and `tex_gpu` in the scale lookup. Round 2 (21b4242): the remembered
+   bytes could be stale and polled pools were not covered; answered by dropping the copy altogether: the block is bound as the
+   unscaled path binds it and the shader applies the scale (no question which bytes a copy starts from). What round 1 added for the
+   copy (`nvn_block_source.h`, `mirror_capture_bytes`, their test, the `edited uniform block` line) is gone; `rg` over the tree finds
+   none of `nvn_block_source|mirror_capture_bytes|apply_tex_scale_rule|tex_scale_hits|tex-scale constants|edited uniform block`.
+   The `gfx_nvn_texgpu` case `tex_scale_reads_without_creating_the_image` stays (`support_for_draw` reads `tex_scale`). `check.ps1` ok.
 
 ## Diagnostics added
-None left as a probe. The Info line `nvn: tex-scale constants: ...` (once per shader and scale, a state change) stays: it tells a
-log whether the resolve was rewritten.
-Also kept: `nvn: edited uniform block: first one from <source>` (once per source, three lines a run at most): where an edited
-block's bytes came from.
+None left as a probe. Kept as state lines: `nvn.pipe: tex_scale_floats: patched fs <hash>: N loads of M rules ...` (Info, once per
+module made, at most 20 a run) and the Warn `tex_scale_floats: fs <hash> is listed ... could not be rewritten` (a listed shader whose
+layout the rewrite does not follow keeps the game's constants): they tell a log whether the resolve follows the map scale.
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
@@ -369,3 +368,8 @@ After the fix of part 1 (this branch):
   `g_cap_cur`, so it falls back to live pool memory. The reviewer asks to weigh applying the rules in the shader (the block bound
   exactly as the unscaled path binds it) against patching the reconstruction further. Status back to in-progress.
 - 2026-12-15 04:25: status fix-ready -> in-progress
+- 2026-12-15 (xc1de-feature, resumed after a usage limit; dev merged in at 41fad1a): the SPIR-V design of review round 2 (21b4242)
+  verified: unit tests (tex_scale_spirv incl. spirv-val of the four real resolve shaders; all 61 gfx groups), mask table at s4
+  (2.9-3.1 %, terraces gone) and s1 (5.3 / 5.4 %, unchanged), smoke PASS 0 errors on 41fad1a; the round-1 block-source code is fully
+  gone (Regression check 2-3). Part 2 still waits on the user's checks. Status fix-ready for review round 3.
+- 2026-12-15 07:59: status in-progress -> fix-ready
