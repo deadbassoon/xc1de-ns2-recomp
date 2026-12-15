@@ -5,7 +5,9 @@
 // highest, the job workers next, core 5 on the lowest), with the whole pool as affinity. The render thread (nvn-render, the busiest
 // thread of the process) is a plain host thread: Windows gives it an ideal processor of its own choosing, which can be the SMT sibling
 // of main's. [sched] render_place moves it:
-//   off (default)  leave it to Windows;
+//   auto (default) a free physical core in the L3 domain that holds most of the console cores (issue 0055): see pick_auto(); with none free
+//                  (4 cores, one-CCD CPUs with every core in use, SMT off, a narrow process affinity) it does what `off` does and logs why;
+//   off            leave it to Windows;
 //   core5          ideal processor = console core 5's processor (the system-side core: audio and other light threads), affinity the pool;
 //   apart          as core5, and its affinity leaves out the physical core of console core 0 (main's), so the two busiest threads never
 //                  share a core; main's own affinity is unchanged;
@@ -19,7 +21,9 @@
 #include <cstdlib>
 #include <string>
 #include <thread>
+#include <bit>
 #include <unordered_set>
+#include <vector>
 
 #include "kernel_internal.h"
 #include "nxrt/config.h"
@@ -48,6 +52,26 @@ uint64_t phys_core_of(int p) {
     return 1ull << p;
 }
 
+// Masks (group 0) of the L3 cache domains; one mask of every processor when the call reports none (VMs).
+std::vector<uint64_t> l3_domains() {
+    std::vector<uint64_t> out;
+    DWORD len = 0;
+    GetLogicalProcessorInformationEx(RelationCache, nullptr, &len);
+    if (len) {
+        std::string buf(len, '\0');
+        auto* base = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data());
+        if (GetLogicalProcessorInformationEx(RelationCache, base, &len))
+            for (DWORD off = 0; off < len;) {
+                auto* e = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data() + off);
+                if (e->Relationship == RelationCache && e->Cache.Level == 3 && e->Cache.GroupMask.Group == 0 && e->Cache.GroupMask.Mask)
+                    out.push_back(static_cast<uint64_t>(e->Cache.GroupMask.Mask));
+                off += e->Size;
+            }
+    }
+    if (out.empty()) out.push_back(~0ull);
+    return out;
+}
+
 int low_bit(uint64_t m) {
     for (int b = 0; b < 64; b++)
         if (m >> b & 1) return b;
@@ -57,6 +81,40 @@ int low_bit(uint64_t m) {
 int ideal_of(HANDLE h) {
     PROCESSOR_NUMBER pn{};
     return GetThreadIdealProcessorEx(h, &pn) ? pn.Number : -1;
+}
+
+// [sched] render_place = auto. A whole physical core (all its SMT siblings) that no console core uses, inside the process affinity, in the L3
+// domain holding most of the console cores' processors (that is where the builder's command data is). A core other than processor 0's is
+// preferred (processor 0 takes the interrupts); processor 0's own core is the fallback (on the 7900X3D it is the only one free: measured).
+// Returns the core's mask, 0 when none is free; `why` says what was looked at.
+uint64_t pick_auto(const SchedInfo& si, std::string* why) {
+    DWORD_PTR proc = 0, sys = 0;
+    GetProcessAffinityMask(GetCurrentProcess(), &proc, &sys);
+    uint64_t console = 0, console_phys = 0;
+    for (int i = 0; i < si.cores; ++i) {
+        console |= si.host_masks[i];
+        console_phys |= phys_core_of(low_bit(si.host_masks[i]));
+    }
+    uint64_t dom = 0;
+    int best = -1;
+    for (uint64_t d : l3_domains()) {
+        const int n = static_cast<int>(std::popcount(d & console));
+        if (n > best) best = n, dom = d;
+    }
+    char b[128];
+    snprintf(b, sizeof b, "L3 domain %llx holds %d console cores, console cores on physical cores %llx", (unsigned long long)dom, best, (unsigned long long)console_phys);
+    *why = b;
+    const uint64_t cpu0 = phys_core_of(0);
+    uint64_t pick = 0, fallback = 0;
+    for (int p = 0; p < 64; ++p) {
+        if (!(dom >> p & 1)) continue;
+        const uint64_t core = phys_core_of(p);
+        if ((core & console_phys) || (core & ~dom) || (core & ~static_cast<uint64_t>(proc))) continue;
+        if (!(core >> p & 1) || low_bit(core) != p) continue;       // each core once, from its first processor
+        if (core & cpu0) fallback = core;
+        else if (!pick) pick = core;
+    }
+    return pick ? pick : fallback;
 }
 
 void place(const ThreadRecord& r, const std::string& how, const SchedInfo& si) {
@@ -69,7 +127,18 @@ void place(const ThreadRecord& r, const std::string& how, const SchedInfo& si) {
     uint64_t aff = si.pool;
     int ideal = -1;
     bool dedicated = false;
-    if (how == "core5" || how == "apart") {
+    if (how == "auto") {
+        std::string why;
+        const uint64_t core = pick_auto(si, &why);
+        if (!core) {
+            NXLOG_I("sched", "render_place = auto: no free physical core for %s (%s): left to Windows (ideal processor %d)", r.name.c_str(), why.c_str(), before);
+            CloseHandle(h);
+            return;
+        }
+        aff = core;
+        ideal = low_bit(core);
+        NXLOG_I("sched", "render_place = auto: %s", why.c_str());
+    } else if (how == "core5" || how == "apart") {
         const int last = si.cores >= 6 ? 5 : si.cores - 1;
         ideal = low_bit(si.host_masks[last]);
         if (how == "apart") {
@@ -135,7 +204,7 @@ void placer(std::string how, bool log) {
 }  // namespace
 
 void install_host_placement() {
-    std::string how = config_get_str("sched", "render_place", "off");
+    std::string how = config_get_str("sched", "render_place", "auto");
     for (char& ch : how) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     const bool log = config_get_bool("sched", "place_log", false);
     if (how == "off" && !log) return;
