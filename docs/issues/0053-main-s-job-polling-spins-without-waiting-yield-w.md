@@ -2,7 +2,7 @@
 id: 0053
 title: main's job polling spins without waiting: yield when it finds nothing (0047 item 6, 4-core)
 type: feature
-status: fix-ready
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -156,3 +156,17 @@ against 116.0 / 99.7, 0.002 missed events a frame. Leg 3 (job_wait=2): off 100 %
   opt-in CPU-time saver; a 4-core fps gain is not there. Not tried: keeping the polling for the first ~100 us before sleeping (a spin-then-sleep),
   which might remove the hand-over latency; a new issue if wanted.
 - 2026-12-15 10:17: status in-progress -> fix-ready
+- 2026-12-15 (main session): review round 1 (medium), four important findings; not merged. Next leg fixes them (Sonnet; the findings
+  are the brief), then review round 2:
+  1. main_spin.cpp:263 wrap_unlock counts every UnlockMutex returning into main+0x9b1000..0x9b6200 as an event, including the job
+     mutex each polling pass of main+0x9b1ba0 takes to test its job: a second polling thread wakes main after every pass (quiet reset,
+     saving lost). Count only unlocks after a post / take / job end (their lr), not the wait loop's own test.
+  2. framerate.cpp:89 limiter_poll reads elapsed time from v8 at both limiter call sites; v8 is documented only before the call at
+     main+0x97972c. Verify v8 at the 0x9797b0 site in the lifted code, or poll only for lr 0x97972c (else up to ~33 ms oversleep).
+  3. main_spin.cpp:294 mode 2 / caller_slot read [x29+8] as the return into 0x9b1ba0's caller for all three yield sites (0x9b1cd4,
+     0x9b1d48, 0x9b1fac) on every thread: check all three lie in 0x9b1ba0 with x29 as its frame record, or decide by lr alone.
+  4. main_spin.cpp:370 at fps <= 60 limiter_wait does nothing: limiter_poll is reached only via host_vsync_period_ns2, which
+     arm_frame_rate_ns2 registers only for fps > 60. Register the period hook from main_spin when limiter_wait/main_probe is on and the
+     frame-rate feature is not armed, or log + document that it needs fps > 60 (key docs and Verify steps say 60 today).
+  Also file as NEW: spin-then-sleep (poll ~100 us before sleeping) for the ff000 / 4-core hand-over loss (Guards leg 3).
+- 2026-12-15 10:21: status fix-ready -> in-progress
