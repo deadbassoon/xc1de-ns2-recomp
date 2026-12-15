@@ -2,7 +2,7 @@
 id: 0039
 title: Grass distance x8
 type: feature
-status: reopened
+status: resolved
 severity: S4
 area: gfx
 found_in: dev@ec43153
@@ -70,3 +70,5 @@ None (grass_probe pre-exists).
   dense ring is no farther than at console (issue 0037 reopened). Blocked on 0037: with the ring fixed, x4 may be enough and
   6x / 8x are re-measured afterwards (perf pending a clean run, OBS closed).
 - 2026-12-14 10:29: status verifying -> reopened
+- 2026-12-14 evening (user, dev @ 477f590): frames more stable at 8x this time; the ring extends at x4/x8 (0037). x8 stays an option for strong machines (the user's wish), even though x8 does not reach the horizon (the dense ring is capped at 1.5x by the grass cell pool, 0037). Resolved.
+- 2026-12-14 21:58: status reopened -> resolved
