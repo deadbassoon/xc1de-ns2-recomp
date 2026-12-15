@@ -533,7 +533,9 @@ void apply_frame_cap(const Settings& s) {
         const bool floor_on = s.display.vsync && hz > 0 && (pm == gfx::PresentMode::Fifo || pm == gfx::PresentMode::FifoRelaxed) && config_get_bool("latency", "refresh_floor", true);
         st.limiter.set_min_interval_ms(floor_on ? 1000.0 / static_cast<double>(hz) : 0.0);
     }
-    extras::lowlat_note_cap(cap);     // Reflex / Anti-Lag pace to the same cap (remembered for a renderer that is created later)
+    // Reflex / Anti-Lag pace to the same cap (remembered for a renderer that is created later); Reflex also takes the floor, because the limiter
+    // does not wait while Reflex paces the frames (paces_frames)
+    extras::lowlat_note_cap(cap, st.limiter.min_interval_ms());
 }
 
 // ---- hooks ----------------------------------------------------------------------------------------------------------------------------

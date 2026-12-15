@@ -8,6 +8,8 @@
 
 #include "../src/kernel/host_place_pick.h"
 
+#pragma comment(lib, "advapi32.lib")   // the security descriptor calls of registry_unopenable_name_counts_as_held
+
 NXTEST_GROUP(kernel_render_place)
 
 namespace {
@@ -143,4 +145,35 @@ NXTEST(registry_between_processes) {
     CHECK_EQ(b.others() & m, 1ull << 62);
     CHECK_EQ(b.hold(1ull << 63), 1ull << 63);
     CHECK_EQ(a.others() & m, 1ull << 63);
+}
+
+// Review 2, finding 2: a mutex this process may not open (an elevated nxrt process's) is a held processor, not a free one.
+NXTEST(registry_unopenable_name_counts_as_held) {
+    const int p = 61;
+    char name[48];
+    nxrt::kernel::cpu_registry_name(p, name, sizeof name);
+    CpuRegistry r;
+    if (r.others() >> p & 1) {
+        nxtest::skip("processor 61 is held by another nxrt process");
+        return;
+    }
+    CHECK(!nxrt::kernel::nxrt_mutex_held(name));
+    ACL acl;                                              // an empty DACL: nobody may open the object
+    REQUIRE(InitializeAcl(&acl, sizeof acl, ACL_REVISION));
+    SECURITY_DESCRIPTOR sd;
+    REQUIRE(InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION));
+    REQUIRE(SetSecurityDescriptorDacl(&sd, TRUE, &acl, FALSE));
+    SECURITY_ATTRIBUTES sa = {sizeof sa, &sd, FALSE};
+    HANDLE m = CreateMutexA(&sa, FALSE, name);
+    REQUIRE(m != nullptr);
+    HANDLE o = OpenMutexA(SYNCHRONIZE, FALSE, name);
+    const DWORD err = o ? 0 : GetLastError();
+    if (o) CloseHandle(o);
+    std::printf("    OpenMutexA on the locked name: %s, error %lu\n", o ? "opened" : "refused", static_cast<unsigned long>(err));
+    CHECK_EQ(err, static_cast<DWORD>(ERROR_ACCESS_DENIED));
+    CHECK(nxrt::kernel::nxrt_mutex_held(name));
+    CHECK_EQ(r.others() >> p & 1, 1ull);
+    CHECK_EQ(r.hold(1ull << p), 0ull);
+    CloseHandle(m);
+    CHECK_EQ(r.others() >> p & 1, 0ull);
 }
