@@ -287,3 +287,51 @@ NXTEST(min_interval_floor_after_late_frame) {
     CHECK_MSG(shortest[1] >= refresh_ms - 0.05, "an interval after the late frame was shorter than the refresh period with the floor on");
     CHECK_MSG(shortest[0] < refresh_ms - 0.2, "without the floor the late frame was not followed by a short interval: the test does not exercise the carry");
 }
+
+// Issue 0055, review 1: the floor must not turn wake-up lateness into a slower schedule. Simulated clock: a 120 Hz display, the vsync cap
+// (0.05 % under it: 4.2 us over the floor), every wake-up 0-60 us late and every 50th 0.5 ms late. The mean interval stays the period.
+// (A floor counted from the actual start loses the lateness of every frame: mean 119.5 fps, a refresh without a frame every 250 frames.)
+NXTEST(floor_keeps_mean_rate_under_jittered_wakeups) {
+    const double hz = 120.0, period = 1e9 / (hz * 0.9995), floor_ns = 1e9 / hz;
+    nxrt::FrameSchedule s;
+    uint32_t rng = 12345;
+    double t = 0, first = 0, prev = 0, last = 0, shortest = 1e18, worst_jitter = 0;
+    const int n = 20000;
+    for (int i = 0; i < n; ++i) {
+        const double target = s.next(t, period, floor_ns);
+        rng = rng * 1664525u + 1013904223u;
+        const double jitter = i % 50 == 49 ? 500000.0 : static_cast<double>(rng >> 8) / 16777216.0 * 60000.0;
+        const double start = (target > t ? target : t) + jitter;
+#ifdef NXRT_TEST_FLOOR_FROM_ACTUAL_START      // the rule before the fix, for the "fails before" run of the regression check
+        s.release_ns = start;
+#endif
+        if (i == 0) first = start;
+        else shortest = (std::min)(shortest, start - prev);
+        worst_jitter = (std::max)(worst_jitter, jitter);
+        prev = last = start;
+        t = start + 0.5 * period;       // the frame's work: always done before the next scheduled start
+    }
+    const double mean = (last - first) / (n - 1);
+    std::printf("    mean interval %.5f ms (period %.5f, refresh %.5f): %.3f fps; shortest %.4f ms\n", ns_to_ms(mean), ns_to_ms(period), ns_to_ms(floor_ns), 1e9 / mean, ns_to_ms(shortest));
+    CHECK_MSG(std::fabs(mean - period) / period < 0.0002, "wake-up lateness moved the mean interval off the period");
+    CHECK_MSG(shortest >= floor_ns - worst_jitter - 1.0, "an interval was shorter than the floor by more than a wake-up's lateness");
+}
+
+// The same clock with a frame that arrives 4 ms late every 100 frames: the frame after it is released a full floor after that arrival.
+NXTEST(floor_after_late_arrival_simulated) {
+    const double period = 1e9 / 116.0, floor_ns = 1e9 / 120.0;
+    for (int with_floor = 0; with_floor < 2; ++with_floor) {
+        nxrt::FrameSchedule s;
+        double t = 0, prev = 0, shortest = 1e18;
+        for (int i = 0; i < 1000; ++i) {
+            const double target = s.next(t, period, with_floor ? floor_ns : 0.0);
+            const double start = target > t ? target : t;
+            if (i) shortest = (std::min)(shortest, start - prev);
+            prev = start;
+            t = start + (i % 100 == 50 ? period + 4e6 : 0.4 * period);
+        }
+        std::printf("    floor %d: shortest interval %.4f ms\n", with_floor, ns_to_ms(shortest));
+        if (with_floor) CHECK_MSG(shortest >= floor_ns - 1.0, "a late frame was followed by an interval under the floor");
+        else CHECK_MSG(shortest < floor_ns - 200000.0, "without the floor the carry did not shorten an interval: the test does not exercise it");
+    }
+}
