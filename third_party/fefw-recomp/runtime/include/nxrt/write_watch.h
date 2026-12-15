@@ -82,6 +82,7 @@ void import_unpin(uint64_t addr, uint64_t size);
 // [base, base + size) (live) or is about to be released (!live). capture_poll's GetWriteWatch spans stop at these ends (a query cannot
 // cross two reservations); memory outside every such range is taken to be reserved granule by granule.
 void vamm_reservation(uint64_t base, uint64_t size, bool live);
+bool vamm_reservations_exist();   // any announced now (one atomic load)
 
 // Any thread: the operating system is about to write [p, p + n) (a file read into guest memory): armed pages in the range become writable
 // and count as written. Cheap when no region exists.
