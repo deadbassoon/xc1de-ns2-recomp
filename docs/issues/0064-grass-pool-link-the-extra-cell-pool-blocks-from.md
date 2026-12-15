@@ -2,7 +2,7 @@
 id: 0064
 title: Grass pool: link the extra cell-pool blocks from entry hooks on X's constructor and teardown (re-lift)
 type: chore
-status: fix-ready
+status: in-progress
 severity: S3
 area: gfx
 found_in: dev@0bd998f
@@ -308,3 +308,23 @@ Needs a re-lift with the new sites (`xc1de/sites/sites-main.txt`: 71006d8920, 71
   set is lost per title return. (2) A draw call at/over the u16 guard is skipped (handled, nothing written); test in
   `pool_count_guard`. Runs 135408 (test exe, x2.5) PASS / check PASS, 140035 (no-site smoke) PASS.
 - 2026-12-15 14:02: status in-progress -> fix-ready
+- 2026-12-15 (main session): review round 4 (`/code-review medium`, on 9e81503): six findings. The count guard from rounds 2-3 drew
+  three of them. Direction (keep the diff to these; nothing touches a default install except 3, which removes such a touch):
+  1. `grass_draw.cpp` ~538: the guard only exists when the native draw hook is armed (native_grass_draw = 0, no FMA, hash mismatch:
+     no hook), yet `dense_ok` still allows > 1.5x. Export "grass draw hook armed" from grass_draw and make `dense_ok` require it.
+  2. `grass_draw.cpp` ~541: the skip returns handled with L's header/arrays and W as last frame left them, so the GPU draws last
+     frame's offsets into a stream half that has been rewritten. On the skip path write an empty result (L's counts zero, as
+     run_ab's compare knows L's layout; W untouched), not nothing. Unit-test what can be tested.
+  3. `grass_draw.cpp` ~538: the guard (skip + W line) runs on every call, also on a default install (cap 1.5). Apply it only when
+     `xc1de_fx_arena::dense_extended()` (or the dense cap > 1.5) holds, so the default path is exactly as before this branch.
+  4. `fx_arena.cpp` ~512 (repeat of round 2 #2, headroom not measured): after W is created, verify its backing storage
+     (W+0x10 / W+0x18, whichever is base/size; read 0x775bb0) is non-null and covers kStreamSize; if not, `dense_ok` is false and
+     one W line says so. If the allocator at [main+0xbe35d8] exposes its free size, log it once.
+  5. `fx_arena.cpp` ~280 `set_clean`: also require u64 +0x40 == 0 (the other physical link), matching the header
+     `pool_constructed` writes; first confirm in `f_71006a0970` that a fully merged free block has +0x40 == 0 (if the game
+     leaves it stale on purpose, record that and judge it the way the free does).
+  6. `fx_arena.cpp` ~385, kept sets never reclaimed: **not changed, by decision.** Reclaim was removed in round 2 because it can
+     hand out a set still linked into a live list (round 2 #1); the round-3 runs saw every teardown clean (all via 0x67d834). The
+     fallback is 1.5x, the safe side. Only addition: one W line when `dense_ok` turns false because no set is left
+     ("session fallback to 1.5x: N sets kept").
+- 2026-12-15 14:05: status fix-ready -> in-progress
