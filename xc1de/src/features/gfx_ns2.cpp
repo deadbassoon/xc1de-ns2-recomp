@@ -15,6 +15,8 @@
 // 3. [xc1de] grass_distance: the map's own grass distances, scaled as each area loads (entry hooks on the chunk decompressors) and
 //    live when the setting changes (see section 3).
 //
+// 4. The sun-shadow resolve's filter constants under [gfx] shadow_scale 2 / 4 (issue 0046, section 4).
+//
 // D1 / D2 (carried, development only; both need [debug] enabled = 1): XC1DE_GFX_POKE_FILE=<path>, a text file of guest memory
 //    writes re-read every 500 ms (format at section D1), and XC1DE_GFX_FADE_PROBE=1, the instanced draw groups' distance fade.
 #include "features/gfx_ns2.h"
@@ -1936,6 +1938,50 @@ inline void arm_map_distances(uint64_t main_base) {
     grass_watch();   // posts setting changes, and runs the probe
     NXLOG_I("xc1de", "graphics: grass: x%.2g (applied as each area loads%s; needs the entry hooks main+0x982c40/0x982de0 in sites-main.txt)",
             static_cast<double>(want), live ? " and live on a change, by the map's own update" : "");
+}
+
+// ---- 4. Shadow resolve constants at shadow_scale 2 / 4 ----------------------------------------------------------------------------
+// Issue 0046. The deferred sun-shadow resolve (one full-screen draw a frame into the RGBA8 shadow mask) filters the three cascade maps
+// (fp_t_tcb_A / C / E) and the character map (fp_t_tcb_10) with numbers in its uniform block fp_c3 that the game computed for the
+// console's map sizes (1024 / 2048), not with textureSize: per map four taps half a texel apart ([row].xy = uv offset, .z = depth bias),
+// in the gather variant the map size for the bilinear weights `fract(uv * size - 0.498)`, and half a texel of translation inside each
+// light matrix (the resolve's matrix is the casters' matrix + exactly 0.5 console texel in u and v, measured). With the maps rendered 2x
+// or 4x larger those numbers no longer describe a texel: each tap's gather returns four fine texels under weights that ramp over a console
+// texel, and the taps sit 2 / 4 fine texels apart, so the penumbra was four hard copies of the shadow half a console texel apart (five
+// grey levels) instead of a filter. The runtime makes the listed shaders scale the listed floats, as they load them, by the scale of the map
+// bound to each sampler (nxrt/gfx_tuning.h TexScaleRule; the scale comes with the draw's support buffer, the block stays the game's): the
+// console's filter on the finer grid. At scale 1 every value is the game's.
+// Rows are vec4 indices of fp_c3 (the fragment stage's NVN uniform block 0; float index = 4 * row + component), read from the translated
+// shaders with spirv-cross:
+//   a299a459f92d0361  A, C, E and 10 by textureGather (manual bilinear PCF): matrices, taps and sizes
+//   3bfd76e981a8a250  A, C, E by sampler2DShadow (hardware PCF: no sizes), 10 by textureGather
+//   477de85c14a28f96  A, C, E by sampler2DShadow
+//   d1e33c5fce50011a  A, C, E by sampler2DShadow (its fp_t_tcb_10 is a plain texture with another layout: not a shadow map tap)
+// The forward shaders that sample the cascades with a compare sampler are not listed (their constants are not read yet).
+#define XC1_SHADOW_MAP(hash, name, mat_row, tap_row) \
+    {hash, name, 0, nxrt::gfx::TexScaleRule::HalfTexel, (mat_row) * 4, 1}, {hash, name, 0, nxrt::gfx::TexScaleRule::Div, (tap_row) * 4, 4}
+#define XC1_SHADOW_CASCADES(hash) \
+    XC1_SHADOW_MAP(hash, "fp_t_tcb_A", 7, 16), XC1_SHADOW_MAP(hash, "fp_t_tcb_C", 11, 20), XC1_SHADOW_MAP(hash, "fp_t_tcb_E", 15, 24)
+constexpr nxrt::gfx::TexScaleRule kShadowResolveRules[] = {
+    XC1_SHADOW_CASCADES(0xa299a459f92d0361ull),
+    XC1_SHADOW_MAP(0xa299a459f92d0361ull, "fp_t_tcb_10", 40, 41),
+    {0xa299a459f92d0361ull, "fp_t_tcb_10", 0, nxrt::gfx::TexScaleRule::Mul, 34 * 4, 1},      // [34].xy
+    {0xa299a459f92d0361ull, "fp_t_tcb_A", 0, nxrt::gfx::TexScaleRule::Mul, 34 * 4 + 2, 1},   // [34].zw
+    {0xa299a459f92d0361ull, "fp_t_tcb_C", 0, nxrt::gfx::TexScaleRule::Mul, 35 * 4, 1},       // [35].xy
+    {0xa299a459f92d0361ull, "fp_t_tcb_E", 0, nxrt::gfx::TexScaleRule::Mul, 35 * 4 + 2, 1},   // [35].zw
+    XC1_SHADOW_CASCADES(0x3bfd76e981a8a250ull),
+    XC1_SHADOW_MAP(0x3bfd76e981a8a250ull, "fp_t_tcb_10", 40, 41),
+    {0x3bfd76e981a8a250ull, "fp_t_tcb_10", 0, nxrt::gfx::TexScaleRule::Mul, 34 * 4, 1},      // [34].xy
+    XC1_SHADOW_CASCADES(0x477de85c14a28f96ull),
+    XC1_SHADOW_CASCADES(0xd1e33c5fce50011aull),
+};
+#undef XC1_SHADOW_CASCADES
+#undef XC1_SHADOW_MAP
+
+// Section 4's rules, before the NVN back end starts (main(), ahead of install_backend and the shader prepare): every module and program
+// layout the prepare or the prewarm makes must already see them.
+void register_shader_rules() {
+    nxrt::gfx::set_tex_scale_rules(kShadowResolveRules, std::size(kShadowResolveRules));
 }
 
 // Called from main() once the modules are mapped: the lib_nx.ini overrides must be in place before the guest first mounts the RomFS.

@@ -23,6 +23,7 @@
 #include "nxrt/diag.h"
 #include "nxrt/ftrace.h"
 #include "nxrt/gauge.h"
+#include "nxrt/gfx_tuning.h"
 #include "nxrt/log.h"
 #include "nvn_enums.h"
 #include "nvn_format.h"
@@ -289,6 +290,34 @@ bool early_fragment_tests_patched(const std::string& fs_hash) {
     return g_early_ft_hashes.find(fs_hash) != g_early_ft_hashes.end();
 }
 
+// nxrt/gfx_tuning.h TexScaleRule: the game's rules for the shader with this hash, as spirv_tex_scale_floats takes them (the block's name
+// in a translated fragment shader is fp_c<NVN index + 3>). Empty for nearly every shader.
+struct TexScaleSpv {
+    std::vector<std::string> blocks;
+    std::vector<SpvTexScaleRule> rules;
+};
+static bool tex_scale_listed(const char* hash) {
+    size_t n = 0;
+    const nxrt::gfx::TexScaleRule* r = nxrt::gfx::tex_scale_rules(&n);
+    if (!n || !hash) return false;
+    const uint64_t h = std::strtoull(hash, nullptr, 16);
+    for (size_t i = 0; i < n; ++i)
+        if (r[i].fs_hash == h) return true;
+    return false;
+}
+static void tex_scale_rules_for(const char* hash, TexScaleSpv& out) {
+    size_t n = 0;
+    const nxrt::gfx::TexScaleRule* r = nxrt::gfx::tex_scale_rules(&n);
+    if (!n || !hash) return;
+    const uint64_t h = std::strtoull(hash, nullptr, 16);
+    for (size_t i = 0; i < n; ++i)
+        if (r[i].fs_hash == h) out.blocks.push_back("fp_c" + std::to_string(r[i].block + 3));
+    out.blocks.shrink_to_fit();   // the rules below point into the strings
+    size_t k = 0;
+    for (size_t i = 0; i < n; ++i)
+        if (r[i].fs_hash == h) out.rules.push_back({out.blocks[k++].c_str(), r[i].sampler, r[i].first, r[i].rows, static_cast<uint8_t>(r[i].kind)});
+}
+
 // A module for SPIR-V words. The translator declares OpCapability Float64 in every module although no module uses a 64-bit float;
 // devices without shaderFloat64 (Intel iGPUs) reject that, so the capability is dropped when no OpTypeFloat 64 exists.
 static VkShaderModule create_module(const std::vector<uint32_t>& words, const char* what) {
@@ -360,6 +389,19 @@ static VkShaderModule create_module(const std::vector<uint32_t>& words, const ch
         static std::atomic<int> logged{0};
         if (logged.fetch_add(1) < 20)
             NXLOG_I(kTag, "frag_image_atomic_scale: patched fs %s to raw gl_FragCoord.xy", what ? what : "?");
+    }
+    // Filter constants tied to the size of a texture the back end renders larger ([gfx] shadow_scale, issue 0046): the listed fragment
+    // shaders scale them by the bound texture's scale from the support buffer (every variant of the shader comes through here).
+    std::vector<uint32_t> with_tex_scale;
+    if (TexScaleSpv ts; tex_scale_rules_for(what, ts), !ts.rules.empty()) {
+        uint32_t sites = 0;
+        if (spirv_tex_scale_floats(*code, ts.rules.data(), ts.rules.size(), with_tex_scale, &sites)) {
+            code = &with_tex_scale;
+            static std::atomic<int> logged{0};
+            if (logged.fetch_add(1) < 20) NXLOG_I(kTag, "tex_scale_floats: patched fs %s: %u loads of %zu rules follow their texture's scale", what, sites, ts.rules.size());
+        } else {
+            NXLOG_W(kTag, "tex_scale_floats: fs %s is listed (nxrt/gfx_tuning.h TexScaleRule) but its module could not be rewritten: its filter constants stay the game's", what);
+        }
     }
     static const bool init_outputs = config_get_bool("nvn", "init_outputs", true);
     std::vector<uint32_t> initialised;
@@ -688,7 +730,9 @@ const ProgLayout* prog_layout(const ShaderInfo* const stages[6]) {
         if (!s) continue;
         for (size_t i = 0; i < s->refl.bindings.size(); ++i) {
             const DescriptorBinding& b = s->refl.bindings[i];
-            if (!b.used || (b.set > 3 && b.set != kPoolSet)) continue;
+            // spirv_tex_scale_floats makes a listed fragment shader read the support buffer its translation only declares
+            const bool forced = !b.used && st == 1 && b.nvn.source == NvnSource::SupportBuffer && tex_scale_listed(s->hash.c_str());
+            if ((!b.used && !forced) || (b.set > 3 && b.set != kPoolSet)) continue;
             pl.uses_support_buffer |= (b.nvn.source == NvnSource::SupportBuffer);
             const auto k = std::make_pair(b.set, b.binding);
             auto f = index.find(k);
