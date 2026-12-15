@@ -78,6 +78,25 @@ Not a visible defect: a design simplification. The 0057 review findings (its His
    physical predecessor (+0x40) and its free successor (+0x38) into it, zeroing the absorbed header: the lowest header survives, so
    X0+0x2000 of full size and free means all of X0's pool is back.
 
+6. [read in code, the install's lift and main_ns2.bin, re-brief leg] W's storage and the GPU heap: fn 0x775bb0 (x0 = W, w1 = size)
+   writes [W] = size, [W+4] = size / 2 and has fn 0x75b6f0 allocate into the buffer object at W+0x18: above 1 KiB from the game's heap
+   fn 0x9bc9a0 with the heap id u32 main+0xc10130 (kind 7) for sizes under u32 main+0xbf752c (0x4000), else u32 main+0xc1012c (kind
+   6); fn 0x770bd0 turns it into a GPU address as ptr - pool base + nvnMemoryPoolGetBufferAddress of the allocator object's kind-6 pool
+   (+0x5c88, base +0x5ca0). That pool is made (main+0x76f270..0x76f2ac, fn 0x75ab80, flags 0x24) from fn 0x9bd130 / 0x9bd190 of the
+   same heap id (its base and size), so it covers the heap whatever its size. The heaps are made once by fn 0x75b2a0 (x0 = a config
+   of u32 sizes on the stack of fn 0x75f2d0, one direct call main+0x75f374): a parent of their sum + 0x20000, then each child; the
+   one of u32 [x0+8] = 0x7200000 (114 MiB, the immediate `mov x9, #0x7200000` at main+0x75f358) gets its id stored at main+0xc1012c
+   (main+0x75b468). [x0+12] = 0xa00000 is kind 7's. A heap's record: manager M = [[main+0xbe6af0]], record M + (id - 1) * 0x560, size
+   at +0x40, base at +0xb0. W is made per ctx (fn 0x6dd980 from main+0x67c3c4) and freed with it (fn 0x6dda00 from the ctx teardown
+   fn 0x67c570). The heap's peak use is not read: its allocator keeps its counts behind a vtable (record +0x30), not traced; the
+   survey 0066 owns it. The extra 40 MiB keep the game's own headroom whatever its peak is.
+7. [read in code, round 4, kept for a list split later] The draw's list L (x1 of fn 0x6aa520): u16 [L+0x20] is the group's instance
+   count; the grid's update fn 0x69f7c0 zeroes it through fn 0x69fa40 each update, and every reader checks it first and passes over a
+   group with 0: the frame builder fn 0x6a00c0 (ldrh at main+0x6a0198), the draw itself (main+0x6aa554: returns at once), both submit
+   paths fn 0x6a0580 (main+0x6a065c) and fn 0x6a0720 (main+0x6a07dc). W: a frame writes at [W+0x18] + u32 [W+0x10] (its half) + u32
+   [W+8] (fn 0x775c50); fn 0x75b6f0's buffer object at W+0x18 (u64 storage, u32 [W+0x20] kind 6/7, 5 = empty: fn 0x75bc60's free
+   then only clears it), the GPU address at [W+0x28]. The u16 count: 0x6a88c8 / 0x6aa620.
+
 ## Root cause
 0057's design could see X only at the effect renderer's frame begin (the draw thunk main+0x653c10, the one hook it had), so X's
 construction, rebuild and teardown were guessed from its free list and arena layout, and the dense cap was decided at the area's
@@ -87,6 +106,39 @@ before the X it meets was linked. X's constructor f_71006d8920 and teardown f_71
 only (Evidence 1), so only an entry hook site in the lifted code (a re-lift) can see them.
 
 ## Fix
+Done (xc1de/src/features/fx_arena.cpp rules 6-8, fx_arena_rules.h `PoolBook` / `Reserve` / `reserve_fits` / `dense_ok`; leg of the
+re-brief from 080dc7a, commit dd3ada8):
+- **Setting `[memory] grass_extra_mb`** (keys.tsv / key-docs.tsv; a setting, not a debug key). Default 0: nothing reserved, no hook
+  registered, no log line (a default install is dev's; with `grass_dense_max` > 1.5 one I line says the ring stays at 1.5x and why).
+  Above 0 it is a budget: the dense ring needs 54 MiB (`kNeed`: 2 block sets x 7 MiB + the GPU heap 40 MiB larger); a smaller value,
+  a kernel region that would keep < 1 GiB after the sets, a code word not as expected or a function not lifted: nothing reserved, one
+  W line. Replaces the branch's `[xc1de] grass_pool` key (removed).
+- **Reserved all at once as the game makes its heaps** (`heap_hook`, entry hook site `710075b2a0` on the heaps' creator fn 0x75b2a0,
+  one direct caller main+0x75f374): the sets first (one `alloc_kernel` of 2 x 7 MiB), then u32 [x0+8], the GPU heap for large buffers,
+  0x7200000 -> +40 MiB, then the lifted creator, then the heap's size read back from its record (fn 0x9bd190's lookup: id u32
+  main+0xc1012c, manager [[main+0xbe6af0]], record + 0x40). Only with both: the sets enter `PoolBook::reserve`, kStreamSize
+  (0x1800000) is written to main+0xbf60d8 for W, one I line with the total. Sets refused: heap and stream untouched. Heap not larger:
+  stream untouched, the sets unused (bump allocator, no free), W line. An exe without the site reserves nothing (the ring 1.5x).
+- **Stream storage: option (b), the game's heap made larger where it is created** (Evidence 6). (a) was not taken: W's storage must lie
+  in an NVN memory pool (fn 0x770bd0 turns it into a GPU address from the kind-6/7 pool's base), so our own storage would need a pool
+  of its own plus hooks on W's creation and teardown (W is made per ctx, 0x6dd980 / 0x6dda00). (b) is one hook at boot, and the NVN
+  pool over that heap is made from the heap's own base and size (main+0x76f270..0x76f2ac), so it follows. Heap extra = 2 renderers'
+  larger stream (18 MiB each) + 4 MiB: the game keeps all of its own headroom. `stream_check` keeps only the [W+4] room check.
+- **Sets: 2, reserved up front** (`rules::kPoolSets`): the most X alive at once in every run was 1 (each area change tears X down
+  ~150 ms before the next is constructed: runs 124510, 133817, 135408), + 1. No sets made on demand.
+- **Count guard removed** (grass_draw.cpp / .h back to dev; `list_count_high`, `count_draws`, `draw_nothing`, `armed()`,
+  `kListCountGuard` and their tests gone). The u16 count stays unguarded: the cap 2.5 is a debug key, "measured in Colony 9 only (36k
+  of 65535 per call at x2.5)" (gfx_ns2.cpp kGrassDenseMax, key-docs); 0056's brief carries the full-grass precondition (filed on dev).
+- **Kept from rounds 1-4**: the hooks and the teardown order (clean judged before `g_dtor`, released after), whole-X clean (X0's pool
+  + each block, +0x40 == 0 too), kept sets never reclaimed with the one fallback W line, the cap 2.5, `bare` erase at construct. The
+  hooks do nothing until everything is reserved.
+- Rule 8 = `rules::dense_ok(reserved, stream ours, PoolBook)`: reserved, the constructor hook has run, every X alive holds a set.
+  gfx_ns2.cpp `grass_dense_cap()` reads the key once and the answer live (no longer frozen at its first call), the watcher re-applies
+  the ring on each `dense_epoch()` change.
+- `xc1de/sites/sites-main.txt`: `entryhook 710075b2a0` added beside 71006d8920 / 71006d9470. Test exe `F:\Games\XB\work\measure\
+  grass-pool\build.py` patches c_001d.cpp too.
+
+Rounds 1-4 (superseded by the re-brief where they differ; the count guard and the on-demand sets are gone):
 Done (xc1de/src/features/fx_arena.cpp rules 6-8, fx_arena_rules.h `PoolBook` / `dense_ok`; written from feature/grass-pool @c83c5b2,
 not merged):
 - `xc1de/sites/sites-main.txt`: `entryhook 71006d8920` (constructor) and `entryhook 71006d9470` (teardown).
@@ -160,6 +212,26 @@ Open questions, answered in the main session (2026-12-15):
   1.5x, which is the pre-0057 behaviour.
 
 ## Regression check
+- **Re-brief leg (@ dd3ada8; the run labels `386bf2d, dirty`: the DLL was built from that tree before the commit):**
+  - Unit: `xc1de_fx_arena_rules_test` OK (0 failed): `pool_reserve_all_or_nothing` (no base -> no set, a budget short of 54 MiB /
+    0 / negative / a kernel region short of the headroom -> no reservation), `pool_cap_gate` (nothing reserved, the stream not ours,
+    no hook -> 1.5x), the lifecycle tests on reserved sets, `pool_kept_stays_kept` extended to every set kept -> 1.5x. Before: they
+    do not compile at 080dc7a (no `PoolBook::reserve`, `Reserve`, `reserve_fits`).
+  - Game, before: dev DLL run `F:\Games\XB\work\sandbox\grass-pool-hooks\runs\20261215-124125` -> check FAIL (no `reserved`
+    line, no set appended, radius 75).
+  - Game, after: pool_grass.tt, test exe (sites 71006aa520, 71006d8920, 71006d9470, 710075b2a0), x2.5:
+    `...\runs\20261215-142552` agent-run PASS (37630 frames, 0 errors, hitch window 115.8 fps, 1% low 89.0), check PASS: `reserved 54
+    MiB: 2 cell pool block sets ... and the GPU heap 114 -> 154 MiB for the 24576 KiB instance stream` at 7.5 s (before any X),
+    radius 125 in all 100 judged lines, pool empty 0 samples, least free 7641 KiB of 10752, stream max 1979 KiB of 12288 (36196
+    instances); both area changes: X torn down from main+0x67d834 clean, the set free and taken by the next X; no W line of the pool.
+    Settings (summary.json, off their defaults; ini tests/ini/reference.ini): memory.grass_extra_mb=64, xc1de.fps=120,
+    xc1de.grass_distance=4, xc1de.grass_probe=1, xc1de.grass_dense_max=2.5 (-Set), debug.enabled=1.
+  - **Pending (game runs held by the main session while the user plays):** (1) no-site smoke, the install's exe, default settings:
+    `agent-run.ps1 -Seconds 60` (expect PASS, no `grass pool` line, error count as dev); (2) test exe, `-DebugMode -Set
+    memory.grass_extra_mb=0,xc1de.grass_distance=4,xc1de.grass_dense_max=2.5,xc1de.grass_probe=1 -Seconds 120` on film-0027 (expect
+    the one I line `grass_extra_mb = 0: nothing reserved, so ... holds the dense grass ring at 1.5x`, radius 75, no hook line).
+- check.ps1 ok (@ dd3ada8).
+- Rounds 1-4 (earlier code, kept for the record):
 - Unit: `xc1de_fx_arena_rules_test` (`cmake --build build/rt --target xc1de_fx_arena_rules_test`), eight new `pool_*` scenarios, one
   per failure case of 0057's review rounds: no hook -> no cap; a set free exactly at teardown and reused by the next X at once (no
   retire delay); two X alive; an unclean set kept for good; sets exhausted / no memory -> cap falls back while that X lives; a list not
@@ -205,19 +277,19 @@ Open questions, answered in the main session (2026-12-15):
 - `[xc1de] grass_dense_max` (debug key, kDebugKeys): the ring past 1.5x until 0056 makes it a setting. Documented in keys.tsv /
   key-docs.tsv; 0056 replaces it.
 - Log lines of the hooks (`grass pool: X ... constructed` / `torn down`, first 40): state changes, kept (I/W level, rate-limited).
-- The count guard's W line (`a grass list drawn holds N instances ...`, once): a safety fallback, kept.
-- Test-only: `F:\Games\XB\work\measure\grass-pool\` (the patched exe, not in the repo); obsolete after the re-lift.
+- The reservation's lines (install I line with the need, `reserved N MiB` I line, a W line for each way nothing is reserved): kept.
+- Removed this leg: the count guard's W line and `[xc1de] grass_pool` (replaced by the setting `[memory] grass_extra_mb`).
+- Test-only: `F:\Games\XB\work\measure\grass-pool\` (the patched exe with the four sites, not in the repo); obsolete after the re-lift.
 
 ## Verify steps
-Needs a re-lift with the new sites (`xc1de/sites/sites-main.txt`: 71006d8920, 71006d9470; with 0060's 71006aa520). Debug mode on,
-`[xc1de] grass_distance = 4`, `grass_dense_max = 3`:
-1. Load Colony 9 outskirts: the log has `grass pool: X ... constructed: the block set ... appended` and `dense ring cap 3x`; the
-   tall grass reaches visibly farther than at `grass_dense_max = 1.5`, without holes while walking and turning.
-2. Go to the title screen and load again (an area change): `torn down: its block set ... is free again`, then `constructed` again;
-   no `kept out for good`, no crash; the ring is as far as before.
-3. Before the re-lift (today's exe): nothing changes, the ring stays at 1.5x.
-4. Without `grass_dense_max` (or at 1.5): the log says `grass_dense_max = 1.5: the game's 3584 KiB cell pool and 6144 KiB instance
-   stream`; grass as before.
+Needs a re-lift with the new sites (`xc1de/sites/sites-main.txt`: 710075b2a0, 71006d8920, 71006d9470; with 0060's 71006aa520).
+Debug mode on, `[xc1de] grass_distance = 4`, `grass_dense_max = 2.5`, `[memory] grass_extra_mb = 64`:
+1. Start the game: the log has `grass pool: reserved 54 MiB ... the GPU heap 114 -> 154 MiB` before the title screen.
+2. Load Colony 9 outskirts: `X ... constructed: the block set ... appended` and `dense ring cap 2.5x`; the tall grass reaches
+   visibly farther than with `grass_dense_max = 1.5`, without holes while walking and turning.
+3. Title screen and load again: `torn down ... free again`, then `constructed` again; no `kept out for good`, no crash.
+4. `grass_extra_mb = 0` (the default) with `grass_dense_max = 2.5`: one line `nothing reserved, so ... holds the dense grass ring at
+   1.5x`; grass as before. Without debug mode / both keys at default: no `grass pool` line at all.
 
 ## History
 - 2026-12-15 09:01: new
@@ -372,3 +444,8 @@ Needs a re-lift with the new sites (`xc1de/sites/sites-main.txt`: 71006d8920, 71
   the setting on, a no-site smoke with the install's exe and default settings (nothing reserved, no new log lines beyond the
   setting dump), and one test-exe run with the setting at 0 and grass_dense_max 2.5 (ring stays 1.5x, one line says why).
 - 2026-12-15 14:14: status in-progress -> in-progress
+- 2026-12-15 (xc1de-feature, Opus, re-brief leg @ dd3ada8): `[memory] grass_extra_mb` (budget; 54 MiB needed) reserves at the GPU
+  heaps' creation (new entry hook 710075b2a0): 2 pool sets from the kernel region, the GPU heap 114 -> 154 MiB (option b: the NVN
+  pool over that heap follows its size; option a would need an NVN pool of our own), then the 24 MiB stream size; all or nothing.
+  Count guard removed (grass_draw back to dev), `grass_pool` key removed, round-4 L/W facts in Evidence 7. Run 142552 PASS / check
+  PASS; unit OK; check.ps1 ok. Two runs pending (held by the main session): the no-site default smoke and the setting-0 run.
