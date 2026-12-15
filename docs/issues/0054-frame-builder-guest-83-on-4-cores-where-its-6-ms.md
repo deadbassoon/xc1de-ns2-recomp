@@ -209,11 +209,9 @@ Survey done (Evidence). Proposed follow-ups, none started; no code was changed h
   p99 of (a) render job end -> next render job start, (b) how much of (a) main spent inside the limiter, (c) render job start
   relative to the limiter's exit. It answers whether the 0.8-1.1 ms (and 0055's +1 ms) is the game's limiter, main's simulation or
   the job hand-over.
-- **Probe B** (only if item 2 is taken up): debug key `[sched] place_hist = <seconds>` in `RT/src/kernel/host_place.cpp`: every 2 ms
-  read `GetCurrentProcessorNumber` is not possible from outside, so sample each registered thread's last processor
-  (`NtQueryInformationThread` / `QueryThreadCycleTime` per processor is not available either): simplest is one
-  `GetCurrentProcessorNumberEx` in the HLE path of `nvnCommandBufferBeginRecording` and `nvnQueuePresentTexture`, counted per
-  processor and logged every N seconds: where guest-83 really runs under `affinity = soft`.
+- **Probe B** (only if item 2 is taken up): debug key `[sched] place_hist = <seconds>` in `RT/src/kernel/host_place.cpp`: one
+  `GetCurrentProcessorNumberEx` on the calling thread in the HLE path of `nvnCommandBufferBeginRecording` and
+  `nvnQueuePresentTexture`, counted per processor and logged every N seconds: where guest-83 really runs under `affinity = soft`.
 - Tooling: `agent-run.ps1 -Controls sec.key=value` (edits the sandbox `controls.ini` after the copy), so a run can lift
   `[display] fps_limit` for an uncapped measurement.
 
