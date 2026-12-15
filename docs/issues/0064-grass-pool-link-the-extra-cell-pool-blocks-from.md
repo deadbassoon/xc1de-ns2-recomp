@@ -2,7 +2,7 @@
 id: 0064
 title: Grass pool: link the extra cell-pool blocks from entry hooks on X's constructor and teardown (re-lift)
 type: chore
-status: fix-ready
+status: in-progress
 severity: S3
 area: gfx
 found_in: dev@0bd998f
@@ -216,3 +216,23 @@ Needs a re-lift with the new sites (`xc1de/sites/sites-main.txt`: 71006d8920, 71
   `F:\Games\XB\work\sandbox\grass-pool-hooks\runs\20261215-131942` agent-run PASS (0 errors, 116 fps), check PASS (set linked, torn down
   free, reused; stream max 1966 KiB, 35950 instances). No-site smoke (install exe, `-DebugMode -Set xc1de.grass_distance=4,xc1de.grass_dense_max=3`): `...\runs\20261215-132856` PASS, 0 errors. Unit test OK, check.ps1 ok.
 - 2026-12-15 13:30: status in-progress -> fix-ready
+- 2026-12-15 (main session): review round 2 (`/code-review medium`, on d2f16a1): four important findings. Two rounds with real bugs:
+  this leg runs on Opus. Main-session direction per finding:
+  1. `fx_arena_rules.h` ~87 `PoolBook::reclaim`: a kept set can be reclaimed while its blocks sit in a live list. The game's free
+     (main+0x6a0a3c..0x6a0a64) appends a late-freed node to [X+0x128] of the dead X; if X2 is built at the same address the node is
+     in X2's live list, and reclaim then memsets and hands the set to X3 (two lists share a block). **Direction: drop reclaim; a
+     kept set stays kept** (round 1 measured no unclean teardown in pool_grass.tt; the cost is a 7 MiB set and a 1.5x fallback, the
+     safe side). Remove `pool_reclaim` test or turn it into "kept stays kept".
+  2. `fx_arena.cpp` ~683 `install_pool`: the stream goes 6 -> 24 MiB on every default install (grass_pool=1) though the cap stays
+     1.5x without debug mode. Find which heap W (fn 0x775bb0) comes from and its headroom; **at least write the larger size only when
+     the configured dense cap is above kGrassDenseConsolePool**, so a default install keeps the console's 6 MiB.
+  3. `gfx_ns2.cpp` ~1136 `kGrassDenseMax` = 2.5, u16 count unguarded (repeat of round 1 #5). The key is debug-only (default 1.5), so
+     this does not reach a default install. If cheap, add a guard where the count is in hand: 0060's native draw (grass_draw.cpp,
+     entry hook 0x6aa520, x4 / x5 = cell lists) sees each list's count; at >= ~60000 log once and drop the cap to 1.5 through the
+     existing dense epoch/watcher. If not cheap, say why here and record "measure Gaur Plain before raising the default" as a
+     requirement in 0056's brief.
+  4. `fx_arena.cpp` ~437: `set_clean()` now runs after the lifted teardown, which contradicts rule 6 and may read headers the
+     teardown changed. Read f_71006d9470 in the lift: if it writes node headers (u16 +2, +0x1c, +0x38) or frees X0 in a way that
+     touches the set, take the clean snapshot before calling `g_dtor` and release after it returns (snapshot before, release after:
+     both round-1 #3 and this hold). Make the rule 6 comment match the code.
+- 2026-12-15 13:33: status fix-ready -> in-progress
