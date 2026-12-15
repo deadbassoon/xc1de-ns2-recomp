@@ -2,7 +2,7 @@
 id: 0060
 title: Dense grass draw fn 0x6aa520: host replacement of its per-instance loop
 type: feature
-status: in-progress
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@477f590
@@ -66,28 +66,87 @@ Test exe for this branch: the install's lift with the one hook line added to `c_
 (`F:\Games\XB\work\measure\grass-draw\build.py` -> `xc1de_boot.exe` there; run with `agent-run.ps1 -Exe`).
 
 ## Root cause
-Not a defect: lifted code cost (0057).
+Not a defect: lifted code cost (0057). Per call (one a frame) the lifted function takes 0.77-1.06 ms for 5100-6900 instances at the
+console's ring and 1.95-2.55 ms for 11200-15300 at x1.5 (measured by the A/B key below): ~150 ns an instance, because every float
+operation goes through the guest register file with the console's NaN rules and sinf / cosf are the guest's own lifted functions.
+A correction to the brief and to step 1's table: of the function's four loops only one runs in Colony 9's grass. Every call has a
+split stream region (bit 2 of u16 [L+0x22]) and **all instances are in list 2 (x5), none in list 1 (x4)**: list 2 is not "the fading
+cells" but every visible cell, and its loop carries the fade state machine (per instance: fade in while the distance to the camera is
+inside the cell's radius, out otherwise; fully faded-in instances of an opaque cell go to the front of their bucket, fading ones to
+the back with their alpha in the tag).
 
 ## Fix
-xc1de-feature: (1) reconcile the cost with 0054 (sampler, Colony 9 field with grass in view, x1 and x1.5). (2) Read fn 0x6aa520's
-lifted code; write a native replacement of the inner loop (entry hook as other features do), same float order where it matters
-(sinf/cosf via the same library calls the lifted code uses, or a measured tolerance). (3) An A/B harness behind a debug key: run
-both on the same input each frame for N frames and compare the output instance stream byte for byte (or within tolerance); 0
-differences over a walk + turn in Colony 9 at x1 and x1.5. (4) Behind `[xc1de] native_grass_draw`, default on only after (3) passes
-and a shot pair matches.
+`xc1de/src/features/grass_draw.{h,cpp}` (new feature module; nothing in gfx_ns2.cpp / fx_arena.cpp touched), installed from `boot.cpp`.
+- An entry hook on main+0x6aa520 replaces the call **whole** when the region is split and list 1 holds no instance: the head (writer
+  aligned, the 0x80-byte header, 16 buckets laid out, L's four arrays compacted), list 2's loop with the fade state machine, and the
+  flag at the end. Any other call (unsplit, instances in list 1, an empty group) runs the lifted function untouched.
+- Same operations in the same order, fused (`fma`) exactly where the game's code has fmadd / fmla / fmls, file compiled with
+  `fp contract(off)`. sin / cos come from a 256-entry table filled on the first call by the guest's own sinf / cosf (the angle is a hash
+  with 256 values), so no tolerance is needed: **bit for bit** for inputs without NaNs (NaN payloads are not reproduced; the grass
+  data has none). It writes no byte the lifted code does not write and has no bounds the lifted code lacks.
+- Armed only if the function's code hashes to the known build (FNV-1a over its 0x2084 bytes), its imports are lifted functions and
+  the processor has FMA. `[xc1de] native_grass_draw` (default 1) turns it off.
+- **Needs `entryhook 71006aa520` in `xc1de/sites/sites-main.txt` (added) and a re-lift of main**: the function is reached by direct
+  calls only. On an exe without the site (today's install) the hook never fires, the log has no `grass draw: first call` line, and
+  the game runs as before. The user gets the gain after Set up re-lifts main (as for 0037's chunk hooks).
+
+Measured (A/B key, both versions timed on the same input, per call = per frame; 4K reference ini, 116 fps, walk_grass.tt):
+| | instances a call | lifted | host | |
+|---|---|---|---|---|
+| x1 (run `20261214-230201`) | 5100-6900 | 0.77-1.06 ms | 0.054-0.074 ms | 14x |
+| x1.5 (run `20261214-225449`) | 11200-15300 | 1.95-2.55 ms | 0.13-0.18 ms | 14x |
+The frame rate does not show it at the 120 cap on this machine (116.0 fps with and without, runs `-231524` / `-232842`: the render
+thread and the cap limit there); it is frame-builder time, which matters on 4 cores (0054) and for a ring past 1.5x (0057: radius 100
+was 5 ms of this function, now ~0.35 ms by the same ratio [derived, not run]).
+
+Open / not done:
+- At x1.5 about 0.6 calls a frame are not the replaced case (5216 of 14418 calls in run `-225449`; 0 at x1) and run lifted. Which case
+  (an empty group, unsplit, or instances in list 1) and what they cost was not measured; if it is a real group, the list-1 / unsplit
+  loops are the same record code and could follow.
+- Gaur Plain and other maps: not run (no fixture). The A/B key is the tool.
 
 ## Regression check
-The A/B compare (fails if the replacement is altered, passes as shipped); before/after ms of the function at x1 and x1.5.
+`tests/tt/grass_draw_0060_check.py <run dir>` on a run of `walk_grass.tt` (fixture film-0027) with `-DebugMode -Set
+xc1de.fps=120,xc1de.grass_draw_ab=1[,xc1de.grass_distance=1.5] -Exe F:\Games\XB\work\measure\grass-draw\xc1de_boot.exe`: PASS = hook
+fired, >= 5000 calls and >= 10 M instances compared, front and back records both seen, 0 calls differ. All runs: reference ini,
+sandbox `F:\Games\XB\work\sandbox\grass-draw-native\runs\<stamp>`, agent-run PASS, `mpfmap/ma0101` loaded, 116 fps.
+- After, x1 (`-Set xc1de.fps=120, xc1de.grass_draw_ab=1`, debug.enabled=1), `20261214-230201`: **PASS**: 9204 calls, 52.0 M
+  instances, 34.6 M front + 1.81 M back records, 0 calls differ.
+- After, x1.5 (the same + `xc1de.grass_distance=1.5`), `20261214-225449`: **PASS**: 9202 calls compared, 114 M instances, 88.7 M
+  front + 2.81 M back records, 0 calls differ.
+- Before: `20261214-222757` (the first version, which replaced only list 1: it compared 8395 calls with 0 instances of its own, the
+  finding above): **FAIL** (nothing of the kind compared); `20261214-232842` (`native_grass_draw=0`, no A/B): **FAIL** (nothing compared).
+- The compare covers everything the function writes: L (0x30 bytes) and its four arrays, the writer, the call's stream region, and
+  every list-2 cell with its instances (the fade values).
+- Shot pair `end.png` of `-231524` (host) and `-232842` (off): mean abs difference 11.9 / 29 % of pixels over 16, inside the difference
+  of two identical runs (13.3 / 33 %: wind and clouds differ from run to run), grass looks the same; the byte compare is the proof.
+- Smoke (install's exe, no hook site, 60 s, reference ini, no -Set): `20261215-024302` PASS, 0 errors, 116.0 fps; the module arms and the
+  hook never fires (lifted code, as today).
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+- `[xc1de] grass_draw_ab` (debug key, promoted: `kDebugKeys`, `config/key-docs.tsv`, MODIFICATIONS.md): the per-call A/B compare and
+  timing, `grass draw ab:` once a second. Kept: it is the regression check and the tool for other maps.
+- `[xc1de] native_grass_draw` (setting, default 1).
+- Outside the repo: `F:\Games\XB\work\measure\grass-draw\` (`build.py`, the test exe with the hook site, 124 MB): delete once the
+  install's exe is re-lifted with the site.
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Re-lift main once (Set up, so the exe gets `entryhook 71006aa520`), install, start the game.
+2. Load a save in Colony 9's grass (e.g. the outskirts towards the shore), walk and turn for a minute: the grass looks and fades in
+   at the ring's edge exactly as before, nothing flickers or goes missing.
+3. In `nxrt.log`: one line `grass draw: first call of main+0x6aa520 through its entry hook`. (Without it the exe has no hook site
+   and nothing changed.)
+4. Optional, F10 HUD in the grass field with grass x1.5: the frame builder's time is ~2 ms lower than with
+   `[xc1de] native_grass_draw = 0`.
 
 ## History
 - 2026-12-14 22:10: new
 - 2026-12-14 (main session): filed from 0057's findings; next: fix (xc1de-feature on Fable, tonight's grant), reconcile with 0054 first.
 - 2026-12-14 22:10: status new -> triaged
 - 2026-12-14 22:10: status triaged -> in-progress; branch  -> feature/grass-draw-native
+- 2026-12-14 (xc1de-feature): step 1 reconciled (cost follows grass in view; 0.06 ms in 0054's town scene, 1-2.3 ms in the field).
+  The function needs a new entry hook site (direct calls only). First version replaced list 1 only: the A/B run showed list 1 is
+  empty and list 2 carries everything; rewritten to replace the split list-2 case whole. A/B: 0 differences at x1 and x1.5, 14x.
+- 2026-12-15 02:55: status in-progress -> fix-ready
