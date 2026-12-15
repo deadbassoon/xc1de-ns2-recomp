@@ -2,7 +2,7 @@
 id: 0046
 title: Shadows flicker and alias (tree shadows, the player's shadow redraws) at some angles
 type: bug
-status: fix-ready
+status: in-progress
 severity: S3
 area: gfx
 found_in: dev@55194a0
@@ -330,3 +330,10 @@ After the fix of part 1 (this branch):
   in this fixture, part 2 not reproduced, still needs the user's checks 1-3. Left: the forward shaders' cascade taps (new issue to
   file), part 2.
 - 2026-12-15 03:00: status in-progress -> fix-ready
+- 2026-12-15 (review round 1 of part 1, two important findings in `RT/src/gfx/nvn/nvn_replay.cpp`): (1) the patched-copy path
+  copies the block from live guest memory (`host_ptr(bind.addr)`) instead of the buffer `resolve_read` returned (`br`: a mirror
+  chunk or snapshot), so with `mirror_capture` serving the block from a device mirror, or the game already rewriting it for the next
+  frame, a scaled draw gets other constants than the unscaled path; (2) `tex_scale_hits` calls `tex_gpu(last_tex)`, which creates the
+  image at scale 1 when none exists yet, so a shadow map first reached through this lookup loses shadow_scale. The follow-up for the
+  forward shaders is issue 0061. Status back to in-progress.
+- 2026-12-15 03:03: status fix-ready -> in-progress
