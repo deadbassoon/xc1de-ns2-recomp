@@ -2,7 +2,7 @@
 id: 0060
 title: Dense grass draw fn 0x6aa520: host replacement of its per-instance loop
 type: feature
-status: fix-ready
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@477f590
@@ -150,3 +150,10 @@ sandbox `F:\Games\XB\work\sandbox\grass-draw-native\runs\<stamp>`, agent-run PAS
   The function needs a new entry hook site (direct calls only). First version replaced list 1 only: the A/B run showed list 1 is
   empty and list 2 carries everything; rewritten to replace the split list-2 case whole. A/B: 0 differences at x1 and x1.5, 14x.
 - 2026-12-15 02:55: status in-progress -> fix-ready
+- 2026-12-15 (review round 1, main session): 3 important findings in `grass_draw.cpp`, status back to in-progress:
+  1. the list-2 loop writes through `front[b]` / `back[b]` of the instance's hashed bucket without checking the head laid that bucket
+     out (A = B = 0: null pointers, slot 0's counters) when an instance's class differs from the caller's counts;
+  2. no bound on the records per bucket (front cursor against back cursor / A + B): extra records overwrite the next bucket or stream;
+  3. `[main+0xc0fd10]` and the axis pointer are dereferenced without a null check (the game reads the first through fn 0x675bb0).
+  Fix each, keep the A/B compare passing, add a unit test of the classify / bound logic if possible.
+- 2026-12-15 02:59: status fix-ready -> in-progress
