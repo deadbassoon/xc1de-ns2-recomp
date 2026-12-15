@@ -45,3 +45,12 @@ NXTEST(pass_log_closers_and_sizes) {
     CHECK_EQ(p.top(0), 0);
     CHECK_EQ(p.top(1u), 1);
 }
+
+// Issue 0058: a barrier is dropped (the pass goes on) only when the open pass has nothing a barrier could order.
+NXTEST(barrier_in_pass_keeps_only_attachment_only_passes) {
+    CHECK_EQ(barrier_in_pass(false, false, false), kRbKept);      // draws wrote their attachments only, none of them samplable in place
+    CHECK_EQ(barrier_in_pass(true, false, false), kRbUnsafe);     // a draw wrote a storage buffer / image or streamed out
+    CHECK_EQ(barrier_in_pass(true, true, true), kRbUnsafe);
+    CHECK_EQ(barrier_in_pass(false, true, false), kRbLayout);     // an attachment of the pass is in a general or feedback-loop layout
+    CHECK_EQ(barrier_in_pass(false, false, true), kRbLayout);     // an earlier pass left such an image without a barrier
+}
