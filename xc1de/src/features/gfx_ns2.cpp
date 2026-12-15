@@ -1950,26 +1950,27 @@ inline void arm_map_distances(uint64_t main_base) {
 // texel, and the taps sit 2 / 4 fine texels apart, so the penumbra was four hard copies of the shadow half a console texel apart (five
 // grey levels) instead of a filter. The runtime rewrites the listed floats per draw by the scale of the map bound to each sampler
 // (nxrt/gfx_tuning.h TexScaleRule): the console's filter on the finer grid. At scale 1 nothing is touched.
-// Rows are vec4 indices of fp_c3 (float index = 4 * row + component), read from the translated shaders with spirv-cross:
+// Rows are vec4 indices of fp_c3 (the fragment stage's NVN uniform block 0; float index = 4 * row + component), read from the translated
+// shaders with spirv-cross:
 //   a299a459f92d0361  A, C, E and 10 by textureGather (manual bilinear PCF): matrices, taps and sizes
 //   3bfd76e981a8a250  A, C, E by sampler2DShadow (hardware PCF: no sizes), 10 by textureGather
 //   477de85c14a28f96  A, C, E by sampler2DShadow
 //   d1e33c5fce50011a  A, C, E by sampler2DShadow (its fp_t_tcb_10 is a plain texture with another layout: not a shadow map tap)
 // The forward shaders that sample the cascades with a compare sampler are not listed (their constants are not read yet).
 #define XC1_SHADOW_MAP(hash, name, mat_row, tap_row) \
-    {hash, name, 3, nxrt::gfx::TexScaleRule::HalfTexel, (mat_row) * 4, 1}, {hash, name, 3, nxrt::gfx::TexScaleRule::Div, (tap_row) * 4, 4}
+    {hash, name, 0, nxrt::gfx::TexScaleRule::HalfTexel, (mat_row) * 4, 1}, {hash, name, 0, nxrt::gfx::TexScaleRule::Div, (tap_row) * 4, 4}
 #define XC1_SHADOW_CASCADES(hash) \
     XC1_SHADOW_MAP(hash, "fp_t_tcb_A", 7, 16), XC1_SHADOW_MAP(hash, "fp_t_tcb_C", 11, 20), XC1_SHADOW_MAP(hash, "fp_t_tcb_E", 15, 24)
 constexpr nxrt::gfx::TexScaleRule kShadowResolveRules[] = {
     XC1_SHADOW_CASCADES(0xa299a459f92d0361ull),
     XC1_SHADOW_MAP(0xa299a459f92d0361ull, "fp_t_tcb_10", 40, 41),
-    {0xa299a459f92d0361ull, "fp_t_tcb_10", 3, nxrt::gfx::TexScaleRule::Mul, 34 * 4, 1},      // [34].xy
-    {0xa299a459f92d0361ull, "fp_t_tcb_A", 3, nxrt::gfx::TexScaleRule::Mul, 34 * 4 + 2, 1},   // [34].zw
-    {0xa299a459f92d0361ull, "fp_t_tcb_C", 3, nxrt::gfx::TexScaleRule::Mul, 35 * 4, 1},       // [35].xy
-    {0xa299a459f92d0361ull, "fp_t_tcb_E", 3, nxrt::gfx::TexScaleRule::Mul, 35 * 4 + 2, 1},   // [35].zw
+    {0xa299a459f92d0361ull, "fp_t_tcb_10", 0, nxrt::gfx::TexScaleRule::Mul, 34 * 4, 1},      // [34].xy
+    {0xa299a459f92d0361ull, "fp_t_tcb_A", 0, nxrt::gfx::TexScaleRule::Mul, 34 * 4 + 2, 1},   // [34].zw
+    {0xa299a459f92d0361ull, "fp_t_tcb_C", 0, nxrt::gfx::TexScaleRule::Mul, 35 * 4, 1},       // [35].xy
+    {0xa299a459f92d0361ull, "fp_t_tcb_E", 0, nxrt::gfx::TexScaleRule::Mul, 35 * 4 + 2, 1},   // [35].zw
     XC1_SHADOW_CASCADES(0x3bfd76e981a8a250ull),
     XC1_SHADOW_MAP(0x3bfd76e981a8a250ull, "fp_t_tcb_10", 40, 41),
-    {0x3bfd76e981a8a250ull, "fp_t_tcb_10", 3, nxrt::gfx::TexScaleRule::Mul, 34 * 4, 1},      // [34].xy
+    {0x3bfd76e981a8a250ull, "fp_t_tcb_10", 0, nxrt::gfx::TexScaleRule::Mul, 34 * 4, 1},      // [34].xy
     XC1_SHADOW_CASCADES(0x477de85c14a28f96ull),
     XC1_SHADOW_CASCADES(0xd1e33c5fce50011aull),
 };

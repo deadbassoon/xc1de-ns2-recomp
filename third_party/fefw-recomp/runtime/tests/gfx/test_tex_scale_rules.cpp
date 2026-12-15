@@ -21,12 +21,12 @@ constexpr uint64_t kFs = 0xa299a459f92d0361ull;
 
 // the game module's list for this shader (xc1de/src/features/gfx_ns2.cpp section 4)
 constexpr TexScaleRule kRules[] = {
-    {kFs, "fp_t_tcb_A", 3, TexScaleRule::HalfTexel, 7 * 4, 1},   {kFs, "fp_t_tcb_A", 3, TexScaleRule::Div, 16 * 4, 4},
-    {kFs, "fp_t_tcb_C", 3, TexScaleRule::HalfTexel, 11 * 4, 1},  {kFs, "fp_t_tcb_C", 3, TexScaleRule::Div, 20 * 4, 4},
-    {kFs, "fp_t_tcb_E", 3, TexScaleRule::HalfTexel, 15 * 4, 1},  {kFs, "fp_t_tcb_E", 3, TexScaleRule::Div, 24 * 4, 4},
-    {kFs, "fp_t_tcb_10", 3, TexScaleRule::HalfTexel, 40 * 4, 1}, {kFs, "fp_t_tcb_10", 3, TexScaleRule::Div, 41 * 4, 4},
-    {kFs, "fp_t_tcb_10", 3, TexScaleRule::Mul, 34 * 4, 1},       {kFs, "fp_t_tcb_A", 3, TexScaleRule::Mul, 34 * 4 + 2, 1},
-    {kFs, "fp_t_tcb_C", 3, TexScaleRule::Mul, 35 * 4, 1},        {kFs, "fp_t_tcb_E", 3, TexScaleRule::Mul, 35 * 4 + 2, 1},
+    {kFs, "fp_t_tcb_A", 0, TexScaleRule::HalfTexel, 7 * 4, 1},   {kFs, "fp_t_tcb_A", 0, TexScaleRule::Div, 16 * 4, 4},
+    {kFs, "fp_t_tcb_C", 0, TexScaleRule::HalfTexel, 11 * 4, 1},  {kFs, "fp_t_tcb_C", 0, TexScaleRule::Div, 20 * 4, 4},
+    {kFs, "fp_t_tcb_E", 0, TexScaleRule::HalfTexel, 15 * 4, 1},  {kFs, "fp_t_tcb_E", 0, TexScaleRule::Div, 24 * 4, 4},
+    {kFs, "fp_t_tcb_10", 0, TexScaleRule::HalfTexel, 40 * 4, 1}, {kFs, "fp_t_tcb_10", 0, TexScaleRule::Div, 41 * 4, 4},
+    {kFs, "fp_t_tcb_10", 0, TexScaleRule::Mul, 34 * 4, 1},       {kFs, "fp_t_tcb_A", 0, TexScaleRule::Mul, 34 * 4 + 2, 1},
+    {kFs, "fp_t_tcb_C", 0, TexScaleRule::Mul, 35 * 4, 1},        {kFs, "fp_t_tcb_E", 0, TexScaleRule::Mul, 35 * 4 + 2, 1},
 };
 
 uint32_t game_size(const char* sampler) { return std::strcmp(sampler, "fp_t_tcb_C") == 0 ? 2048u : 1024u; }
@@ -135,7 +135,7 @@ NXTEST(the_registered_list_reports_its_blocks) {
     nxrt::gfx::set_tex_scale_rules(kRules, std::size(kRules));
     CHECK(nxrt::gfx::tex_scale_rules(&n) == kRules);
     CHECK_EQ(n, std::size(kRules));
-    CHECK_EQ(nxrt::gfx::tex_scale_rule_blocks(), 1u << 3);
+    CHECK_EQ(nxrt::gfx::tex_scale_rule_blocks(), 1u << 0);
     nxrt::gfx::set_tex_scale_rules(nullptr, 0);
     CHECK_EQ(nxrt::gfx::tex_scale_rule_blocks(), 0u);
 }
