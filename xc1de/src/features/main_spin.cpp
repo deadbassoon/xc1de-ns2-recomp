@@ -332,7 +332,10 @@ void wrap_yield(::Ctx* c) {
             if (probe) g_mp.slept_job += qpc() - t0;
         }
     }
-    if (!waited) g_orig_yield(c);
+    // The game's yield follows a wait too: it is main's only system call in this loop, and the runtime's keep-alive pump
+    // (play::busy_pump, run before every SVC of the window's thread) answers the messages other threads send to the window. Without
+    // it the render thread's SetWindowTitle blocked for good and the game froze at frame 5 (run 20261214-225458).
+    g_orig_yield(c);
     w.seen = g_events.load(std::memory_order_seq_cst);
     w.seen_own = tl_own_events;
     if (probe) {
