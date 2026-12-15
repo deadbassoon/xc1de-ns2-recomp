@@ -9,6 +9,8 @@ namespace nxrt::play { struct GamePlay; }
 
 namespace xc1de_gfx {
 
+// Section 4's shader constant rules ([gfx] shadow_scale); called once from main() before the NVN back end starts.
+void register_shader_rules();
 // Arms every part; called once from main() after the modules are registered, before the guest runs.
 void install(uint64_t main_base);
 // The F1 Graphics tab's game options (the game table's play member).

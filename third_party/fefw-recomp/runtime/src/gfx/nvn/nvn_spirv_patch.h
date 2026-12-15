@@ -23,6 +23,7 @@
 // The idea (pattern-matching on the module's declarations, new ids from the bound) follows SuperMarioWonderRecomp's
 // nvn_spirv_patch.cpp (MIT); the code is new.
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -126,5 +127,28 @@ bool spirv_add_xfb(const std::vector<uint32_t>& in, std::vector<uint32_t>& out, 
 // Bit-identical when render_scale == 1.0.
 bool spirv_can_scale_frag_image_atomic(const std::vector<uint32_t>& in);
 bool spirv_scale_frag_image_atomic(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
+
+// spirv_tex_scale_floats: a fragment shader that filters a texture with numbers the game computed for the texture's own size (a map size
+// in texels, a tap offset of some texels, a uv translation with half a texel in it) and keeps them in a uniform block, while the back end
+// renders that texture larger ([gfx] shadow_scale; nxrt/gfx_tuning.h TexScaleRule, XC1DE's sun-shadow resolve, issue 0046). Every load
+// of a listed float (OpLoad through OpAccessChain <block> 0 <row> <component>) is followed by the rule, with
+// s = abs(support_buffer.render_scale[1 + i]) of the rule's sampler (the scale support_for_draw puts there for the texture the draw binds):
+//   Mul        value * s
+//   Div        value / s
+//   HalfTexel  value - 0.5 * (s - 1) / textureSize(sampler).x (.y for the second float of a pair): 0.5 / w * (1 - 1 / s) of the game's size
+// so the block itself is bound exactly as the unscaled path binds it (no copy, no question which bytes the copy starts from), and at
+// s = 1 every result is the loaded value. A rule covers `rows` pairs of floats (x, y), the first at float index `first`, the next 4 floats
+// later. Rules whose block or sampler the module does not declare are skipped. False (out untouched): no support buffer or no site, or a
+// listed float is reached in a way that is not followed (a whole-row load, a computed index, a stored or passed pointer). The program
+// layout must give the stage the support buffer (nvn_pipeline.cpp does for listed shaders: the translation declares it without using it).
+struct SpvTexScaleRule {
+    enum Kind : uint8_t { Mul, Div, HalfTexel };
+    const char* block;     // OpName of the uniform block ("fp_c3")
+    const char* sampler;   // OpName of the combined image sampler ("fp_t_tcb_A")
+    uint32_t first, rows;
+    uint8_t kind;
+};
+bool spirv_tex_scale_floats(const std::vector<uint32_t>& in, const SpvTexScaleRule* rules, size_t rule_count, std::vector<uint32_t>& out,
+                            uint32_t* sites = nullptr);
 
 }  // namespace nxrt::nvn::be::gpu
