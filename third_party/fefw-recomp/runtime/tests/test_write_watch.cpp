@@ -379,3 +379,64 @@ NXTEST(vamm_destroy_makes_cold_pages_writable) {
     for (uint64_t g = 0; g < kVammGrans; ++g) VirtualFree(reinterpret_cast<void*>(base + g * kGran), 0, MEM_RELEASE);
     mem::shutdown();
 }
+
+// [memory] vamm_run_reserve (issue 0050): GetWriteWatch cannot cross two host reservations. capture_poll cuts its spans at the ends of
+// the reservations the kernel announced (vamm_reservation), so a long one costs one query; a wrong announcement falls back to one query
+// per granule and loses nothing.
+NXTEST(vamm_poll_spans_stop_at_reservations) {
+    mem::shutdown();
+    REQUIRE(mem::init());
+    mem::release_alias_guard();
+    const uint64_t base = mem::alias_base();
+    // reservations: A = 8 granules, B = 4 granules, then two of one granule each (as MapPhysicalMemory makes them without the key)
+    const uint64_t sizes[] = {8 * kGran, 4 * kGran, kGran, kGran};
+    uint64_t at_addr[4], total = 0;
+    for (int i = 0; i < 4; ++i) {
+        at_addr[i] = base + total;
+        void* a = reinterpret_cast<void*>(at_addr[i]);
+        REQUIRE(VirtualAlloc(a, sizes[i], MEM_RESERVE | MEM_WRITE_WATCH, PAGE_READWRITE) == a);
+        REQUIRE(VirtualAlloc(a, sizes[i], MEM_COMMIT, PAGE_READWRITE) != nullptr);
+        total += sizes[i];
+    }
+    ww::vamm_reservation(at_addr[0], sizes[0], true);
+    ww::vamm_reservation(at_addr[1], sizes[1], true);
+    ww::Region* r = ww::region_create(base, total);
+    REQUIRE(r != nullptr);
+    REQUIRE(ww::region_is_vamm(r));
+    const uint64_t pages = total / kPg;
+    auto at = [&](uint64_t pg) { return reinterpret_cast<volatile uint32_t*>(base + pg * kPg + 8); };
+    CHECK(ww::arm(r, 0, pages));
+    CHECK(poll(r).empty());
+    ww::CaptureDiag d;
+    ww::capture_diag(&d);   // counters from here
+    const std::vector<uint64_t> wrote = {0, 127, 128, 191, 200, pages - 1};   // both ends of A, the start and end of B, each single granule
+    for (uint64_t pg : wrote) *at(pg) = 1;
+    CHECK(poll(r) == wrote);
+    ww::capture_diag(&d);
+    CHECK_EQ(d.polls, 1u);
+    CHECK_EQ(d.queries, 4u);   // one per reservation (16 with one query per granule)
+    CHECK(poll(r).empty());    // reported once: the query reset the record
+
+    // an announcement that is not true (two reservations called one): the span query fails, the per-granule pass finds the writes
+    ww::vamm_reservation(at_addr[2], 2 * kGran, true);
+    for (uint64_t pg : wrote) *at(pg) = 2;
+    CHECK(poll(r) == wrote);
+    ww::vamm_reservation(at_addr[2], 2 * kGran, false);
+
+    // only a slice of A armed: unarmed pages are passed over, not reported
+    ww::region_destroy(r);
+    r = ww::region_create(base, total);
+    REQUIRE(r != nullptr);
+    CHECK(ww::arm(r, 4, 2));
+    CHECK(ww::arm(r, 100, 2));
+    *at(5) = 3;
+    *at(50) = 3;
+    *at(101) = 3;
+    CHECK(poll(r) == (std::vector<uint64_t>{5, 101}));
+
+    ww::region_destroy(r);
+    ww::vamm_reservation(at_addr[0], sizes[0], false);
+    ww::vamm_reservation(at_addr[1], sizes[1], false);
+    for (int i = 0; i < 4; ++i) VirtualFree(reinterpret_cast<void*>(at_addr[i]), 0, MEM_RELEASE);
+    mem::shutdown();
+}
