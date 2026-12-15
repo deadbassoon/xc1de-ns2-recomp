@@ -46,6 +46,7 @@
 #include "nvn_mask_clear.h"
 #include "nvn_gpu_internal.h"
 #include "nvn_capture_order.h"
+#include "nvn_replay_stats.h"
 #include "nvn_tess_gen.h"
 #include "nxrt/lowlat.h"
 #include "extras/hdr_live.h"
@@ -793,6 +794,8 @@ struct RStats {
     uint64_t culled = 0;   // draws whose scissor leaves no pixel of the target (census: the game culls, so this should be ~0)
 };
 RStats g_rs;
+RsPassLog g_rs_pass;   // [nvn] replay_stats (issue 0052): why passes start and end
+RsSetLog g_rs_setlog;   // set builds whose key equals the last one of their layout
 uint64_t g_rs_t = 0;   // TSC at the last phase mark
 // [nvn] fb_memo (defined with feedback_prepare, below): the report line prints what the memo answered.
 extern uint64_t g_fb_memo_hits, g_fb_memo_bad;
@@ -884,6 +887,29 @@ void rs_report() {
     NXLOG_I("nvn.rstats", "fb memo: %.0f hits/frame of %.0f draws, mode %d, %llu mismatches since start",
             (g_fb_memo_hits - fb_hits_last) * pf, s.draws * pf, fb_memo_mode(), static_cast<unsigned long long>(g_fb_memo_bad));
     fb_hits_last = g_fb_memo_hits;
+    {   // issue 0052: render passes (why they start, who ends them) and set builds that repeated the last one of their layout
+        const RsPassLog& pl = g_rs_pass;
+        NXLOG_I("nvn.rstats", "passes/frame %.1f started (by what differed: %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f); draws per pass: 0 %.1f, 1 %.1f, 2-3 %.1f, 4-15 %.1f, 16+ %.1f",
+                pl.begun * pf, rs_pass_reason_name(kPrClosed), pl.reason[kPrClosed] * pf, rs_pass_reason_name(kPrTargets), pl.reason[kPrTargets] * pf,
+                rs_pass_reason_name(kPrDepthRo), pl.reason[kPrDepthRo] * pf, rs_pass_reason_name(kPrDepthGeneral), pl.reason[kPrDepthGeneral] * pf,
+                rs_pass_reason_name(kPrColorGeneral), pl.reason[kPrColorGeneral] * pf, rs_pass_reason_name(kPrColorFeedback), pl.reason[kPrColorFeedback] * pf,
+                rs_pass_reason_name(kPrExtent), pl.reason[kPrExtent] * pf, pl.size_hist[0] * pf, pl.size_hist[1] * pf, pl.size_hist[2] * pf, pl.size_hist[3] * pf, pl.size_hist[4] * pf);
+        uint64_t taken = 0;   // the six callers that ended the most passes (fn:line; to = ensure_pass/texture prep, else another command; draws/pass in it)
+        for (int k = 0; k < 6; ++k) {
+            const int i = pl.top(taken);
+            if (i < 0 || pl.closers[i].n == 0) break;
+            taken |= 1ull << i;
+            const RsPassLog::Closer& c = pl.closers[i];
+            NXLOG_I("nvn.rstats", "pass ends #%d: %.1f/frame by %s:%u%s, %.1f draws each", k + 1, c.n * pf, c.fn ? c.fn : "?", c.line, c.to_pass ? " (to a new pass)" : "",
+                    c.n ? static_cast<double>(c.draws) / static_cast<double>(c.n) : 0.0);
+        }
+        const RsSetLog& sl = g_rs_setlog;
+        NXLOG_I("nvn.rstats", "set builds/frame %.0f: cache hit with the inputs of the layout's last build %.0f, hit with other inputs %.0f, miss with the last build's inputs %.0f, miss %.0f (hit+same = skippable)",
+                sl.total() * pf, sl.hit_same * pf, sl.hit_diff * pf, sl.miss_same * pf, sl.miss_diff * pf);
+        if (pl.closers_lost) NXLOG_W("nvn.rstats", "pass closer table full: %llu ends not listed", static_cast<unsigned long long>(pl.closers_lost));
+        g_rs_pass = RsPassLog();
+        g_rs_setlog.clear_counts();
+    }
     g_lean_push_full = g_lean_push_delta = g_lean_push_none = g_lean_push_writes = 0;
     last_p = p;
     last_tsc = tsc;
@@ -990,7 +1016,7 @@ bool g_vp_centered = false;
 
 void split_maybe();   // [nvn] split_draws, defined after end_pass
 
-bool end_pass(bool to_pass = false) {
+bool end_pass(bool to_pass = false, const char* rs_fn = __builtin_FUNCTION(), unsigned rs_line = __builtin_LINE()) {
     if (!P.open) {
         if (!to_pass) {
             if (!g_pending.empty()) {
@@ -1006,6 +1032,7 @@ bool end_pass(bool to_pass = false) {
     }
     xfb_end_in_pass();
     vkCmdEndRendering(F->cb);
+    if (rs_on()) g_rs_pass.end(rs_fn, rs_line, to_pass, g_pass_draws);
     P.open = false;
     P.targets_clean = false;
     g_vp_centered = false;
@@ -1291,6 +1318,10 @@ bool ensure_pass(bool depth_ro = false, bool writes = false, bool depth_general 
         return true;
     }
     const uint32_t cf = matched ? (P.color_feedback | color_feedback) : color_feedback;
+    if (rs_on()) {   // replay_stats: the first thing that differs from the open pass
+        g_rs_pass.begin(!P.open ? kPrClosed : !matched ? kPrTargets : P.depth_ro != depth_ro ? kPrDepthRo : P.depth_general != depth_general ? kPrDepthGeneral
+                        : P.color_general != color_general ? kPrColorGeneral : (P.color_feedback & color_feedback) != color_feedback ? kPrColorFeedback : kPrExtent);
+    }
     end_pass(true);
     flush_write_mem_barrier();
     if (!g_pending.empty()) {
@@ -3735,7 +3766,8 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
         return VK_NULL_HANDLE;
     }
     if (use_tpl) {
-        if (const VkDescriptorSet hit = g_set_cache.find(key)) { ++g_rs.set_hits; return hit; }
+        if (const VkDescriptorSet hit = g_set_cache.find(key)) { ++g_rs.set_hits; if (rs_on()) g_rs_setlog.note(reinterpret_cast<uintptr_t>(pl.sets[set]), key, true); return hit; }
+        if (rs_on()) g_rs_setlog.note(reinterpret_cast<uintptr_t>(pl.sets[set]), key, false);
         RsScope rs_alloc(kRsAlloc);
         VkDescriptorSet ds = F->alloc_set(pl.sets[set]);
         if (!ds) return VK_NULL_HANDLE;
@@ -3745,7 +3777,8 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
         return ds;
     }
     std::vector<VkWriteDescriptorSet>& writes = *p_writes;
-    if (const VkDescriptorSet hit = g_set_cache.find(key)) { ++g_rs.set_hits; return hit; }
+    if (const VkDescriptorSet hit = g_set_cache.find(key)) { ++g_rs.set_hits; if (rs_on()) g_rs_setlog.note(reinterpret_cast<uintptr_t>(pl.sets[set]), key, true); return hit; }
+    if (rs_on()) g_rs_setlog.note(reinterpret_cast<uintptr_t>(pl.sets[set]), key, false);
     if (rs_on()) {   // replay_stats: what differs from the last set made for this layout
         struct D { uint32_t binding, type; uint64_t a, b, c; };
         static std::unordered_map<VkDescriptorSetLayout, std::vector<D>> last;

@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Counting helpers of [nvn] replay_stats (issue 0052): why render passes start and end, and which descriptor-set builds repeat the
+// previous one of their layout. Pure data, no Vulkan: the replay feeds it, the unit test (tests/gfx/test_nvn_replay_stats.cpp) checks it.
+#pragma once
+#include <cstdint>
+#include <cstring>
+#include <unordered_map>
+
+namespace nxrt::nvn {
+
+// Why ensure_pass started a pass: the first of these that differs from the open pass (kClosed: no pass was open; who closed it is in
+// the closer table).
+enum RsPassReason : int { kPrClosed, kPrTargets, kPrDepthRo, kPrDepthGeneral, kPrColorGeneral, kPrColorFeedback, kPrExtent, kPrN };
+inline const char* rs_pass_reason_name(int r) {
+    static const char* const n[kPrN] = {"none open", "targets", "depth read-only", "depth general", "color general", "color feedback", "extent"};
+    return r >= 0 && r < kPrN ? n[r] : "?";
+}
+
+struct RsPassLog {
+    struct Closer { const char* fn = nullptr; uint32_t line = 0; bool to_pass = false; uint64_t n = 0, draws = 0; };
+    static constexpr int kMaxClosers = 64;
+    Closer closers[kMaxClosers];
+    int used = 0;
+    uint64_t closers_lost = 0;            // closers beyond the table (should stay 0)
+    uint64_t begun = 0, ended = 0;
+    uint64_t reason[kPrN] = {};
+    uint64_t size_hist[5] = {};           // passes by draw count: 0, 1, 2-3, 4-15, 16+
+
+    void begin(RsPassReason r) { ++begun; ++reason[r]; }
+    void end(const char* fn, uint32_t line, bool to_pass, uint64_t draws) {
+        ++ended;
+        ++size_hist[draws == 0 ? 0 : draws == 1 ? 1 : draws < 4 ? 2 : draws < 16 ? 3 : 4];
+        for (int i = 0; i < used; ++i) {
+            Closer& c = closers[i];
+            if (c.line == line && c.to_pass == to_pass && (c.fn == fn || (c.fn && fn && !std::strcmp(c.fn, fn)))) { ++c.n; c.draws += draws; return; }
+        }
+        if (used >= kMaxClosers) { ++closers_lost; return; }
+        closers[used++] = {fn, line, to_pass, 1, draws};
+    }
+    // The index of the closer with the most passes among those not yet taken (taken: bit mask), or -1.
+    int top(uint64_t taken) const {
+        int best = -1;
+        for (int i = 0; i < used && i < 64; ++i)
+            if (!(taken >> i & 1u) && (best < 0 || closers[i].n > closers[best].n)) best = i;
+        return best;
+    }
+};
+
+// Descriptor-set builds against the last build of the same layout. A build whose key equals the previous one of its layout had inputs that
+// did not change: the resolving and hashing of its bindings could have been skipped (0047 item 7). hit: the set cache had the key.
+struct RsSetLog {
+    std::unordered_map<uintptr_t, uint64_t> last;
+    uint64_t hit_same = 0, hit_diff = 0, miss_same = 0, miss_diff = 0;
+    void note(uintptr_t layout, uint64_t key, bool hit) {
+        auto it = last.find(layout);
+        const bool same = it != last.end() && it->second == key;
+        if (it == last.end()) last.emplace(layout, key); else it->second = key;
+        (hit ? (same ? hit_same : hit_diff) : (same ? miss_same : miss_diff))++;
+    }
+    uint64_t total() const { return hit_same + hit_diff + miss_same + miss_diff; }
+    void clear_counts() { hit_same = hit_diff = miss_same = miss_diff = 0; }   // `last` stays: the next period compares with it
+};
+
+}  // namespace nxrt::nvn
