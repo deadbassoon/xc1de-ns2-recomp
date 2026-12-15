@@ -475,3 +475,10 @@ Debug mode on, `[xc1de] grass_distance = 4`, `grass_dense_max = 2.5`, `[memory] 
   so G0 grows with the +8 child (114 MiB) and no sibling is squeezed; comment added at `kHeapExtra`. Build ok; unit OK; check.ps1 below.
   Pending runs (for the main session's go): no-site default smoke; test exe with grass_extra_mb=0; pool_grass.tt at x2.5 with
   grass_extra_mb >= 90 (the budget changed from 54).
+- 2026-12-15 (main session): review round 6 (`/code-review medium`, on 5977756): two findings, for the run leg.
+  1. `tests/tt/pool_grass.tt` lines 6-7 and the Verify steps still say `grass_extra_mb=64`; the need is 90 MiB, so nothing is
+     reserved. Use 96 everywhere (tt header/run line, Verify steps, any doc example).
+  2. `fx_arena.cpp` ~368: the stream size is global and the heap covers `rules::kPool` (4) W's; nothing counts the W's alive.
+     **Direction: evidence + a cheap tripwire, no new mechanism:** count the distinct W's alive in `stream_check` (W's are already
+     tracked once each); log the high-water once per area change (I line) and one W line if it ever exceeds `kPool`. Record the
+     observed maximum from the runs under Evidence (the arena comment says at most 2 X alive; runs saw 1).
