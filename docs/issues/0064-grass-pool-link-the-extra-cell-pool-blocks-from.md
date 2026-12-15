@@ -2,7 +2,7 @@
 id: 0064
 title: Grass pool: link the extra cell-pool blocks from entry hooks on X's constructor and teardown (re-lift)
 type: chore
-status: in-progress
+status: fix-ready
 severity: S3
 area: gfx
 found_in: dev@0bd998f
@@ -51,6 +51,24 @@ Not a visible defect: a design simplification. The 0057 review findings (its His
    runs, the grids that used it have given their cells back: each of our blocks is again one free node of 0x380000. The other grid
    teardown callers (0x7425a0, 0x742a40) were not traced; the teardown hook checks each block (rule 6 `set_clean`) and keeps a set
    with a node in use out for good, so an untraced path costs a set, never a reuse.
+3. [measured] Order (asked by the brief): in every run the constructor hook appended the set ~100-150 ms before the area's
+   ma0101 radius write (`grass_pool_check.py` "set linked vs the next ma0101 radius write: before" at both loads). Not relied on:
+   the cap waits for the hook (rule 8) and is re-applied live.
+4. [measured] Re-measure with the native grass draw (0060's site in the test exe), `tests/tt/pool_grass.tt`, Colony 9, 4K, settings
+   below; the scene fps of the check script is skewed by a ~3.5 s stall at the start of each walk that the 1.5x run has too, so fps is
+   read from the 10 s hitch windows without it:
+   | dense | run | radius | fps (hitch windows, POOL) | dense draw ms/frame (level walk) | game thread ms/frame | pool least free of 10752 KiB | stream max / instances |
+   |---|---|---|---|---|---|---|---|
+   | 1.5 (dev DLL) | `20261215-124125` | 75 | 115.3-116.0 | - | - | (game pool only) | - |
+   | 2.5 | `20261215-124510` | 125 | 115.5-116.0, 1% low 85-100 | 0.58 | 4.71 | 7645 | 1977 KiB / 36151 |
+   | 3 | `20261215-125428` | 150 | 115.8-116.0, 1% low 92-103 | 0.66 | 4.78 | 7190 | 2091 KiB / 38241 |
+   | 4 | `20261215-130035` | 200 | 115.6-116.0, 1% low 85-103 | 0.67 | 4.98 | 5663 | 2550 KiB / 46644 |
+   (lifted draw in 0057: 4.2 ms at x2.5, ~97 fps level.) All hold the 116/s present rate; cost is no longer the limit. Two probe
+   samples per run read 0 KiB / 1 node: the probe's torn read of the list (0057), never an empty pool. The `loaded` shots of 1.5 / 2.5 /
+   3 / 4 differ little at that camera; x3 adds 6 % instances to x2.5 (far grass fades), x4 22 %. Cap set to 3: x3's u16 list-count
+   margin is x2.5's; x4 needs a fully grassed map (Gaur Plain, no fixture) measured first.
+   Settings: tests/ini/reference.ini + `-DebugMode -Set xc1de.fps=120,xc1de.grass_distance=4,xc1de.grass_probe=1,
+   xc1de.grass_dense_max=N,prof.sample_hz=250` (1.5 run: without the last two), `-Exe F:\Games\XB\work\measure\grass-pool\xc1de_boot.exe`.
 
 ## Root cause
 0057's design could see X only at the effect renderer's frame begin (the draw thunk main+0x653c10, the one hook it had), so X's
@@ -106,15 +124,44 @@ Open questions, answered in the main session (2026-12-15):
   1.5x, which is the pre-0057 behaviour.
 
 ## Regression check
-<!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
-golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+- Unit: `xc1de_fx_arena_rules_test` (`cmake --build build/rt --target xc1de_fx_arena_rules_test`), eight new `pool_*` scenarios, one
+  per failure case of 0057's review rounds: no hook -> no cap; a set free exactly at teardown and reused by the next X at once (no
+  retire delay); two X alive; an unclean set kept for good; sets exhausted / no memory -> cap falls back while that X lives; a list not
+  fresh; the constructor over a live X (never two sets); stream / extension gate. OK (0 failed). Before: they do not compile on dev
+  (no PoolBook; the frame-begin inference had no testable function).
+- Game: `py -3 tests/tt/grass_pool_check.py <run> 125` over `tests/tt/pool_grass.tt` with the test exe
+  (`F:\Games\XB\work\measure\grass-pool\build.py`: sites 71006aa520, 71006d8920, 71006d9470 patched into the install's lift).
+  - Before (dev DLL @ e487ede): `F:\Games\XB\work\sandbox\grass-pool-hooks\runs\20261215-124125` -> agent-run PASS, check FAIL
+    (no extension, no set appended, dense radius 75 in all 211 probe lines).
+  - After (@ 360a69e, x2.5): `...\runs\20261215-124510` -> agent-run PASS (0 errors, 38163 frames), check PASS: radius 125 in all 100
+    judged lines, pool empty 0 samples, least free 7645 KiB of 10752, stream max 1977 KiB of 12288 (36151 instances); both area
+    changes: X torn down, its set free again, the next X constructed with the same set 150 ms later; no set kept out, no fallback.
+    Also PASS at x3 (`-125428`, radius 150) and x4 (`-130035`, radius 200).
+  Settings: tests/ini/reference.ini + `-DebugMode -Set xc1de.fps=120,xc1de.grass_distance=4,xc1de.grass_probe=1[,xc1de.grass_dense_max=2.5,prof.sample_hz=250]`.
+- Without the sites (the install's exe, what players get before the re-lift), @ 21f09b6: smoke `...\runs\20261215-130828`
+  (`agent-run -Seconds 60 -DebugMode -Set xc1de.grass_distance=4,xc1de.grass_dense_max=3`) PASS, 0 errors (dev run 124125: 0 errors
+  too); only the install line, no hook line. And pool_grass.tt on the install's exe cut at 240 s (POOL
+  section only; agent-run reports FAIL for the missing testtools result of the cut script, 0 errors, no crash): `...\runs\20261215-130942`:
+  `dense ring cap 1.5x (until X's constructor hook has run ...)`, radius 75 in all 136 probe lines, pool empty 0 samples, no hook line.
+  Settings: reference.ini + `-DebugMode -Set xc1de.fps=120,xc1de.grass_distance=4,xc1de.grass_probe=1,xc1de.grass_dense_max=3`.
+- check.ps1 ok.
 
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+- `[xc1de] grass_probe` (existing, 0037): extended with the pool-block count and the instance-stream high-water (from 0057). Promoted
+  as is (key-docs).
+- `[xc1de] grass_dense_max` (debug key, kDebugKeys): the ring past 1.5x until 0056 makes it a setting. Documented in keys.tsv /
+  key-docs.tsv; 0056 replaces it.
+- Log lines of the hooks (`grass pool: X ... constructed` / `torn down`, first 40): state changes, kept (I/W level, rate-limited).
+- Test-only: `F:\Games\XB\work\measure\grass-pool\` (the patched exe, not in the repo); obsolete after the re-lift.
 
 ## Verify steps
-<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+Needs a re-lift with the new sites (`xc1de/sites/sites-main.txt`: 71006d8920, 71006d9470; with 0060's 71006aa520). Debug mode on,
+`[xc1de] grass_distance = 4`, `grass_dense_max = 3`:
+1. Load Colony 9 outskirts: the log has `grass pool: X ... constructed: the block set ... appended` and `dense ring cap 3x`; the
+   tall grass reaches visibly farther than at `grass_dense_max = 1.5`, without holes while walking and turning.
+2. Go to the title screen and load again (an area change): `torn down: its block set ... is free again`, then `constructed` again;
+   no `kept out for good`, no crash; the ring is as far as before.
+3. Before the re-lift (today's exe): nothing changes, the ring stays at 1.5x.
 
 ## History
 - 2026-12-15 09:01: new
@@ -129,3 +176,9 @@ golden compare), with both run results; or why it cannot be automated + its entr
   hook), not a frame count. Start from dev in a new worktree. Then 0056 (the setting) after this.
 - 2026-12-15 12:03: status new -> triaged
 - 2026-12-15 12:33: status triaged -> in-progress; branch  -> feature/grass-pool-hooks
+- 2026-12-15 (xc1de-feature): implemented from dev with pieces of feature/grass-pool @c83c5b2 (not merged): entry hook sites
+  71006d8920 / 71006d9470 (confirmed function entries, direct calls only), PoolBook rules + 8 unit tests, sets made on demand and
+  released at teardown when clean, stream 24 MiB, cap from the hooks. Test exe `F:\Games\XB\work\measure\grass-pool\build.py`.
+  Runs: before FAIL / after PASS (x2.5, x3, x4), no-site run stays 1.5x. Re-measure with the native draw: cost no longer limits; cap
+  set to 3 (x4 waits for a fully grassed map's u16 count). Not taken: free_kernel_tail (no up-front reservation any more).
+- 2026-12-15 13:14: status in-progress -> fix-ready
