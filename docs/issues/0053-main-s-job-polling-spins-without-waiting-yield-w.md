@@ -116,7 +116,6 @@ Not a defect: the game's job waits poll (`main+0x9b1ba0`, a yield per pass that 
 `[xc1de] main_probe = 600` (debug) on `tests/tt/perf_rotate.tt`: the `xc1de.spin` line's passes per frame and "asleep".
 Off (run `20261214-220953`): 7072 passes, asleep 0.00 ms. On (run `20261215-025409`): 34 passes, asleep 6.51 ms, fps 116.0 / 99.1
 against 116.0 / 99.7, 0.002 missed events a frame. Leg 3 (job_wait=2): off 100 % busy, on 25-32 % (`ff`, `fff`), same fps; guards in Evidence.
-for the limiter wait; 0026/0027 scripts not rerun.
 
 ## Diagnostics added
 - `[xc1de] main_probe = <frames>` (debug key, in `kDebugKeys`, documented in `config/key-docs.tsv`): `xc1de.spin` lines with main's
