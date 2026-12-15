@@ -17,10 +17,10 @@ inline const char* rs_pass_reason_name(int r) {
 }
 
 // What an NVN barrier met (issue 0058). kRbKept: an open pass that went on; the others ended it or found none.
-enum RsBarrier : int { kRbClosed, kRbKept, kRbUnsafe, kRbLayout, kRbFeedback, kRbN };
+enum RsBarrier : int { kRbClosed, kRbKept, kRbUnsafe, kRbLayout, kRbFeedback, kRbReports, kRbN };
 inline const char* rs_barrier_name(int b) {
     static const char* const n[kRbN] = {"no pass open", "pass kept", "pass ended: its draws wrote memory", "pass ended: general-layout attachment",
-                                        "pass ended: feedback attachment"};
+                                        "pass ended: feedback attachment", "pass ended: query reports pending"};
     return b >= 0 && b < kRbN ? n[b] : "?";
 }
 
@@ -32,7 +32,10 @@ inline const char* rs_barrier_name(int b) {
 //    that would carry the dependency): `pending_shared`.
 // Then every later read of what the pass wrote goes through a pass end or a layout change, and those carry the barrier. Vulkan has no
 // valid barrier for the other cases inside vkCmdBeginRendering (VUID-vkCmdPipelineBarrier2-None-09553), so they end the pass.
-inline RsBarrier barrier_in_pass(bool unsafe, bool own_shared, bool pending_shared) {
+//  - no query report waits for its copy (`reports`): under mirror_capture the report's memory is only written by the copy, and a later
+//    draw may read it through a texture or image binding that no overlap check looks at; the barrier flushes them, so it ends the pass.
+inline RsBarrier barrier_in_pass(bool unsafe, bool own_shared, bool pending_shared, bool reports) {
+    if (reports) return kRbReports;
     return unsafe ? kRbUnsafe : (own_shared || pending_shared) ? kRbLayout : kRbKept;
 }
 
