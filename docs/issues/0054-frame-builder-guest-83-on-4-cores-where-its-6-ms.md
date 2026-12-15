@@ -2,7 +2,7 @@
 id: 0054
 title: Frame builder (guest-83) on 4 cores: where its 6 ms go beyond the write-watch poll
 type: chore
-status: in-progress
+status: resolved
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -235,3 +235,5 @@ watcher of 0047), in the session scratchpad.
 - 2026-12-14 (xc1de-investigator): survey done from 0047's profiles and 8 new runs (unpinned 120 / 60, `ff`, `55`, `ff000` at 120 and 60,
   strict affinity, wait statistics). The builder is 5.1-5.3 ms of work + 0.8-1.1 ms asleep for main; no cheap item inside it beyond
   the poll (0050); ranked list and two probes proposed. No code changed.
+- 2026-12-14 16:04: status in-progress -> resolved
+- 2026-12-14 (main session): survey merged; resolved. Follow-ups: item 1 (main's gap) goes with 0053; item 2 after 0055; item 3 (sched_apply no-op calls) small; agent-run -Controls switch proposed.
