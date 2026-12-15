@@ -920,10 +920,10 @@ void rs_report() {
         {   // issue 0058: what the game's barriers met, and where the occlusion-counter queries live
             double all = 0;
             for (int k = 0; k < kRbN; ++k) all += static_cast<double>(pl.barrier[k]);
-            NXLOG_I("nvn.rstats", "barriers/frame %.1f: %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f (barrier_keeps_pass %s); occlusion windows/frame: %.1f in a pass, %.1f outside",
+            NXLOG_I("nvn.rstats", "barriers/frame %.1f: %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f (barrier_keeps_pass %s); occlusion windows/frame: %.1f in a pass, %.1f outside",
                     all * spf, rs_barrier_name(kRbClosed), pl.barrier[kRbClosed] * spf, rs_barrier_name(kRbKept), pl.barrier[kRbKept] * spf,
                     rs_barrier_name(kRbUnsafe), pl.barrier[kRbUnsafe] * spf, rs_barrier_name(kRbLayout), pl.barrier[kRbLayout] * spf,
-                    rs_barrier_name(kRbFeedback), pl.barrier[kRbFeedback] * spf, rs_barrier_name(kRbReports), pl.barrier[kRbReports] * spf,
+                    rs_barrier_name(kRbFeedback), pl.barrier[kRbFeedback] * spf,
                     barrier_keeps_pass() ? "on: kept passes go on" : "off: they end too", pl.occ_in_pass * spf, pl.occ_outside * spf);
         }
         const RsSetLog& sl = g_rs_setlog;
@@ -7795,12 +7795,14 @@ bool counter_window_has_gpu_draw(RecordReader look, uint32_t type) {
 }
 
 // [nvn] occ_in_pass: does the occlusion-counter window that starts after `look` (a ResetCounter) hold at most one draw and otherwise only
-// commands that neither end a pass nor write memory, up to its report in the same list? Then the query can live inside that draw's pass.
+// state changes and barriers, up to its report in the same list? Then the query can live inside that draw's pass: it begins at the
+// draw, and whatever ends that pass afterwards ends the query first, with the whole count in it.
 bool occ_window_one_draw(RecordReader look) {
     uint32_t draws = 0;
     while (look.next()) {
         const Op op = look.op();
-        if (op < Op::DrawArrays || op == Op::PushDebugGroup || op == Op::PopDebugGroup || op == Op::PushConstants) continue;   // state only
+        // state, and barriers: one before the draw ends at most the pass before the query's; one after it ends the query with its pass
+        if (op < Op::DrawArrays || op == Op::PushDebugGroup || op == Op::PopDebugGroup || op == Op::PushConstants || op == Op::Barrier) continue;
         if (op == Op::DrawArrays || op == Op::DrawElements || op == Op::DrawIndirect || op == Op::DrawXfb) {
             if (++draws > 1) return false;   // a second draw may start another pass: the count would be cut in two
             continue;
@@ -8478,17 +8480,22 @@ void run_list(const CmdList& list, int depth) {
                     vkCmdPipelineBarrier2(F->cb, &di);
                     break;
                 }
-                if (rs_on() && P.open && !g_pending_reports.empty()) ++g_rs_pass.barrier[kRbReports];
-                flush_pending_reports();
                 if (P.open) {
                     bool pending_shared = false;
                     for (const PendingWrite& w : g_pending)
                         pending_shared |= w.layout == VK_IMAGE_LAYOUT_GENERAL || w.layout == VK_IMAGE_LAYOUT_ATTACHMENT_FEEDBACK_LOOP_OPTIMAL_EXT;
                     const RsBarrier what = barrier_in_pass(g_pass_unsafe, P.color_general != 0 || P.color_feedback != 0 || P.depth_general, pending_shared);
                     if (rs_on()) ++g_rs_pass.barrier[what];
-                    if (what != kRbKept || !barrier_keeps_pass()) end_pass();   // kept: nothing to order inside this pass (barrier_in_pass)
+                    // Kept: nothing to order inside this pass. Query reports waiting for their copy wait on: every command that reads
+                    // their memory asks first (pending_reports_before_op), and the submission's end writes the rest.
+                    if (what == kRbKept && barrier_keeps_pass()) break;
+                } else if (rs_on()) {
+                    ++g_rs_pass.barrier[kRbClosed];
+                }
+                flush_pending_reports();
+                if (P.open) {
+                    end_pass();
                 } else {
-                    if (rs_on()) ++g_rs_pass.barrier[kRbClosed];
                     memory_barrier(F->cb);
                     g_pending.clear();
                     g_pending_write_mem = false;

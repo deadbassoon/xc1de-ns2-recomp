@@ -17,10 +17,10 @@ inline const char* rs_pass_reason_name(int r) {
 }
 
 // What an NVN barrier met (issue 0058). kRbKept: an open pass that went on; the others ended it or found none.
-enum RsBarrier : int { kRbClosed, kRbKept, kRbUnsafe, kRbLayout, kRbFeedback, kRbReports, kRbN };
+enum RsBarrier : int { kRbClosed, kRbKept, kRbUnsafe, kRbLayout, kRbFeedback, kRbN };
 inline const char* rs_barrier_name(int b) {
     static const char* const n[kRbN] = {"no pass open", "pass kept", "pass ended: its draws wrote memory", "pass ended: general-layout attachment",
-                                        "pass ended: feedback attachment", "pass ended: query reports due"};
+                                        "pass ended: feedback attachment"};
     return b >= 0 && b < kRbN ? n[b] : "?";
 }
 
