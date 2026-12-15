@@ -2,7 +2,7 @@
 id: 0050
 title: Write-watch poll: hot/cold split of the 1.1 ms GetWriteWatch on the frame builder (0047 item 5)
 type: feature
-status: in-progress
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -42,6 +42,20 @@ the page into the watched set.
 ## Root cause
 Not a defect: a cost of the full-range write-watch design. Measured (see Regression check): the poll is ~1,500 GetWriteWatch
 calls a capture over a fragmented armed set of ~18k VAMM pages, of which ~400 are written within any 120 polls.
+
+**Where the time goes (2026-12-14 evening, measured; replaces "one big span" and "wider coalescing" above and in History):**
+- `GetWriteWatch` **fails (ERROR_INVALID_PARAMETER) on a range that crosses two host reservations** (two adjacent 64 KiB
+  `MEM_RESERVE|MEM_WRITE_WATCH` allocations, queried in one call: error 87; ctypes test). MapPhysicalMemory reserved every 64 KiB
+  granule on its own (`svc_memory.cpp`), so the `[memory] ww_span` path of `capture_poll` failed at its first span longer than a
+  granule and the per-granule pass did the work: **one call per granule that holds a watched page**. Gap coalescing can never
+  help with that layout, and the split was already at its floor (~160 granules hold a pinned or lately written page).
+- Costs fitted from the runs below (key off 1,500 calls = 2.04 ms; split 177 calls = 0.44 ms; one reservation 3.5 calls a
+  region = 0.36 ms): a call ~1.2 us, a page passed over ~2.5 ns, and **each page reported with RESET ~0.8 us** (the dirty bit
+  cleared and flushed). ~270 pages are written every frame (20.7 a region poll, the same ~400 pages), so **~0.22 ms of the poll
+  is the reset of written pages**, whatever the layout. Poll <= 0.15 ms is not reachable with GetWriteWatch(RESET) each frame.
+- `VirtualQuery` walks every page of the block it answers for: 1.5 us for 64 KiB, 5.9 us for 1 MiB, 9.3 us for 2 MiB,
+  373 us for 64 MiB, 5.3 ms for 640 MiB (ctypes, committed and touched pages). `mem::is_mapped` (the game hooks call it many
+  times a frame) and write-watch arming use it: long reservations need both bounded.
 
 ## Fix
 xc1de-feature (Opus; design first, written into the issue before code). Risks named by 0047: pages made read-only must never
@@ -133,6 +147,23 @@ alias window: decay protects after the window; a write faults, the page is H and
 OsWriteScope works; a pin unprotects and blocks decay; destroy unprotects; a write between the last poll and the decay is
 reported). (3) perf_rotate key on vs off, then the rendering guards above.
 
+### Second mechanism: `[memory] vamm_run_reserve` (2026-12-14 evening, default off)
+
+MapPhysicalMemory reserves the new granules of one call as one host reservation, cut at every 2 MiB of address
+(`svc_memory.cpp`, `g_phys_runs`), instead of one per granule; `capture_poll` cuts its spans at the reservations' ends
+(`mem::ww::vamm_reservation`, announced by the kernel) and joins watched words across gaps of up to 4 words (1 MiB). No
+protection changes, no faults: it has none of the split's risks (imports, kernel-mode writes). What it changes:
+- A granule unmapped out of a reservation is decommitted (it faults like a released one, maps again with zero pages) and its
+  host address stays reserved until the reservation's last granule is unmapped: `alias_alloc` (MapSharedMemory /
+  MapTransferMemory windows) at such an address would fail. The game maps those elsewhere (not seen in the runs).
+- Queries now really cross granules, so their RESET also clears the watch bits of unarmed pages between armed ones (the
+  `[memory] ww_span` note of 2026-11-26; until now that path could not run past one granule). `arm` resets the record of the
+  pages it arms, and the film check below covers the case that note names.
+- `mem::is_mapped` answers from the vm map for MapPhysicalMemory pages (state `kMemAlias`, read-write) while such
+  reservations exist; anything else still asks the host. The 2 MiB cut bounds what is left on VirtualQuery (arming).
+- First try without the cut (one reservation per call, whole pools): poll 0.36 ms, but 54-70 fps with a ~90 ms stall every
+  1-3 s (run `20261214-220444`, FAIL: script not finished in 200 s): VirtualQuery over 640 MiB blocks.
+
 ## Regression check
 Unit tests for the page-set rules plus the poll time before/after and the rendering checks above, all with the key on.
 
@@ -153,8 +184,57 @@ Unit tests for the page-set rules plus the poll time before/after and the render
   writes and 37-86 pages made cold per 10 s while turning). The builder saves ~1.6 ms. **But the frame is worse**: 112.1-115.3
   fps, 1% low 66.3-78.4, guestWait 1.2-1.6 ms; standing before the turn also worse. Same signature as 0047's `hcfff` run (a
   faster builder alone); filed as **issue 0055**. Not judged as this feature's fault yet, but it is what a player would get.
-- Not run yet: the rendering guards (save_pictures_0011, film_0027 + film_slots.py at present_ahead=1 render_scale=3,
-  event_theater_0026 at max multipliers), the 20-minute soak.
+- (Guards and soak: second round below.)
+
+**Second round (2026-12-14 night to 12-15; DLL fd86c78, clean; sandbox `F:\Games\XB\work\sandbox\write-watch-split\runs\`).**
+All runs: reference ini, `xc1de.fps=120`, `sched.render_place=3` (what 0055's auto picks on this PC; the log confirms
+`render_place = 3`), fixture film-0027, PASS with 0 errors and 0 unclaimed write faults unless said. `summary.json` of
+`215834` and `220933` names the commit of the moment the run was queued (8da478c / 8c421e6); the DLL copied when the run
+started was the fd86c78 build in both (built before either started).
+- Unit: new `write_watch.vamm_poll_spans_stop_at_reservations` (4 queries for 4 reservations where the per-granule pass
+  needs 16; a wrong announcement falls back and loses no write; unarmed pages between armed ones are not reported) and
+  `svc_memory.map_physical_memory_run_reserve` (2 MiB reservations, a hole is decommitted and maps again zeroed, a
+  reservation is released with its last granule, `is_mapped` right across holes and reservation ends, key off = one
+  reservation per granule). `tools\ci\unit-tests.ps1`: 162/162. `check.ps1`: ok.
+- `perf_rotate.tt`, 200 s, measured turns (one 10 s window lies fully inside):
+
+  | `ww_hot_cold` | `vamm_run_reserve` | run | poll ms | GetWriteWatch / region poll | fps mean / 1% low | guestWait ms |
+  |---|---|---|---|---|---|---|
+  | 0 | 0 | `215834` | 1.88-2.31 | 108.1 over 9.8 MiB | 115.9 / 92.3 | 0.5 |
+  | 1 | 0 | `224016` | 0.379 | 12.6 over 1.1 MiB | 116.0 / 97.6 | 0.9 |
+  | 0 | 1 | `221654` | 0.354 | 8.6 over 9.4 MiB | 115.8 / 99.2 (one 28 ms frame) | 0.5 |
+  | 1 | 1 | `220933` | **0.160** | 1.9 over 1.1 MiB | 116.0 / 97.0 | 1.2 |
+
+  With the render thread placed, the key on loses no frames (0055's finding holds: the earlier loss, 1% low 66-78, was the
+  unplaced render thread). The frame rate is at the 116 cap in all four, so the gain is builder time (about -1.9 ms a frame with
+  both keys), not fps on this PC. Goal "poll <= 0.15 ms": 0.160 in the turn, 0.144-0.145 later in the soak.
+- Rendering guards, both keys on (`memory.vamm_run_reserve=1`, `memory.ww_hot_cold=1`), `-DebugMode`:
+  - `save_pictures_0011.tt` (110 s), run `223221`: `save_pictures_0011_check.py` PASS (corr 0.959 / 0.906 / 0.844, the
+    values of the fixed build in 0011).
+  - `film_0027.tt` (440 s, `nvn.present_ahead=1`, `gfx.render_scale=3`, `nvn.film_slot_trace=1`), run `231153`:
+    `film_slots.py` PASS (steps back 0, not matched inside 0; 2 films, 3411 presents); 1,977 cold writes and 2,270 pages
+    made cold in the last 10 s of it, poll 0.148-0.159 ms.
+  - `event_theater_0026.tt` (420 s): run `20261215-024313`, `xc1de.grass_distance=4`, `gfx.shadow_scale=4` (0026's command also
+    names `xc1de.draw_distance` / `xc1de.lod_distance`: not in `config/keys.tsv` any more, agent-run refuses them): PASS,
+    0 errors, testtools pass, the cutscene shots show the scene; poll 0.114 ms.
+  - Soak `tests/tt/soak_rotate.tt` (new: load, then turns right/left with a 5 s stand every fourth): first try `233456`
+    ended at 900 s by the testtools wall-clock limit (`test.wall_timeout_s` default; agent-run FAIL for that reason only):
+    12.6 minutes of turning, 0 errors, 73 windows all at 116.0 mean, lowest 1% low 91.0, 2 hitch frames, poll 0.144 ms.
+    Second try with `test.wall_timeout_s=1600`, run `20261215-025243`: **PASS, the script's full 20.9 minutes of turning**
+    (SOAK_START 143 s to SOAK_END 1395 s), 0 errors, 0 unclaimed write faults, 0 failed queries, 123 windows all at 116.0
+    mean, lowest 1% low 90.9, worst frame 15.4 ms, 2 hitch frames; poll mean 0.141 ms (max 0.151).
+
+**Ready to default on?** Every guard of the brief passes with both keys on, on this PC (NVIDIA, 16 threads), with the
+render thread placed. **Not switched on in this branch**, for two reasons the main session decides on:
+1. Without render placement the split on cost frames (first round: 1% low 66-78 against 98). 0055's `render_place = auto`
+   is not on dev yet; the keys should default on only after it is.
+2. `vamm_run_reserve` changes MapPhysicalMemory for every title of the runtime and was only run with XC1DE NS2 at Colony 9,
+   the title menus, two films and the opening cutscene: no area change, no long streaming walk (pools unmapped and mapped
+   again is where a half-emptied reservation could get in the way of a MapSharedMemory / MapTransferMemory window).
+   `ww_hot_cold` puts page protections on memory the GPU driver may import later (pinned at import, tested here on NVIDIA
+   only; AMD and Intel not run).
+Each key alone is also safe to try (0.35-0.38 ms); only both together reach the goal. Suggested: merge with the keys off,
+the user plays a session with both on (Verify steps), then flip the defaults together with or after 0055.
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
@@ -165,12 +245,26 @@ Unit tests for the page-set rules plus the poll time before/after and the render
   bitmap pass over the VAMM regions every 10 s). API `mem::ww::capture_diag`.
 - Keys `[memory] ww_hot_cold` (default 0) and `[memory] ww_hot_polls` (120): the feature itself, documented in
   `config/key-docs.tsv`; not debug keys (they change what the player gets).
+- Key `[memory] vamm_run_reserve` (default 0): the second mechanism, same status. API `mem::ww::vamm_reservation`,
+  `vamm_reservations_exist`.
+- `tests/tt/soak_rotate.tt`: kept (a general soak script; needs `-Seconds 1500 -Set test.wall_timeout_s=1600`).
+- No probe is left to remove.
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+Both keys are off by default: without step 1 the build plays as before.
+1. In `nxrt.ini` set `[memory] ww_hot_cold = 1` and `vamm_run_reserve = 1` (and `[sched] render_place = 3` until 0055 is in).
+2. Play 20+ minutes: load a save, walk Colony 9 and one other area, open the save/load list (slot pictures show), watch
+   one pre-rendered film (Event Theater) and one real-time cutscene. Expected: no flicker, no black slot pictures, no
+   crash or freeze, frame rate as before.
+3. In the session log, the lines `mirror_capture time` show `poll` at about 0.15 ms (2 ms without the keys) and
+   `mirror_capture poll` shows `hot/cold on`; there is no `unclaimed write fault` line.
 
 ## History
+- 2026-12-15 (xc1de-feature, second round): found why the poll could not get under 0.4 ms (GetWriteWatch cannot cross two
+  reservations; MapPhysicalMemory made one per granule) and added `[memory] vamm_run_reserve` (8c421e6, fd86c78). Measured
+  the four key combinations with `sched.render_place=3`: no frame loss with the split on; poll 2.0 -> 0.16 ms with both
+  keys. Guards and soak with both keys on: see Regression check. Both keys stay default off.
 - 2026-12-14 (xc1de-feature): design written and committed (0b085a8), then implemented behind `[memory] ww_hot_cold` (e32f084):
   unit tests and check green, 3 perf_rotate runs. The split works (poll 2.04 -> 0.40 ms, no errors, no unclaimed faults) but
   frames at the cap get worse with it (issue 0055); poll is above the 0.15 ms goal (pinned imported pages and the 1-word gap
@@ -182,3 +276,4 @@ Unit tests for the page-set rules plus the poll time before/after and the render
 - 2026-12-14 (main session): filed from 0047 at the user's request (item 5); next: fix (xc1de-feature, Opus), design first.
 - 2026-12-14 14:18: status new -> triaged
 - 2026-12-14 14:19: status triaged -> in-progress; branch  -> feature/write-watch-split
+- 2026-12-15 03:37: status in-progress -> fix-ready
