@@ -1,4 +1,4 @@
----
+﻿---
 id: 0053
 title: main's job polling spins without waiting: yield when it finds nothing (0047 item 6, 4-core)
 type: feature
@@ -94,6 +94,18 @@ ran while another agent-run started: not used.) missed events 0.0001 a frame in 
 - **Result: the job wait frees 0.7 of a core but on the 4-core stand-in it costs frame time (the render job's hand-over after a sleep is later than a poll
   sees it). So it cannot be default-on for the 4-core track; it stays opt-in. No gain for fps anywhere, a CPU-time gain on 6+ cores only.**
 
+### After unlock fix (review leg 2), DLL = branch at 51eadf8 on dev incl. 0058, "on" = `job_wait=2 limiter_wait=1000`
+Same method as Guards (`perf_rotate.tt`, `-Save film-0027`, `-DebugMode`, reference ini, `xc1de.fps=120 debug.enabled=1 xc1de.main_probe=600`, `sched.host_cpus=<mask>`,
+`sched.render_place=3` / `3000` on `ff000`, affinity set by a watcher right after start). Two measured turns (the two 10 s windows between PERF_MEASURE and PERF_END), hitch median 8.6-8.7 ms in all (not display capped); errors 0. The offs are redone (0058 changed the baseline).
+| mask | variant | run | fps (2 windows) | 1% low (2 windows) | main busy | missed events / frame |
+|---|---|---|---|---|---|---|
+| `ff` | off | `20261215-111622` | 116.0, 116.0 | 94.6, 94.0 | 8.62 ms (100 %) | - |
+| `ff` | on | `20261215-112215` | 115.9, 116.0 | 84.8, 97.0 | 2.45-2.68 ms (28-31 %) | 0.000-0.005 |
+| `ff000` pair A | off | `20261215-112521` | 114.8, 115.7 | 84.7, 88.5 | 8.65 ms (100 %) | - |
+| `ff000` pair A | on | `20261215-112849` | 115.7, 115.9 | 92.4, 91.5 | 3.05-3.07 ms (35-36 %) | 0.003-0.012 |
+| `ff000` pair B | off | `20261215-113218` | 114.1, 114.4 | 84.0, 84.9 | 8.66-8.79 ms (100 %) | - |
+| `ff000` pair B | on | `20261215-113546` | 115.6, 115.6 | 89.3, 89.7 | 3.24-3.31 ms (38 %) | 0.002-0.012 |
+- The busy saving holds (about 62-70 % of main's frame is asleep) and `ff000` is no longer worse: on is +0.8 to +1.5 fps and +3 to +7 on the 1% low against off in both pairs (the reverse of Guards, where it was -1.5 / -10 to -14). The offs on `ff000` are lower than in Guards (114.1-115.7 against 115.2-115.8, 1% low 84-88.5 against 88-94), which is the 0058/dev baseline; `ff` on has one 84.8 window (other window 97.0), within the off's spread. Missed events are 0.002-0.012 a frame (Guards: 0.0001). Not yet a decision to make the keys default-on: two pairs on one stand-in.
 ## Root cause
 Not a defect: the game's job waits poll (`main+0x9b1ba0`, a yield per pass that does not block on PC) and its limiter spins
 (`main+0x979680`). At 120 fps main polls 6.5 of 8.6 ms, 6.1 of them waiting for the render job.
@@ -187,3 +199,5 @@ against 116.0 / 99.7, 0.002 missed events a frame. Leg 3 (job_wait=2): off 100 %
   three ctest targets (xc1de_fx_arena_rules, grass_draw_rules, pad_select) are not built by the default target, not touched by this branch. Spin-then-sleep filed as 0065.
 - 2026-12-15: status in-progress -> fix-ready
 - 2026-12-15 10:55: status in-progress -> fix-ready
+- 2026-12-15 (xc1de-feature, re-measure after the unlock fix): six runs (Evidence "After unlock fix"). Verdict: the busy saving holds (main busy 100 % -> 28-38 %), and `ff000` is no longer worse, it is better with the keys on (+0.8..1.5 fps, +3..7 on the 1% low, two pairs); `ff` unchanged within noise. Status stays fix-ready; default-on is the main session's call (0065 may still help the hand-over).
+
