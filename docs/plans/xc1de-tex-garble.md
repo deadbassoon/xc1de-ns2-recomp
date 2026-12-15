@@ -37,3 +37,9 @@ re-hashes the storage: a Warning "its memory changed since the upload with no wr
    `nvnTextureWriteTexels`?) and report it properly; then `trace_tex_heal` as a stopgap check.
 3. If it does not fire (memory was already garbage at upload and never changed): the game drew before writing, or the upload
    read the wrong place (layout / offset); compare the storage with the `.tmb`.
+
+## Result (2026-12-14, investigator)
+
+Save pictures: cause found, see issue 0011 "Root cause": the pictures' draw-once gate (vertex-stage storage write,
+`vs 1c5c6103b8077dba`) stays in the pool copy under `mirror_capture` + `mirror_gfx_storage_writeback = 0`. The CPU-write
+theory above (missed flush) is ruled out: the `.tmb` bytes are in memory before the first draw. Clothes flash: not covered.

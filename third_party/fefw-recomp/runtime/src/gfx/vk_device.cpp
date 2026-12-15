@@ -1515,25 +1515,30 @@ std::string Device::query_device_fault() const {
     return impl_->fault_text;
 }
 
+const char* Device::intern_checkpoint(const char* tag) const {
+    if (!impl_ || !features_.device_diagnostic_checkpoints || !vkCmdSetCheckpointNV || !tag || !*tag) return nullptr;
+    std::lock_guard<std::mutex> lk(impl_->cp_mu);
+    auto it = impl_->cp_intern.find(tag);
+    if (it != impl_->cp_intern.end()) return it->second.get();
+    if (impl_->cp_intern.size() < 4096) {
+        const size_t n = std::strlen(tag) + 1;
+        auto buf = std::make_unique<char[]>(n);
+        std::memcpy(buf.get(), tag, n);
+        const char* stable = buf.get();
+        impl_->cp_intern.emplace(tag, std::move(buf));
+        return stable;
+    }
+    return "<checkpoint-cap>";
+}
+
+void Device::cmd_checkpoint_stable(VkCommandBuffer cb, const char* stable) const {
+    if (!stable || !cb || !vkCmdSetCheckpointNV || device_lost()) return;
+    vkCmdSetCheckpointNV(cb, stable);
+}
+
 void Device::cmd_checkpoint(VkCommandBuffer cb, const char* tag) const {
     if (!impl_ || !features_.device_diagnostic_checkpoints || !vkCmdSetCheckpointNV || !cb || !tag || !*tag || device_lost()) return;
-    const char* stable = nullptr;
-    {
-        std::lock_guard<std::mutex> lk(impl_->cp_mu);
-        auto it = impl_->cp_intern.find(tag);
-        if (it != impl_->cp_intern.end()) {
-            stable = it->second.get();
-        } else if (impl_->cp_intern.size() < 4096) {
-            const size_t n = std::strlen(tag) + 1;
-            auto buf = std::make_unique<char[]>(n);
-            std::memcpy(buf.get(), tag, n);
-            stable = buf.get();
-            impl_->cp_intern.emplace(tag, std::move(buf));
-        } else {
-            stable = "<checkpoint-cap>";
-        }
-    }
-    vkCmdSetCheckpointNV(cb, stable);
+    vkCmdSetCheckpointNV(cb, intern_checkpoint(tag));
 }
 
 std::string Device::query_checkpoints() const {
