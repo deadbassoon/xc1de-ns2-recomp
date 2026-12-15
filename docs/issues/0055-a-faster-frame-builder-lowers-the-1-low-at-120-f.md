@@ -2,11 +2,11 @@
 id: 0055
 title: A faster frame builder lowers the 1% low at 120 fps (guest waits rise)
 type: bug
-status: triaged
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@55194a0
-branch:
+branch: feature/render-pacing
 plan:
 reports: []
 soak:
@@ -158,7 +158,37 @@ Not the builder: two runtime properties that any change of the guest's timing ex
 The +1 ms `guestWait` is the builder idling (`WaitProcessWideKeyAtomic` for the next frame's work) and costs nothing.
 
 ## Fix
-Proposed (for xc1de-feature; this issue gates 0050 and 0054):
+Done (commits on feature/render-pacing; `notes/threads.md` does not exist in this repo, so the "no fps change" note lives only in the
+`render_place` key text, now updated in config/keys.tsv and key-docs.tsv):
+1. `kernel/host_place.cpp`: `[sched] render_place` default `auto`: a whole physical core no console core uses, inside the process affinity,
+   in the L3 domain holding most console cores (`GetLogicalProcessorInformationEx(RelationCache)`), a core other than processor 0's preferred.
+   None free, or console cores sharing physical cores (4-core CPUs, SMT as cores): left to Windows (= `off`), logged
+   (`render_place = auto: no free physical core ...`). The builder's console core is approximated by "the L3 domain with most console cores".
+2. `gfx/frame_limiter.cpp`, `play.cpp`: `FrameLimiter::set_min_interval_ms`: with vsync on and a fifo mode, the interval between frame
+   starts is never under the refresh period (`apply_frame_cap`; key `[latency] refresh_floor`, default on). Not done: stamping the hitch ring after the limiter.
+Review round 1 (commit 59bb611):
+1. Limiter floor: the schedule is now `FrameSchedule` (`include/nxrt/frame_limiter.h`, used by `begin_frame_nohook`); the floor counts from the previous
+   frame's intended release (its scheduled start, or its arrival when it came later), not from the time the thread woke. A late wake-up no longer moves
+   the schedule; a frame that arrives late is still followed by a full floor. An interval can be under the floor by the previous wake-up's lateness.
+2. `auto` is `pick_render_core()` in the new `kernel/host_place_pick.h` (no runtime state, so it is tested on made-up CPUs). Processor 0's core is taken
+   only when another free core remains (7900X3D: five more); as the machine's last free core (4C/4T, 4C/8T with 3 console cores) it is left to Windows.
+3. Cores of other nxrt processes are not taken: a named mutex per processor (`Local\nxrt_cpu_<n>`, `CpuRegistry`) is held for the console cores' physical
+   cores and the render core; `auto` skips processors held elsewhere and takes its core atomically (retry when another process wins). For processes
+   built before this change `sched_slots_held_elsewhere()` (`sched.cpp`) maps the console-core slot mutexes they hold to processors (exact for the
+   same settings and affinity, a guess otherwise).
+4. `auto` candidates are cut to `[sched] host_cpus` when it is set (`si.pool`); without it: the guests' pool plus processor 0's core, inside the process
+   affinity. Efficiency cores are never taken (the pool can contain them on a 6P+E CPU).
+Review round 2 (commit f543d74):
+1. Which mode runs: the user's `controls.ini` has `[latency] mode = off`, and agent-run copies that file into the sandbox, so every run of this issue
+   and the user's play pace with the limiter (`lowlat: low latency: off (mode 0, backend none)`); the gap was for `mode = auto/on` only. Now
+   `apply_frame_cap` hands the floor to the low-latency module (`lowlat_note_cap(cap, floor_ms)`), and the Reflex minimum interval is
+   `lowlat_min_interval_us(cap, floor)` (`include/nxrt/lowlat_interval.h`): the cap's period, never under the refresh period. With vsync the cap is
+   already under the refresh rate (116, or hz x 0.9995), so the number changes only for a cap above the refresh rate; what Reflex does after a late
+   frame is the driver's and is not measured. In this game the present-call limiter (`nvn_present.cpp:155`, which does not ask `paces_frames`) waits
+   with its floor under Reflex too; the skipped wait is the main-loop path (`play.cpp:1037/1925`) of other games.
+2. `nxrt_mutex_held()` (`host_place_pick.h`): a name that cannot be opened for any reason but ERROR_FILE_NOT_FOUND is held. Used by
+   `CpuRegistry::others()` and `sched_slots_held_elsewhere()`.
+Original proposal:
 1. **Place nvn-render by default** (`kernel/host_place.cpp`): a new `render_place = auto` default that gives the render thread a
    physical core the console core model leaves free **in the same L3 domain as the builder's console core** (on the 7900X3D:
    processors 0-1, i.e. today's `render_place=3`; on a one-CCD CPU: any free core; never an SMT sibling of a console core). The
@@ -172,23 +202,72 @@ Proposed (for xc1de-feature; this issue gates 0050 and 0054):
 Either one alone helps; 1 is measured (render_place=3), 2 is reasoned from the traces. Land 1 first, then re-measure 0050 on/off.
 
 ## Regression check
-<!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
-golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
-`agent-run.ps1 -Save film-0027 -Script tests\tt\perf_rotate.tt -Seconds 200 -DebugMode -Set xc1de.fps=120,memory.ww_hot_cold=1,sched.place_log=1`
-(plus `prof.trace=<file>` for the p99): before (render_place off) 1% low 75-84 in the measured windows, trace p99 12.2 ms, 49 frames
-over 11 ms; target (as `render_place=3`, run 154130): 1% low >= 94, trace p99 <= 9 ms, no frame over 13 ms, `place_log` shows
-nvn-render on the builder's L3 domain. For fix 2 a frame_limiter unit test: after a frame late by 2 periods, the next two
-release times are >= 1/refresh apart.
+Unit test `gfx_limiter.min_interval_floor_after_late_frame` (`runtime/tests/gfx/test_frame_limiter.cpp`; built standalone with clang-cl
+against frame_limiter.cpp): a 116 fps limiter, a frame 4 ms late, shortest interval after it: **7.79 ms without the floor (before),
+8.33 ms with it (after)**, refresh period 8.33.
+Game runs (sandbox `render-pacing`, DLL of this branch, reference ini, `-Save film-0027 -Script tests\tt\perf_rotate.tt -Seconds 200 -DebugMode`,
+-Set `xc1de.fps=120,sched.place_log=1,nvn.replay_stats=600`; "base" adds `sched.render_place=off,latency.refresh_floor=0`; windows PERF_MEASURE..PERF_END,
+two 10 s hitch lines each; the 0054 survey agent's games ran between mine, never during: the agent-run lock; its process-affinity watchers also
+caught one of my runs, see History). Run folders under `F:\Games\XB\work\sandbox\render-pacing\runs\20261214-...`:
+| variant | run | mean fps | 1% low | replay / guestWait ms | nvn-render |
+|---|---|---|---|---|---|
+| unpinned base | 163439 | 110.9 / 114.7 | 69.0 / 81.2 | 7.0, 6.3 / 0.8, 0.5 | Windows (15) |
+| unpinned new (auto + floor) | 161028 | 116.0 / 116.0 | **97.0 / 98.9** | 4.9, 5.0 / 0.9 | `auto`: ideal 15 -> 0, affinity 3 |
+| fff base (0047 reproducer) | 161714 | 115.5 / 115.3 | 74.6 / 70.1 | 6.2 / 1.1 | Windows |
+| fff new | 162044 | 114.3 / 115.6 | 77.7 / 85.7 | 6.7, 6.6 / 1.2, 1.0 | auto: no free core (6 console cores on fff): left to Windows |
+| ff (4 cores + SMT, pinned) base | 162412 | 116.0 / 116.0 | 95.3 / 98.1 | 5.0 / 0.8 | Windows |
+| ff new, first try (auto on core 0) | 164140 | 115.8 / 115.8 | **81.1 / 83.1** | 5.2 / 0.4 | auto: affinity 3 (core 0, which the 4-core model leaves for interrupts) |
+| ff new, with the SMT fallback | 164557 | 115.9 / 115.9 | 94.3 / 96.0 | 5.3 / 0.9 | auto: console cores share physical cores: left to Windows (as base) |
+Fix after the 164140 run: `auto` does nothing when the console cores share physical cores (SMT used as cores = 4-core CPUs).
+(162741: the stand-in's pin was overwritten 3 s after start by another agent's watcher (0xFF000): not used.)
+Reading: the 7900X3D unpinned case reaches the issue's target (1% low >= 94; before 69-81). `fff` gains little (floor only; nothing to place).
+On the 4-core stand-in the unplaced base is already at 95-98, and placing the render thread on core 0 made it worse: hence the fallback.
+
+### After review round 1 (DLL 59bb611 clean)
+Unit tests, built standalone with clang-cl (test_main.cpp + the test + the header / frame_limiter.cpp; the runtime's ctest build was not run):
+- `gfx_limiter.floor_keeps_mean_rate_under_jittered_wakeups` (simulated clock, 120 Hz, cap 119.94, wake-ups 0-60 us late, every 50th 0.5 ms):
+  **before (floor from the actual start, `-DNXRT_TEST_FLOOR_FROM_ACTUAL_START`): mean 8.3727 ms = 119.435 fps, FAIL; after: 8.33753 ms = 119.940 fps, pass.**
+  `floor_after_late_arrival_simulated` and the real-clock `min_interval_floor_after_late_frame` (7.75 ms without the floor, 8.333 with) pass; group 14/14.
+- `kernel_render_place` (new, `tests/test_kernel_render_place.cpp`), 6/6 pass. Against the round-0 rules (a scratch copy of the header: processor 0's
+  core always a fallback, no reserve, no usable mask) 4 of 6 fail: 4C/4T and 4C/8T with 3 console cores picked processor 0's core (finding 2),
+  reserved cores were picked (3), `host_cpus` masks were ignored (4), an efficiency core was picked on 6P+4E. `registry_between_processes`: what one
+  registry holds the other sees and cannot take.
+Game runs, same command as above (`-Save film-0027 -Script tests\tt\perf_rotate.tt -Seconds 200 -DebugMode -Wait 3600`, reference ini; `settings` off the
+defaults from -Set: `xc1de.fps=120`, `sched.place_log=1`, `nvn.replay_stats=600`, `debug.enabled=1`; base adds `sched.render_place=off`,
+`latency.refresh_floor=0`; fff adds `sched.host_cpus=fff`; ff adds `sched.host_cpus=ff` with the game started from a shell pinned to ff, affinity
+read back as ff twice per run). Area load `mpfmap/ma0101` in every log. Windows PERF_MEASURE..PERF_END:
+| variant | run | mean fps | 1% low | replay / guestWait ms | nvn-render |
+|---|---|---|---|---|---|
+| unpinned base | 20261214-220357 | 115.9 / 116.0 | 90.6 / 93.0 | 6.0, 5.9 / - | Windows: ideal 22 (frequency CCD) |
+| unpinned base (repeat, paired) | 20261215-024245 | 116.0 / 116.0 | 99.3 / 100.5 | 5.6, 5.5 / 0.2 | Windows: ideal 3 (V-cache CCD, a console core's sibling) |
+| unpinned new | 20261215-040548 | 116.0 / 116.0 | 97.8 / 98.8 | 4.8, 4.7 / 0.4, 0.3 | auto: ideal 1 -> 0, affinity 3 |
+| fff base | 20261214-231310 | 116.0 / 116.0 | 101.5 / 101.8 | 4.8 / 0.2 | Windows: ideal 3 |
+| fff new | 20261214-231846 | 115.7 / 116.0 | 94.1 / 98.0 | 5.4 / 0.5 | auto: no free core (console cores on fff, usable fff): Windows, ideal 15 |
+| ff pinned base | 20261214-235713 | 116.0 / 116.0 | 94.7 / 95.1 | 5.1 / 1.1 | Windows: ideal 2 |
+| ff pinned new | 20261215-000035 | 116.0 / 116.0 | 94.3 / 96.5 | 5.0 / 0.2 | auto: console cores share physical cores: Windows, ideal 2 |
+Reading: every run holds the cap. The base depends on where Windows happens to put nvn-render: on the frequency CCD (22) replay 6.0 ms and 1% low 91-93,
+beside the console cores (3) 5.5 ms and 99-100; `auto` gives 4.7-4.8 ms and 98-99 every time. The lows of 69-81 of the first table's bases did not
+recur tonight (fewer runs overlapped; other agents' builds not recorded), so the pairs do not show a gain from the floor, and fff/ff differ within
+run-to-run noise (fff new 94-98 vs base 101: nothing is placed in either; one run each, not repeated). The fff and ff pairs ran back to back; the
+unpinned "new" run lost the game slot twice (an hour's wait each), so its pair is 024245 / 040548, 80 minutes apart.
+
+### After review round 2 (DLL f543d74 clean)
+- `gfx_lowlat_interval.reflex_interval_is_never_under_the_refresh_floor` (new, `tests/gfx/test_lowlat_interval.cpp`): 116 on 120 Hz 8620 us, vsync cap
+  8337 us, 144 on 120 Hz **8334 us (before: 6944, the cap's period alone)**; pass.
+- `kernel_render_place.registry_unopenable_name_counts_as_held` (new): a mutex with an empty DACL, `OpenMutexA` refused with error 5; **before (the
+  round-1 `others()`): processor reported free, 2 checks FAIL; after: held, `hold()` returns 0, pass** (group 7/7). Both built standalone as above.
+- Confirmation run `20261215-042828` (same command; -Set `xc1de.fps=120, sched.place_log=1, nvn.replay_stats=600, latency.mode=auto`, `debug.enabled=1`):
+  PASS, 0 errors; `low latency: on (backend NVIDIA Reflex)`, `Reflex sleep mode set: ... interval 8620 us`, limiter in the present call;
+  measured windows 116.0 / 116.0 fps, 1% low 101.6 / 100.2, replay 4.7 ms, `auto`: ideal 3 -> 0, affinity 3.
 
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
-None (existing keys only: `diag.wait_sites`, `diag.hitch_ms`, `prof.trace`, `sched.place_log`, `sched.render_place`). Traces:
-`F:\Games\XB\work\sandbox\builder-pacing\ft-*.txt`; the analysis was ad-hoc scripts over `ftrace_report.load` (frame-mark
-intervals, zones per frame, present.end sequences).
+None new beyond the setting `[latency] refresh_floor` (promoted: keys.tsv/key-docs.tsv, default on; the escape hatch for the limiter floor).
+`[sched] render_place` default is now `auto` and logs what it chose (`render_place = auto: ...`); `place_log` unchanged.
+Round 1: no probes. The `auto` log line now also names the usable mask and the processors reserved by other nxrt processes.
 
 ## Verify steps
-<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Play at 120 fps in the field turning the camera (any 6+ core CPU with a free core): no new hitching; the log has `render_place = auto: ...`.
+2. 4-core or 6-core CPU (or any case with no free core): log says `render_place = auto: no free physical core ... left to Windows`; frame pacing as before.
 
 ## History
 - 2026-12-14 14:53: new
@@ -198,3 +277,40 @@ intervals, zones per frame, present.end sequences).
 - 2026-12-14 15:58 (xc1de-investigator): cause found. 8 runs in sandbox builder-pacing (off/on at fps 120 traced, present_ahead 0, fps 100, render_place 3): the unplaced render thread (frequency CCD) slows when the builder leads, and a 116 cap on 120 Hz fifo turns each miss into a cascade; render_place=3 gives on 116/98 with no frame over 11 ms. Fix proposed (default placement, then limiter floor at the refresh period); next: xc1de-feature.
 - 2026-12-14 15:57: status in-progress -> triaged; branch feature/builder-pacing -> 
 - 2026-12-14 (main session): findings taken to dev from feature/builder-pacing (an investigation branch carrying the unreviewed 0050 code; not merged). Fix goes on feature/render-pacing from dev; reproducer on dev: sched.host_cpus=fff (0047 hcfff) or present_ahead/fps 120 perf_rotate; 0050 reruns its key on/off after this lands.
+- 2026-12-14 15:57: status triaged -> in-progress; branch  -> feature/render-pacing
+- 2026-12-14 16:50 (xc1de-feature): implemented fix 1+2, unit test, runs in the table above. Paused for the 17:00 stop. Next: (a) read the `new-ff3`
+  run (4-core stand-in with the SMT fallback; expect nvn-render left to Windows and 1% low back near base 95-98), (b) fill Verify steps, set status fix-ready,
+  (c) optional: unpinned floor-only vs place-only attribution; hitch ring stamp after the limiter. Pin tool: scratchpad pin.ps1 must start
+  before agent-run and check the log says `host_cpus ff: using processors ff of ff`; another agent's watcher can re-pin a run (seen once).
+- 2026-12-14 16:52 (xc1de-feature): 164557 (SMT fallback, 4-core stand-in) = base within noise; status fix-ready. Not done: threads.md (absent), hitch-ring stamp, floor-only vs place-only attribution.
+- 2026-12-14 16:49: status in-progress -> fix-ready
+- 2026-12-14 16:52: status fix-ready -> in-progress
+- 2026-12-14 16:55 (main session): review round 1, 4 findings (fix all, then rerun the table; paused for the night at the user's request):
+  1. `frame_limiter.cpp:189` the refresh floor is measured from `s.prev_start` (actual start), so wake-up lateness accumulates: with
+     the vsync cap hz*0.9995 the margin over the floor is 4.2 us, every late wake pushes the schedule back with no catch-up, the mean
+     rate falls under the cap, and refreshes without a new frame come every few hundred frames. Measure from the previous
+     scheduled time, or allow slack. Add a test of the mean interval under jittered wake-ups, not only the shortest one.
+  2. `host_place.cpp:130` 4C/4T (SMT off): console cores on 3 distinct physical cores, `distinct < si.cores` does not catch it,
+     `fallback` pins the render thread to processor 0 alone: the measured regression (96 -> 82) becomes the default. Leave it to
+     Windows when the only candidate is processor 0's core (or fewer than 2 free processors); fix the header comment.
+  3. `host_place.cpp:124` hard affinity to one core ignores cores reserved by other nxrt processes (sched pick's per-process
+     registry): a sandbox next to the user's game can pin onto the other's console cores. Exclude reserved cores, or keep the pool
+     as affinity and set only the ideal processor.
+  4. `host_place.cpp:91` `auto` ignores `[sched] host_cpus`: intersect candidates with `si.pool` / the configured mask.
+- 2026-12-15 04:30 (xc1de-feature): review round 1 fixed (59bb611): floor from the intended release + mean-interval test; `auto` leaves the machine's
+  last free core alone, skips cores of other nxrt processes (per-processor registry + slot probe), respects host_cpus; unit tests with before/after;
+  table rerun (7 runs). Not done: the runtime's ctest build (tests built standalone), a two-process game run of the registry (one game slot),
+  hitch-ring stamp after the limiter. Open: the floor's gain is not visible in tonight's pairs (bases already at 91-101).
+- 2026-12-15 04:17: status in-progress -> fix-ready
+- 2026-12-15 (main session): review round 2, 2 findings (fix each with a unit check, then a short confirmation run):
+  1. `gfx/play/play.cpp:532` with Reflex / Anti-Lag pacing the frame (`ll->paces_frames()`), `play.cpp:1037` skips `limiter.begin_frame_nohook()`
+     and `lowlat_note_cap` only gets the cap: the refresh floor never applies under `[latency] mode = auto` on NVIDIA with vsync on. Hand the floor
+     to the low-latency pacer (minimum interval >= refresh period) or keep the limiter wait while a floor is set. Check which mode the reference ini /
+     the user's ini actually run.
+  2. `kernel/host_place_pick.h` `CpuRegistry::others()` counts a processor as free when `OpenMutexA` fails for any reason, including
+     ERROR_ACCESS_DENIED (an elevated nxrt process's mutex); `hold()` then fails and `pick_auto` retries the same core 4 times. Treat any failure
+     other than ERROR_FILE_NOT_FOUND as held; same in `sched_slots_held_elsewhere`'s `held` lambda.
+- 2026-12-15 04:25: status fix-ready -> in-progress
+- 2026-12-15 04:40 (xc1de-feature): review round 2 fixed (f543d74), two unit checks with before/after, one confirmation run with `latency.mode=auto`
+  (116 fps, 1% low 100-102). Not done: the runtime's ctest build; Reflex's behaviour after a late frame on the main-loop path (no game here uses it).
+- 2026-12-15 04:36: status in-progress -> fix-ready
