@@ -2,7 +2,7 @@
 id: 0064
 title: Grass pool: link the extra cell-pool blocks from entry hooks on X's constructor and teardown (re-lift)
 type: chore
-status: in-progress
+status: fix-ready
 severity: S3
 area: gfx
 found_in: dev@0bd998f
@@ -70,6 +70,14 @@ Not a visible defect: a design simplification. The 0057 review findings (its His
    Settings: tests/ini/reference.ini + `-DebugMode -Set xc1de.fps=120,xc1de.grass_distance=4,xc1de.grass_probe=1,
    xc1de.grass_dense_max=N,prof.sample_hz=250` (1.5 run: without the last two), `-Exe F:\Games\XB\work\measure\grass-pool\xc1de_boot.exe`.
 
+5. [measured, review 3.1] Whole-X clean judgement at each teardown (X0's pool node at X0+0x2000 free and 0x380000 again, and each
+   set block one free node): pool_grass.tt, test exe, x2.5, run `20261215-135408`: 3 teardowns (title return, 2 area changes), all
+   from main+0x67d834 (the return of `bl 0x6d9470` at 0x67d830, the owner's release f_710067d800), all "every cell back", the set
+   free and reused by the next X 150 ms later. No teardown from the ctx path (0x67c798) or 0x7425a0 / 0x742a40 occurred; none judged
+   unclean, so no set is lost per title return. The game's free f_71006a0970 (read in the lift) merges a freed node into its free
+   physical predecessor (+0x40) and its free successor (+0x38) into it, zeroing the absorbed header: the lowest header survives, so
+   X0+0x2000 of full size and free means all of X0's pool is back.
+
 ## Root cause
 0057's design could see X only at the effect renderer's frame begin (the draw thunk main+0x653c10, the one hook it had), so X's
 construction, rebuild and teardown were guessed from its free list and arena layout, and the dense cap was decided at the area's
@@ -99,6 +107,10 @@ not merged):
   the cells' u16 counts, every call, native or lifted); at >= `kListCountGuard` (60000 of 65535) `list_count_high()` logs a W line and
   turns the dense ring back to 1.5x for the session (rule 8's `count_ok`, through the dense epoch / grass watcher). Without the native
   draw armed (`native_grass_draw = 0`, no FMA) the guard does not run; the cap is a debug key until 0056.
+- Review 3.1: "clean" at teardown is all of X: X0's pool back (node X0+0x2000 free, size 0x380000) as well as the set's blocks,
+  judged before `g_dtor` (X0 readable). An unclean teardown keeps the set out and logs the caller (lr) and which part was in use.
+- Review 3.2: a dense draw call whose two lists hold >= `kListCountGuard` instances is not drawn (`rules::count_draws`; the hook
+  returns it handled, nothing written) besides turning the ring back to 1.5x; each call is judged on its own count.
 - Rule 8, `dense_ring_ok()` = extension in place and the stream ours and no list near the u16 count and the constructor hook has run
   and every X alive holds a set.
   Without the sites it never holds: the ring stays at 1.5x (the pre-0057 behaviour). Each change bumps `dense_epoch()`; gfx_ns2.cpp's
@@ -163,6 +175,14 @@ Open questions, answered in the main session (2026-12-15):
   cell pool and 6144 KiB instance stream`, no stream write, no hooks. Settings: reference.ini + `-DebugMode -Set
   xc1de.grass_distance=4,xc1de.grass_probe=1`. (agent-run labels both runs `fba39f6, dirty`: the DLL was linked from the tree that
   became 2c772a9 before it was committed.)
+- Review round 3 (@ 25ee327): unit test OK (0 failed; `pool_count_guard` extended with `count_draws` at guard-1 / guard / 65535 /
+  past the u16). pool_grass.tt, test exe, x2.5: `F:\Games\XB\work\sandbox\grass-pool-hooks\runs\20261215-135408` agent-run PASS
+  (0 errors, 37673 frames, 116 fps), check PASS: radius 125 in all 100 judged lines, pool empty 0 samples, least free 7646 KiB, stream
+  max 1968 KiB (35989 instances); 3 teardowns from main+0x67d834, all "every cell back", set reused; no guard line. No-site smoke,
+  install exe: `...\runs\20261215-140035` PASS, 0 errors, `grass_dense_max = 1.5` line, no hooks. Settings: reference.ini +
+  `-DebugMode -Set xc1de.fps=120,xc1de.grass_distance=4,xc1de.grass_probe=1,xc1de.grass_dense_max=2.5` (smoke: `-DebugMode -Set
+  xc1de.grass_distance=4,xc1de.grass_probe=1`). (agent-run labels both `fc8a1fd`: the DLL was linked before the commit 25ee327; the
+  new log lines show it is the round-3 code.) check.ps1 ok.
 - check.ps1 ok.
 
 ## Diagnostics added
@@ -283,3 +303,8 @@ Needs a re-lift with the new sites (`xc1de/sites/sites-main.txt`: 71006d8920, 71
      no instances written) until the watcher has re-applied 1.5x. A few frames of missing grass in a debug-only mode is the safe
      side. Extend `pool_count_guard` or add a test for the skip.
 - 2026-12-15 13:51: status fix-ready -> in-progress
+- 2026-12-15 (xc1de-feature, Opus): review round 3 fixed (@ 25ee327). (1) Teardown judges all of X (X0's pool + the set) before
+  `g_dtor`, logs the caller; in pool_grass.tt all 3 teardowns came from the owner's release (main+0x67d834) and were clean, so no
+  set is lost per title return. (2) A draw call at/over the u16 guard is skipped (handled, nothing written); test in
+  `pool_count_guard`. Runs 135408 (test exe, x2.5) PASS / check PASS, 140035 (no-site smoke) PASS.
+- 2026-12-15 14:02: status in-progress -> fix-ready
