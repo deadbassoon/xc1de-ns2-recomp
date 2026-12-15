@@ -70,3 +70,10 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-15 09:01: new
 - 2026-12-15 (main session): filed after 0057 review round 2; user: let 0057 finish on its current design, this is the follow-up. After 0057 merges; pairs with 0060's re-lift.
 - 2026-12-15 (main session): the 2.5 cap from 0057 was a cost limit of the lifted dense draw (4.2 ms at x2.5, 4.5 at x3); with 0060's native draw (~14x faster, ~0.3 ms at x2.5 derived) it no longer holds. Re-measure the range with the native draw active (after the re-lift): x2.5 / x3 / x4 with fps, pool free, stream high-water, u16 list counts, GPU time and shots; cap = the largest that holds and still looks different (stream high-water barely grew 2.5 -> 3, so the game may fade far grass anyway).
+- 2026-12-15 (main session): 0057 closed unmerged; this issue now carries the whole grass-pool work. Take from feature/grass-pool
+  (@c83c5b2, do not merge that branch): the set reservation and free_kernel_tail (fx_arena.cpp install_pool, RT memory.cpp), the 24 MiB
+  stream with its pointer check, fx_arena_rules.h + xc1de/tests/fx_arena_rules_test.cpp (decision logic), the grass_probe extension,
+  tests/tt/pool_grass.tt (with its AREA section: title and reload) + grass_pool_check.py, and the 0057 issue's findings (X0 layout,
+  free list, constructor fn 0x6d8920 / 0x6d91a8..0x6d9254, teardown 0x6d9470, grid teardown 0x69ec68). Its review rounds 1-3 (0057
+  History) are the failure cases the hooks must make impossible: the release must wait until the old grid's cells are gone (teardown
+  hook), not a frame count. Start from dev in a new worktree. Then 0056 (the setting) after this.
