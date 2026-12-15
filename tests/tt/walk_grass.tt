@@ -1,0 +1,34 @@
+# Issue 0037: walking performance in grass (where the grass grid's cell walks run). Loads save slot 2 of fixture film-0027 (Colony 9
+# outskirts by day, a grass field towards the shore, as field_0032.tt / perf_rotate_grass.tt), then walks forward and back: one
+# pair warm-up, two pairs measured.
+#   powershell -File tools\dev\agent-run.ps1 -Save film-0027 -Script tests\tt\walk_grass.tt -Seconds 200 -DebugMode -Set xc1de.fps=120,xc1de.grass_distance=4,xc1de.grass_probe=1,prof.sample_hz=250[,gfx.shadow_scale=4]
+# Check the place first (log: mpfmap/ma0101 loaded; shot `loaded`). Numbers: the 10 s `hitch:` windows inside PERF_MEASURE..PERF_END
+# (fps, 1% low, render-thread idle); with grass_probe the `grass probe:` lines give the cell pool's free bytes while walking
+# (pass: pool empty in 0 samples). `for <n>` counts frames: compare runs at the same [xc1de] fps only.
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press UP for 12
+@sleep 1500
+press A for 12
+@sleep 6000
+press A for 12
+@log walk: load confirmed
+@sleep 45000
+@shot loaded
+@log SCENE start walk
+@log PERF_WARMUP
+stick left 0 1 for 720
+stick left 0 -1 for 720
+@log PERF_MEASURE
+stick left 0 1 for 720
+stick left 0 -1 for 720
+stick left 0 1 for 720
+stick left 0 -1 for 720
+@log PERF_END
+@shot end
+@sleep 2000
+@pass
