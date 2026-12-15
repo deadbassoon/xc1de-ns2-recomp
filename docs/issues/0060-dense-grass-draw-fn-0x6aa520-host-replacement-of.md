@@ -2,11 +2,11 @@
 id: 0060
 title: Dense grass draw fn 0x6aa520: host replacement of its per-instance loop
 type: feature
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@477f590
-branch:
+branch: feature/grass-draw-native
 plan:
 reports: []
 soak:
@@ -67,3 +67,4 @@ The A/B compare (fails if the replacement is altered, passes as shipped); before
 - 2026-12-14 22:10: new
 - 2026-12-14 (main session): filed from 0057's findings; next: fix (xc1de-feature on Fable, tonight's grant), reconcile with 0054 first.
 - 2026-12-14 22:10: status new -> triaged
+- 2026-12-14 22:10: status triaged -> in-progress; branch  -> feature/grass-draw-native
