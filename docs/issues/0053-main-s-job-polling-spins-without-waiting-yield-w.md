@@ -2,7 +2,7 @@
 id: 0053
 title: main's job polling spins without waiting: yield when it finds nothing (0047 item 6, 4-core)
 type: feature
-status: in-progress
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -76,6 +76,24 @@ the reference ini: `debug.enabled=1`, `xc1de.fps`, `sched.render_place=3`, `xc1d
   pump (`play::busy_pump`, run before every SVC of main) never ran and the render thread's `SetWindowTitle` blocked for good.
   The wait is now followed by the game's own yield call.
 
+### Guards (leg 3), DLL 29fe4bc (cd51b90 `job_wait = 2` + dev), `xc1de.job_wait=2 xc1de.limiter_wait=1000` = "on"
+Same method (`perf_rotate.tt`, `-Save film-0027`, reference ini, `debug.enabled=1`, `xc1de.main_probe=600`, `sched.render_place=3`, `3000` on `ff000`;
+process affinity set by a watcher right after start; hitch median 8.6 ms = not display capped). Measured turns only; busy = frame - asleep.
+| mask / fps | run (off, on) | fps | 1% low | main busy | verdict |
+|---|---|---|---|---|---|
+| `ff` 120 | `20261215-074950`, `-075320` | 115.9 / 115.9 | 95.8 / 96.3 | 100 % / 32 % | same |
+| `fff` 120 | `-082002`, `-083125` | 116.0 / 116.0 | 95.5 / 99.0 | 100 % / 25 % | same |
+| unpinned 120, `render_place=3` | (on only) `-084207` | 116.0 | 99.5 | 31 % | same as the 0215-025409 off/on |
+| unpinned 120, **`render_place=auto`** | (on only) `-084836` | 116.0 | 100.1 | 30 % | holds 116 |
+| 60 fps unpinned | `-091034`, `-092434` | 55.8 / 55.8 | 55.0 / 53.3 | 100 % / 80 % | same (noise); the game's limiter does not spin at 60 here (0 rounds), main's 13.8 ms "other" is not it |
+| **`ff000` (4 cores)** | `-080544`, `-095217` / `-094222`, `-095539` | 115.8, 115.2 / 114.0, 113.2 | 93.8, 88.0 / 81.4, 77.2 | 100 % / 40-43 % | **on is worse: -1.5 fps, -10 to -14 on the 1% low, in both pairs** |
+(The first `ff000` on run `-081230` was display-capped at 60 Hz (main session's note) and is not used. `ff000` with `limiter_wait` alone `-100139`
+ran while another agent-run started: not used.) missed events 0.0001 a frame in every on run; errors 0 everywhere.
+- 0026 script (`event_theater_0026.tt`, on, 420 s): PASS, errors 0 (`-100130`). 0027 (`film_0027.tt`, on, 440 s): PASS, errors 0 (`-094540`).
+- Load time: `ma0101` first appears at t=101.5 (on, 4 runs) against 104.6 / 100.9 (off): no difference.
+- **Result: the job wait frees 0.7 of a core but on the 4-core stand-in it costs frame time (the render job's hand-over after a sleep is later than a poll
+  sees it). So it cannot be default-on for the 4-core track; it stays opt-in. No gain for fps anywhere, a CPU-time gain on 6+ cores only.**
+
 ## Root cause
 Not a defect: the game's job waits poll (`main+0x9b1ba0`, a yield per pass that does not block on PC) and its limiter spins
 (`main+0x979680`). At 120 fps main polls 6.5 of 8.6 ms, 6.1 of them waiting for the render job.
@@ -92,12 +110,12 @@ Not a defect: the game's job waits poll (`main+0x9b1ba0`, a yield per pass that 
 - `host_vsync_period_ns2`: the `is_mapped` query once instead of per call.
 - `busy_pump` (0.36 ms a frame in 0047) was left alone: it runs per SVC of main, and with the job wait main makes ~35 yields a
   frame instead of ~7000.
-- Not default-on: the guards below are only measured unpinned at 120 so far (see History for what is queued).
+- Not default-on: measured, it costs frame time on the 4-core stand-in (Evidence, leg 3).
 
 ## Regression check
 `[xc1de] main_probe = 600` (debug) on `tests/tt/perf_rotate.tt`: the `xc1de.spin` line's passes per frame and "asleep".
 Off (run `20261214-220953`): 7072 passes, asleep 0.00 ms. On (run `20261215-025409`): 34 passes, asleep 6.51 ms, fps 116.0 / 99.1
-against 116.0 / 99.7, 0.002 missed events a frame. Guards still open: masks `fff`, `ff`, the 4-core stand-in `ff000`, and 60 fps
+against 116.0 / 99.7, 0.002 missed events a frame. Leg 3 (job_wait=2): off 100 % busy, on 25-32 % (`ff`, `fff`), same fps; guards in Evidence.
 for the limiter wait; 0026/0027 scripts not rerun.
 
 ## Diagnostics added
@@ -108,7 +126,7 @@ for the limiter wait; 0026/0027 scripts not rerun.
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1. Nothing changes by default. To try: `nxrt.ini` `[xc1de] job_wait = 1` and `limiter_wait = 1000`, load a save, play a few minutes
+1. Nothing changes by default. To try: `nxrt.ini` `[xc1de] job_wait = 2` and `limiter_wait = 1000`, load a save, play a few minutes
    at 120 and at 60 fps: frame rate as before, no freeze on boot or loading, and Task Manager shows the game using about one
    core less.
 
@@ -134,3 +152,8 @@ for the limiter wait; 0026/0027 scripts not rerun.
   `xc1de.spin` lines of a run folder).
   Also seen, not fixed here: the render thread's `SetWindowTitle` (overlay title note) blocks until main pumps window messages,
   which only happens on main's SVCs and at the frame boundary.
+- 2026-12-15 (xc1de-feature, leg 3): guards run (Evidence "Guards (leg 3)"). Fine at `ff`, `fff`, unpinned 120 (also `render_place=auto`), 60 fps, 0026/0027, load time.
+  **On `ff000` (4 cores) the job wait lowers fps 1.5 and the 1% low 10-14 in two pairs of runs**: the keys stay off by default and the issue ends as an
+  opt-in CPU-time saver; a 4-core fps gain is not there. Not tried: keeping the polling for the first ~100 us before sleeping (a spin-then-sleep),
+  which might remove the hand-over latency; a new issue if wanted.
+- 2026-12-15 10:17: status in-progress -> fix-ready
