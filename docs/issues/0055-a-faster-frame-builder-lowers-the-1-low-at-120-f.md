@@ -2,7 +2,7 @@
 id: 0055
 title: A faster frame builder lowers the 1% low at 120 fps (guest waits rise)
 type: bug
-status: fix-ready
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -224,3 +224,16 @@ None new beyond the setting `[latency] refresh_floor` (promoted: keys.tsv/key-do
   before agent-run and check the log says `host_cpus ff: using processors ff of ff`; another agent's watcher can re-pin a run (seen once).
 - 2026-12-14 16:52 (xc1de-feature): 164557 (SMT fallback, 4-core stand-in) = base within noise; status fix-ready. Not done: threads.md (absent), hitch-ring stamp, floor-only vs place-only attribution.
 - 2026-12-14 16:49: status in-progress -> fix-ready
+- 2026-12-14 16:52: status fix-ready -> in-progress
+- 2026-12-14 16:55 (main session): review round 1, 4 findings (fix all, then rerun the table; paused for the night at the user's request):
+  1. `frame_limiter.cpp:189` the refresh floor is measured from `s.prev_start` (actual start), so wake-up lateness accumulates: with
+     the vsync cap hz*0.9995 the margin over the floor is 4.2 us, every late wake pushes the schedule back with no catch-up, the mean
+     rate falls under the cap, and refreshes without a new frame come every few hundred frames. Measure from the previous
+     scheduled time, or allow slack. Add a test of the mean interval under jittered wake-ups, not only the shortest one.
+  2. `host_place.cpp:130` 4C/4T (SMT off): console cores on 3 distinct physical cores, `distinct < si.cores` does not catch it,
+     `fallback` pins the render thread to processor 0 alone: the measured regression (96 -> 82) becomes the default. Leave it to
+     Windows when the only candidate is processor 0's core (or fewer than 2 free processors); fix the header comment.
+  3. `host_place.cpp:124` hard affinity to one core ignores cores reserved by other nxrt processes (sched pick's per-process
+     registry): a sandbox next to the user's game can pin onto the other's console cores. Exclude reserved cores, or keep the pool
+     as affinity and set only the ideal processor.
+  4. `host_place.cpp:91` `auto` ignores `[sched] host_cpus`: intersect candidates with `si.pool` / the configured mask.
