@@ -2,7 +2,7 @@
 id: 0052
 title: Replay counters: pass-restart reasons and unchanged-input set-cache hits (0047 diagnostics, before items 4 and 7)
 type: chore
-status: in-progress
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -68,3 +68,19 @@ None for the user (diagnostics only, debug mode): with `[debug] enabled = 1` and
 - 2026-12-14 16:38: status in-progress -> fix-ready
 - 2026-12-14 16:41: status fix-ready -> in-progress
 - 2026-12-14 16:45 (main session): review round 1: the new counters count only on sampled frames (rs_on, 1 in 16) but were divided by every present, so all 0052 numbers above are ~16x low (31 passes/frame is really ~500, matching 0047's trace; barrier enders ~175/frame). Fixed in the report (per sampled frame, spf = 1/frames); built, check ok, not yet run. Next (paused for the night at the user's request): rerun run A (unpinned, render_place=3) and a real pinned 4-core run (an affinity mask on the process, not sched.host_cpus), rewrite the numbers and the recommendation, then back to fix-ready.
+- 2026-12-14 22:05 (xc1de-feature): **corrected numbers (supersede the 16:40-16:45 entries, which were 16x low).** DLL at b53a2c8, perf_rotate, film-0027, 120 fps. Settings off default besides the reference ini: `debug.enabled=1`, `nvn.replay_stats=600`, `sched.render_place=3` (all -Set). Run A unpinned: `runs\20261214-215507` PASS, errors 0, 116.0 fps (10 s window), 1% low 96.6. Run B pinned: `runs\20261214-215815` PASS, errors 0, 113.7 fps / 1% low 83.8; process affinity 0xFF000 (processors 12-19: 4 cores with SMT, the non-V-cache CCD) set by a watcher after the run started, read back `1044480`; the runtime's console cores then sit on those processors, and `render_place=3` (mask 3) matched none of them so the render thread was unplaced. Sampled frames, measured turns (~1850 draws/frame):
+
+| | unpinned | pinned 4 cores |
+|---|---|---|
+| replay ms/frame | 4.81 | **7.77** (draw setup 5.30, rest 2.13) |
+| passes/frame | 530 | 530 |
+| of them one-draw / 0-draw / 2-3 / 4-15 / 16+ | 376 / 43 / 63 / 39 / 9.5 | 377 / 43 / 62 / 39 / 9.5 |
+| started: no pass open / target change / depth read-only | 378 / 151 / 1 | 377 / 152 / 1 |
+| set builds/frame | 2690 | 2685 |
+| hit, same inputs as the layout's last build | 877 (33%) | 881 (33%) |
+| hit other inputs / miss same / miss | 292 / 92 / 1430 | 290 / 91 / 1422 |
+
+Pass enders (per frame, draws per pass): `run_list:8412` Op::Barrier 192 (5.1), `ensure_pass` target change 152 (2.9), `run_list:8292` occlusion-counter report 88 (1.0), `run_list:8388` feedback copy 62 (1.0), `earlyz_mask_rebuild` 14 (0), `prepare_textures:2627` 10 (1.0). The counts match 0047's trace (~500 passes) and `sets/frame` 2662; they are the same on both CPUs, only the cost per pass differs.
+- **Recommendation (final).** Item 4: yes, worth it. ~530 passes/frame, 71% hold one draw, and 0047 priced ensure_pass at ~1.0 ms (0.21 of it the device-fault checkpoint per pass) on the fast CCD, so about 2x that on the 4-core stand-in. Order: (a) `barrier_keeps_pass=1`, a flag that already exists (default off): removes up to 192 of 530 passes (the Barrier ender); measure passes/frame and replay ms, and check for artifacts since the flag is "off until safe". (b) the two one-draw enders: occlusion-counter report (88) and feedback copy (62): 150 passes; look at whether they need to end the pass at all. (c) the 152 target changes (2.9 draws each) are real pass boundaries; only reordering the game's passes would cut them: not cheap. (d) independent of any of that: the per-pass checkpoint string/map cost. Item 7: yes: 877 of 2690 builds (33%) re-resolve and re-hash inputs identical to the layout's previous build, plus 92 more that miss with the same inputs; `build_set` is 15% of the render thread, so a skip of the one third saves roughly 5% of it (~0.3 ms, as 0047 estimated), more on the 4-core where the replay is 7.8 ms. A skip needs a cheap "nothing bound changed since the last build" test, i.e. dirty flags on the binding state, not a hash.
+- Not done: replay_stats off versus on perf (unchanged 1-in-16 sampling, so cost is as before). Status back to fix-ready.
+- 2026-12-14 22:02: status in-progress -> fix-ready
