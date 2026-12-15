@@ -120,8 +120,6 @@ bool early_fragment_tests_patched(const std::string& fs_hash);
 
 // All commands before, all commands after, all memory (used after passes, dispatches, copies and fills).
 void memory_barrier(VkCommandBuffer cb);
-// Vulkan-spec-legal in-pass memory barrier (graphics stages only + BY_REGION_BIT): keeps dynamic rendering pass open.
-void memory_barrier_in_pass(VkCommandBuffer cb);
 // Narrow transfer barriers for vkCmdUpdateBuffer (do_write_memory) to avoid full ALL_COMMANDS->ALL_COMMANDS stalls.
 void transfer_pre_barrier(VkCommandBuffer cb);
 void transfer_post_barrier(VkCommandBuffer cb);
