@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The dense grass group's per-frame draw (main+0x6aa520): its steady instances computed by host code (features/grass_draw.cpp,
+// The dense grass group's per-frame draw (main+0x6aa520) in host code (features/grass_draw.cpp,
 // issue 0060).
 #pragma once
 
