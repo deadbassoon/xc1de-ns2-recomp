@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The main thread's busy waits, made real waits (issue 0053; found by the surveys of issues 0047 and 0054).
+//
+// XC1 DE NS2's main thread never blocks while it waits. Two loops burn its core (read in the lifted code, build BB7B2F62...):
+//
+//   1. The job system's "wait until this job is done" (main+0x9b1ba0, called from the frame function main+0x9c7ec0 through
+//      main+0x9b4d80, main+0x9b4950 and the limiter's main+0x9b31a0). Per pass it takes the job system's mutex, tests the job
+//      (main+0x9b10e0), runs whatever jobs it finds itself (main+0x9b5ee0, which walks every queue under that queue's mutex),
+//      and calls nn::os::YieldThread (three call sites, lr main+0x9b1cd4 / 0x9b1d48 / 0x9b1fac). On the console the yield hands
+//      the core to a thread of the same priority. Here it is SwitchToThread, which returns at once when no thread is ready on
+//      that processor, so the loop polls: ~20 % of main's wall time at 120 fps (0047 leg 2).
+//   2. The frame limiter (main+0x979680, device vtable slot +0xe0): `do { elapsed = timer(); } while (elapsed < period x
+//      interval x 0.997)` with no wait at all; the period comes from the virtual main+0x98ba00, which the frame-rate feature
+//      replaces. At 60 fps that loop is 62 % of main's wall time (0054).
+//
+// Neither function has a hook site and both are reached by direct calls (the limiter aside), so nothing here needs a re-lift:
+//   - [xc1de] job_wait = 1: wrappers on the sdk's nn::os::YieldThread and nn::os::UnlockMutex (fn_register over the sdk's
+//     definitions: every import of main lands in them). Every UnlockMutex whose return address lies in the job system
+//     (main+0x9b1000..0x9b6200: posting a job, taking one, the queue walk after a job has ended) counts as an event. A YieldThread
+//     from one of the three sites waits (WaitOnAddress on the event counter) when the passes before it saw no event from
+//     another thread: nothing was posted and no worker finished anything, so the next pass would find what this one found. The
+//     counter value the wait compares is read before the pass, so an event during the pass is never lost. A wait that ends by its
+//     1 ms timeout means an event the wrappers do not see: the thread then polls as the game does for the next kPenaltyPasses.
+//   - [xc1de] limiter_wait = N (microseconds, 0 = off): the period hook (framerate.cpp) calls limiter_poll from inside the
+//     limiter loop; the loop's elapsed time is in v8 (callee-saved, set just before the period call). While the deadline is
+//     more than N us away the thread sleeps until N us before it; the game's own compare still ends the loop.
+//   - [xc1de] main_probe = <frames> (debug key): one `xc1de.spin` line every <frames> frames with main's frame split into
+//     job waits (per caller of main+0x9b1ba0), the limiter's job and its spin, and the rest; and what main did between the end
+//     of a render job and the start of the next (issue 0054, probe A). The render job (main+0x9c7e40) is a direct call from the
+//     worker loop, so its start and end are taken from the worker's own sleeps: a wrapper on nn::os::WaitConditionVariable
+//     treats a stretch of more than 2.5 ms between two sleeps of a thread as a render job.
+#include "features/main_spin.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <thread>
+
+#include "features/framerate.h"
+#include "nxrt/config.h"
+#include "nxrt/dispatch.h"
+#include "nxrt/kernel.h"
+#include "nxrt/log.h"
+#include "nxrt/nxmodule.h"
+
+#pragma comment(lib, "synchronization.lib")
+
+namespace xc1de_main_spin {
+namespace {
+
+constexpr const char* kCh = "xc1de.spin";
+constexpr const char* kYieldName = "_ZN2nn2os11YieldThreadEv";
+constexpr const char* kUnlockName = "_ZN2nn2os11UnlockMutexEPNS0_9MutexTypeE";
+constexpr const char* kCondWaitName = "_ZN2nn2os21WaitConditionVariableEPNS0_21ConditionVariableTypeEPNS0_9MutexTypeE";
+constexpr uint64_t kLimiter = 0x979680;
+constexpr uint64_t kJobLo = 0x9b1000, kJobSpan = 0x9b6200 - 0x9b1000;   // return addresses inside the job system
+constexpr uint32_t kQuietPasses = 2;      // passes without a foreign event before the first wait of a stretch
+constexpr uint32_t kPenaltyPasses = 256;  // passes polled as the game does after a wait timed out
+
+uint64_t g_main = 0;
+nxrt::GuestFn g_orig_yield = nullptr, g_orig_unlock = nullptr, g_orig_limiter = nullptr, g_orig_condwait = nullptr;
+std::atomic<bool> g_job_wait{false};
+std::atomic<int64_t> g_limiter_margin_us{0};
+int64_t g_probe_frames = 0;
+
+alignas(64) std::atomic<uint32_t> g_events{0};    // job-system events of every thread
+alignas(64) std::atomic<uint32_t> g_waiters{0};
+thread_local uint32_t tl_own_events = 0;          // the events this thread made itself
+
+inline bool yield_site(uint64_t lr) { return lr == 0x9b1cd4 || lr == 0x9b1d48 || lr == 0x9b1fac; }
+
+inline uint64_t qpc() {
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return static_cast<uint64_t>(t.QuadPart);
+}
+double qpc_ms(uint64_t ticks) {
+    static const double per = [] {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        return 1000.0 / static_cast<double>(f.QuadPart);
+    }();
+    return static_cast<double>(ticks) * per;
+}
+
+// ---- probe ([xc1de] main_probe) ----------------------------------------------------------------------------------------------
+enum : int { kOther = 0, kLimJob = 1, kLimSpin = 2, kWait0 = 3 };
+constexpr int kCallers = 8, kPhases = kWait0 + kCallers;
+thread_local bool tl_main = false;
+std::atomic<uint64_t> g_cum[kPhases];          // main's time per phase, QPC ticks (written by main only)
+std::atomic<int> g_cur{kOther};                // main's phase now
+struct MainProbe {
+    uint64_t last = 0, frames = 0, last_log = 0, log_frames = 0;
+    uint64_t caller[kCallers] = {};
+    int ncallers = 0;
+    uint64_t passes[kCallers] = {}, waits[kCallers] = {}, timeouts[kCallers] = {};
+    uint64_t slept_job = 0, slept_lim = 0, lim_iters = 0;
+    uint64_t was_cum[kPhases] = {};
+} g_mp;                                        // main only
+std::atomic<uint64_t> g_other_passes{0}, g_other_waits{0}, g_other_timeouts{0};   // the yield sites on other threads
+// The render worker's side: the gap between two render jobs and what main did in it.
+std::atomic<uint64_t> g_gap_n{0}, g_gap_sum{0}, g_gap_max{0}, g_gap_phase[kPhases], g_at_done[kPhases], g_at_start[kPhases];
+
+void main_event(int phase) {
+    const uint64_t now = qpc();
+    const int cur = g_cur.load(std::memory_order_relaxed);
+    if (g_mp.last) {
+        const bool same = phase == cur || (cur == kLimJob && phase == kLimSpin) || (cur == kLimSpin && phase == kOther);
+        g_cum[same ? cur : kOther].fetch_add(now - g_mp.last, std::memory_order_relaxed);
+    }
+    g_mp.last = now;
+    g_cur.store(phase, std::memory_order_relaxed);
+}
+
+int caller_slot(::Ctx* c) {
+    // The yield is called by main+0x9b1ba0, whose frame record is at x29: [x29 + 8] is the return address into its caller.
+    const uint64_t lr = *reinterpret_cast<const uint64_t*>(c->x[29] + 8) - g_main;
+    for (int i = 0; i < g_mp.ncallers; i++)
+        if (g_mp.caller[i] == lr) return i;
+    if (g_mp.ncallers < kCallers - 1) {
+        g_mp.caller[g_mp.ncallers] = lr;
+        return g_mp.ncallers++;
+    }
+    return kCallers - 1;   // the rest share the last slot
+}
+
+void probe_log() {
+    MainProbe& p = g_mp;
+    const uint64_t now = qpc();
+    const uint64_t n = p.frames - p.log_frames;
+    if (!n || !p.last_log) {
+        p.last_log = now;
+        p.log_frames = p.frames;
+        return;
+    }
+    const double per = 1.0 / static_cast<double>(n);
+    uint64_t d[kPhases];
+    for (int i = 0; i < kPhases; i++) {
+        const uint64_t v = g_cum[i].load(std::memory_order_relaxed);
+        d[i] = v - p.was_cum[i];
+        p.was_cum[i] = v;
+    }
+    std::string s;
+    char b[256];
+    snprintf(b, sizeof b, "main, %llu frames of %.2f ms: other %.2f, limiter job %.2f, limiter spin %.2f (%.1f rounds)",
+             static_cast<unsigned long long>(n), qpc_ms(now - p.last_log) * per, qpc_ms(d[kOther]) * per, qpc_ms(d[kLimJob]) * per,
+             qpc_ms(d[kLimSpin]) * per, static_cast<double>(p.lim_iters) * per);
+    s += b;
+    for (int i = 0; i < p.ncallers || (i == kCallers - 1 && p.passes[i]); i++) {
+        snprintf(b, sizeof b, ", wait@%llx %.2f (%.1f passes, %.2f waits, %.3f timeouts)", static_cast<unsigned long long>(p.caller[i]),
+                 qpc_ms(d[kWait0 + i]) * per, static_cast<double>(p.passes[i]) * per, static_cast<double>(p.waits[i]) * per,
+                 static_cast<double>(p.timeouts[i]) * per);
+        s += b;
+        p.passes[i] = p.waits[i] = p.timeouts[i] = 0;
+    }
+    snprintf(b, sizeof b, "; asleep: job waits %.2f, limiter %.2f ms; other threads at the yield sites: %.1f passes, %.2f waits, %.3f timeouts",
+             qpc_ms(p.slept_job) * per, qpc_ms(p.slept_lim) * per, static_cast<double>(g_other_passes.exchange(0)) * per,
+             static_cast<double>(g_other_waits.exchange(0)) * per, static_cast<double>(g_other_timeouts.exchange(0)) * per);
+    s += b;
+    NXLOG_I(kCh, "%s", s.c_str());
+    p.slept_job = p.slept_lim = p.lim_iters = 0;
+    p.last_log = now;
+    p.log_frames = p.frames;
+
+    const uint64_t gn = g_gap_n.exchange(0);
+    if (!gn) return;
+    const double gper = 1.0 / static_cast<double>(gn);
+    const uint64_t gsum = g_gap_sum.exchange(0);
+    uint64_t known = 0;
+    s.clear();
+    static const char* const kNames[] = {"other", "limiter job", "limiter spin"};
+    std::string at_done, at_start;
+    for (int i = 0; i < kPhases; i++) {
+        const uint64_t gp = g_gap_phase[i].exchange(0), ad = g_at_done[i].exchange(0), as = g_at_start[i].exchange(0);
+        if (i != kOther) known += gp;
+        char name[32];
+        if (i < kWait0) snprintf(name, sizeof name, "%s", kNames[i]);
+        else snprintf(name, sizeof name, "wait@%llx", static_cast<unsigned long long>(p.caller[i - kWait0]));
+        if (i != kOther && gp) {
+            snprintf(b, sizeof b, ", %s %.2f", name, qpc_ms(gp) * gper);
+            s += b;
+        }
+        if (ad) {
+            snprintf(b, sizeof b, " %s %.0f%%", name, 100.0 * static_cast<double>(ad) * gper);
+            at_done += b;
+        }
+        if (as) {
+            snprintf(b, sizeof b, " %s %.0f%%", name, 100.0 * static_cast<double>(as) * gper);
+            at_start += b;
+        }
+    }
+    NXLOG_I(kCh, "render gap (end of a render job to the start of the next), %llu gaps: mean %.2f ms, max %.2f; main in it: other %.2f%s; "
+            "main's phase at the end of the job:%s; at the start of the next:%s",
+            static_cast<unsigned long long>(gn), qpc_ms(gsum) * gper, qpc_ms(g_gap_max.exchange(0)),
+            qpc_ms(gsum > known ? gsum - known : 0) * gper, s.c_str(), at_done.c_str(), at_start.c_str());
+}
+
+void wrap_limiter(::Ctx* c) {
+    tl_main = true;
+    main_event(kLimJob);
+    g_orig_limiter(c);
+    main_event(kOther);
+    if (++g_mp.frames - g_mp.log_frames >= static_cast<uint64_t>(g_probe_frames) || !g_mp.last_log) probe_log();
+}
+
+// A worker's sleep for the next job. A stretch of more than 2.5 ms between two sleeps of one thread is taken as a render job.
+void wrap_condwait(::Ctx* c) {
+    struct Snap {
+        uint64_t t = 0, cum[kPhases] = {};
+        int phase = 0;
+    };
+    thread_local Snap wake, done;
+    if (!tl_main) {
+        const uint64_t now = qpc();
+        if (wake.t && qpc_ms(now - wake.t) > 2.5) {
+            if (done.t) {
+                const uint64_t gap = wake.t - done.t;
+                g_gap_n.fetch_add(1, std::memory_order_relaxed);
+                g_gap_sum.fetch_add(gap, std::memory_order_relaxed);
+                if (gap > g_gap_max.load(std::memory_order_relaxed)) g_gap_max.store(gap, std::memory_order_relaxed);
+                for (int i = 0; i < kPhases; i++) g_gap_phase[i].fetch_add(wake.cum[i] - done.cum[i], std::memory_order_relaxed);
+                g_at_done[done.phase].fetch_add(1, std::memory_order_relaxed);
+                g_at_start[wake.phase].fetch_add(1, std::memory_order_relaxed);
+            }
+            done.t = now;
+            done.phase = g_cur.load(std::memory_order_relaxed);
+            for (int i = 0; i < kPhases; i++) done.cum[i] = g_cum[i].load(std::memory_order_relaxed);
+        }
+    }
+    g_orig_condwait(c);
+    if (!tl_main) {
+        wake.t = qpc();
+        wake.phase = g_cur.load(std::memory_order_relaxed);
+        for (int i = 0; i < kPhases; i++) wake.cum[i] = g_cum[i].load(std::memory_order_relaxed);
+    }
+}
+
+// ---- the job wait ([xc1de] job_wait) -----------------------------------------------------------------------------------------
+void wrap_unlock(::Ctx* c) {
+    const uint64_t lr = c->x[30] - g_main;
+    g_orig_unlock(c);
+    if (lr - kJobLo >= kJobSpan) return;
+    ++tl_own_events;
+    g_events.fetch_add(1, std::memory_order_seq_cst);
+    if (g_waiters.load(std::memory_order_seq_cst)) WakeByAddressAll(&g_events);
+}
+
+void wrap_yield(::Ctx* c) {
+    if (!yield_site(c->x[30] - g_main)) {
+        g_orig_yield(c);
+        return;
+    }
+    struct State {
+        uint32_t seen = 0, seen_own = 0, quiet = 0, penalty = 0;
+    };
+    thread_local State w;
+    const bool probe = g_probe_frames > 0 && tl_main;
+    int slot = 0;
+    if (probe) {
+        slot = caller_slot(c);
+        main_event(kWait0 + slot);
+        g_mp.passes[slot]++;
+    } else if (g_probe_frames > 0) {
+        g_other_passes.fetch_add(1, std::memory_order_relaxed);
+    }
+    bool waited = false, timed_out = false;
+    if (g_job_wait.load(std::memory_order_relaxed)) {
+        uint32_t g = g_events.load(std::memory_order_seq_cst);
+        if (g - w.seen != tl_own_events - w.seen_own) w.quiet = 0;   // another thread posted, took or finished something
+        else if (w.quiet < kQuietPasses) w.quiet++;
+        if (w.penalty) w.penalty--;
+        if (w.quiet >= kQuietPasses && !w.penalty) {
+            const uint64_t t0 = probe ? qpc() : 0;
+            g_waiters.fetch_add(1, std::memory_order_seq_cst);
+            const BOOL ok = WaitOnAddress(&g_events, &g, sizeof g, 1);
+            timed_out = !ok && GetLastError() == ERROR_TIMEOUT;
+            g_waiters.fetch_sub(1, std::memory_order_seq_cst);
+            waited = true;
+            if (timed_out) w.penalty = kPenaltyPasses;
+            if (probe) g_mp.slept_job += qpc() - t0;
+        }
+    }
+    if (!waited) g_orig_yield(c);
+    w.seen = g_events.load(std::memory_order_seq_cst);
+    w.seen_own = tl_own_events;
+    if (probe) {
+        main_event(kWait0 + slot);
+        g_mp.waits[slot] += waited;
+        g_mp.timeouts[slot] += timed_out;
+    } else if (g_probe_frames > 0 && waited) {
+        g_other_waits.fetch_add(1, std::memory_order_relaxed);
+        if (timed_out) g_other_timeouts.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+bool wrap_export(const char* name, nxrt::GuestFn wrap, nxrt::GuestFn* orig) {
+    const uint64_t def = nxrt::nxmodule_find_export(name);
+    *orig = def ? nxrt::fn_lookup(def) : nullptr;
+    if (!*orig) {
+        NXLOG_W(kCh, "sdk export %s not found", name);
+        return false;
+    }
+    nxrt::fn_register(def, wrap);
+    return true;
+}
+
+}  // namespace
+
+void limiter_poll(::Ctx* c, float target_s) {
+    const bool probe = g_probe_frames > 0 && tl_main;
+    if (probe) {
+        main_event(kLimSpin);
+        g_mp.lim_iters++;
+    }
+    const int64_t margin_us = g_limiter_margin_us.load(std::memory_order_relaxed);
+    if (margin_us <= 0) return;
+    const float elapsed = c->v[8].f[0];
+    if (!(elapsed >= 0.0f && elapsed < 0.25f)) return;
+    const int64_t ns = static_cast<int64_t>((static_cast<double>(target_s) - static_cast<double>(elapsed)) * 1e9) - margin_us * 1000;
+    if (ns < 100000) return;   // the last stretch stays the game's spin
+    const uint64_t t0 = probe ? qpc() : 0;
+    nxrt::kernel::sleep_ns(ns);
+    if (probe) {
+        g_mp.slept_lim += qpc() - t0;
+        main_event(kLimSpin);
+    }
+}
+
+void install(uint64_t main_base) {
+    const bool job_wait = nxrt::config_get_bool("xc1de", "job_wait", false);
+    const int64_t margin_us = nxrt::config_get_int("xc1de", "limiter_wait", 0);
+    const int64_t probe = nxrt::config_get_int("xc1de", "main_probe", 0);
+    if (!job_wait && margin_us <= 0 && probe <= 0) return;
+    std::thread([=] {
+        if (!xc1de_framerate::wait_for_build(main_base)) {
+            NXLOG_W(kCh, "main is not the XC1 DE NS2 build these addresses were found in: [xc1de] job_wait / limiter_wait / main_probe left off");
+            return;
+        }
+        g_main = main_base;
+        g_probe_frames = probe > 0 ? probe : 0;
+        bool waits = false;
+        if (job_wait || probe > 0) {
+            waits = wrap_export(kYieldName, wrap_yield, &g_orig_yield);
+            if (waits && job_wait) {
+                if (wrap_export(kUnlockName, wrap_unlock, &g_orig_unlock)) g_job_wait.store(true);
+            }
+        }
+        if (probe > 0) {
+            g_orig_limiter = nxrt::fn_lookup(main_base + kLimiter);
+            if (g_orig_limiter) nxrt::fn_register(main_base + kLimiter, wrap_limiter);
+            wrap_export(kCondWaitName, wrap_condwait, &g_orig_condwait);
+        }
+        if (margin_us > 0) g_limiter_margin_us.store(margin_us);
+        NXLOG_I(kCh, "main's busy waits: job wait %s, limiter wait %s (%lld us before the deadline), probe every %lld frames",
+                g_job_wait.load() ? "on (the job system's YieldThread waits for an event)" : "off", margin_us > 0 ? "on" : "off",
+                static_cast<long long>(margin_us > 0 ? margin_us : 0), static_cast<long long>(g_probe_frames));
+    }).detach();
+}
+
+}  // namespace xc1de_main_spin
