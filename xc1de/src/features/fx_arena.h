@@ -45,7 +45,8 @@ uint64_t dense_epoch();
 // it ([xc1de] grass_dense_max) install() leaves the pool and the stream as the game has them.
 constexpr float kDenseConsolePool = 1.5f;
 // Issue 0064 review 2.3: the dense draw (main+0x6aa520) counts a list's instances in a u16. features/grass_draw.cpp sees each list
-// and calls list_count_high() once one holds this many (any thread): the dense ring falls back to kDenseConsolePool for the session.
+// and calls list_count_high() once one holds this many (any thread): the dense ring falls back to kDenseConsolePool for the session,
+// and a call at or over it is not drawn (rules::count_draws).
 constexpr uint32_t kListCountGuard = 60000;
 void list_count_high(uint32_t n);
 

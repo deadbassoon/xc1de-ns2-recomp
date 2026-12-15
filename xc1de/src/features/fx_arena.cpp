@@ -57,13 +57,15 @@
 //     constructor f_71006d8920 (one caller, the owner's acquire main+0x67d7a0) and its teardown f_71006d9470 (the owner's release
 //     main+0x67d830 when X's count u32 [X+8] drops to 0, and the ctx teardown main+0x67c794), which frees X0. The constructor hook runs
 //     the constructor, then appends a set's blocks to the fresh list before anything can take a cell (rules::PoolBook::construct: a
-//     free set, else a new one from the kernel region, at most kPoolSets). The teardown hook judges X's set as the teardown begins and
-//     releases it after the teardown has returned (so no constructor on another thread rewrites the set's headers while X's list still
-//     links it). The judgement: the map's grass grid frees every cell into X's list before it releases X (main+0x69e670: the grid
-//     teardown 0x69ee60, then 0x67d800), so each block is one free node of its full size again, and the set is free (clean). The
-//     teardown itself touches no node: it finalizes X's lock objects (X+0x18..0x110), frees X0 ([X+0x7168], main+0x9bca60) and clears
-//     [X+0x7168] / [X+0x71f0] / [X+0x7260]. A set with a node still in use (a grid that did not free its cells, e.g. the ctx teardown)
-//     is kept out for good, never reclaimed: a cell freed later goes into the list of the dead X (main+0x6a0a3c..0x6a0a64 appends at
+//     free set, else a new one from the kernel region, at most kPoolSets). The teardown hook judges all of X as the teardown begins and
+//     releases the set after the teardown has returned (so no constructor on another thread rewrites the set's headers while X's list
+//     still links it). The judgement (clean): every cell of X is back, X0's pool (its node at X0+0x2000 free and 0x380000 again) as
+//     well as each block of the set (one free node of its full size); the set alone is not enough, as first fit takes X0's cells first
+//     and X's tail [X+0x128] may still point into the set (review 3.1). The map's grass grid frees every cell into X's list before it
+//     releases X (main+0x69e670: the grid teardown 0x69ee60, then 0x67d800). The teardown itself touches no node: it finalizes X's
+//     lock objects (X+0x18..0x110), frees X0 ([X+0x7168], main+0x9bca60) and clears [X+0x7168] / [X+0x71f0] / [X+0x7260]. A teardown
+//     with a cell of X still in use (a grid that did not free its cells, e.g. the ctx teardown; the log names the caller) keeps the set
+//     out for good, never reclaimed: a cell freed later goes into the list of the dead X (main+0x6a0a3c..0x6a0a64 appends at
 //     [X+0x128]), which an X built at the same address then owns. An X whose constructor finds no set keeps the game's pool (its far
 //     ring fills in late, nothing is at risk).
 //  7. The dense ring's instances (0x38 bytes each, main+0x6aa520 and the other grass draws) go into a frame writer W =
@@ -73,7 +75,8 @@
 //     console's 6 MiB: W's storage comes from the allocator object at [main+0xbe35d8] through fn 0x770bd0, whose headroom is not
 //     known). Each new W drawn is checked once: its frame room u32 [W+4] (fn 0x775bb0) must be ours, else the dense ring falls back
 //     for good (E line). A grass list drawn with kListCountGuard instances or more (features/grass_draw.cpp, list_count_high) turns
-//     the dense ring off for good as well (W line): the draw counts a list's instances in a u16.
+//     the dense ring off for good as well (W line), and that call is not drawn (rules::count_draws): the draw counts a list's
+//     instances in a u16.
 //  8. dense_ring_ok() (features/gfx_ns2.cpp lets the dense ring pass 1.5x only while it holds) = rules::dense_ok: the extension in
 //     place, the constructor hook has run, every X alive holds a set, the stream is ours and no list came near the u16 count. With an
 //     exe lifted without the sites the
@@ -221,6 +224,7 @@ std::atomic<bool> g_dense_ok{false};         // dense_ring_ok(), rule 8
 std::atomic<uint64_t> g_dense_epoch{0};      // dense_epoch(): changes of g_dense_ok
 std::atomic<uint64_t> g_last_stream{0};      // last_stream()
 nxrt::GuestFn g_ctor = nullptr;              // the lifted constructor, run by its hook
+uint64_t g_pool_main = 0;                    // main's base, for the teardown's caller in the log
 thread_local bool t_in_ctor = false;         // the hook's own call of it
 nxrt::GuestFn g_dtor = nullptr;              // the lifted teardown, run by its hook
 thread_local bool t_in_dtor = false;
@@ -407,23 +411,46 @@ void pool_constructed(uint64_t x) {
     publish_dense();
 }
 
-// Rule 6, as X's teardown begins (its hook, before the lifted teardown): whether X's set is clean.
-bool pool_clean_now(uint64_t x) {
-    std::lock_guard<std::mutex> g(g_mu);
-    const int i = g_book.set_of(x);
-    return i >= 0 && set_clean(g_book.sets[i].base);
+// Rule 6 (review 3.1): X0's own pool has every cell back: the node at X0+0x2000 is free and of the full size again (a free merges
+// with its free physical neighbours into the lower node, so the pool's first header covers the whole pool once all cells are back).
+// First fit takes X0's nodes before the set's, so the set alone can look clean while X0 cells are held and X's tail points into it.
+bool x0_pool_clean(uint64_t x) {
+    const uint64_t x0 = rd<uint64_t>(x + kXBlock);
+    if (!x0 || !nxrt::mem::is_mapped(x0 + kGamePoolOff, 0x60)) return false;
+    const uint64_t node = x0 + kGamePoolOff;
+    return !(rd<uint16_t>(node + 2) & 2) && rd<uint32_t>(node + 0x1c) == kPoolNode;
 }
 
-// Rule 6, after X's teardown has returned (its hook): X's set leaves, free at once when it was clean as the teardown began.
-void pool_torn_down(uint64_t x, bool clean) {
+// Rule 6, as X's teardown begins (its hook, before the lifted teardown, X0 still readable): every cell of X is back, X0's pool as
+// well as the set's blocks.
+struct Clean {
+    bool x0 = false, set = false;
+    bool all() const { return x0 && set; }
+};
+Clean pool_clean_now(uint64_t x) {
+    std::lock_guard<std::mutex> g(g_mu);
+    const int i = g_book.set_of(x);
+    Clean c;
+    c.x0 = x0_pool_clean(x);
+    c.set = i >= 0 && set_clean(g_book.sets[i].base);
+    return c;
+}
+
+// Rule 6, after X's teardown has returned (its hook): X's set leaves, free at once when all of X was clean as the teardown began.
+// caller: the teardown's return address (main offset), for the log.
+void pool_torn_down(uint64_t x, Clean clean, uint64_t caller) {
     std::lock_guard<std::mutex> g(g_mu);
     const int i = g_book.set_of(x);
     const uint64_t base = i >= 0 ? g_book.sets[i].base : 0;
-    g_book.release(x, clean);
-    if (base)
-        pool_line(!clean, clean ? "grass pool: X 0x%llx torn down: its block set at 0x%llx is free again"
-                                : "grass pool: X 0x%llx torn down with cells of its block set at 0x%llx still in use: kept out for good",
-                  static_cast<unsigned long long>(x), static_cast<unsigned long long>(base));
+    g_book.release(x, clean.all());
+    if (!base) return publish_dense();
+    if (clean.all())
+        pool_line(false, "grass pool: X 0x%llx torn down (from main+0x%llx), every cell back: its block set at 0x%llx is free again",
+                  static_cast<unsigned long long>(x), static_cast<unsigned long long>(caller), static_cast<unsigned long long>(base));
+    else
+        pool_line(true, "grass pool: X 0x%llx torn down (from main+0x%llx) with cells still in use (X0's pool %s, the set %s): its "
+                  "block set at 0x%llx is kept out for good", static_cast<unsigned long long>(x), static_cast<unsigned long long>(caller),
+                  clean.x0 ? "free" : "in use", clean.set ? "free" : "in use", static_cast<unsigned long long>(base));
     publish_dense();
 }
 
@@ -439,12 +466,12 @@ int ctor_hook(::Ctx *c, uint64_t, void *) {
 
 int dtor_hook(::Ctx *c, uint64_t, void *) {
     if (t_in_dtor) return 0;   // the call below, running the teardown itself
-    const uint64_t x = c->x[0];
-    const bool clean = x && pool_clean_now(x);   // judged before the teardown (rule 6), released after it: X's list links the set
-    t_in_dtor = true;                            // until X is gone, so no constructor may take and rewrite it before then
+    const uint64_t x = c->x[0], caller = c->x[30] - g_pool_main;
+    const Clean clean = x ? pool_clean_now(x) : Clean{};   // judged before the teardown (rule 6), released after it: X's list links
+    t_in_dtor = true;                                      // the set until X is gone, so no constructor may take and rewrite it
     g_dtor(c);
     t_in_dtor = false;
-    if (x) pool_torn_down(x, clean);
+    if (x) pool_torn_down(x, clean, caller);
     return 1;
 }
 
@@ -645,6 +672,7 @@ void install_pool(uint64_t main_base) {
                 static_cast<unsigned long long>(kStreamSizeVar));
         return;
     }
+    g_pool_main = main_base;
     g_ctor = nxrt::fn_lookup(main_base + kCtor);
     g_dtor = nxrt::fn_lookup(main_base + kDtor);
     if (!g_ctor || !g_dtor) {

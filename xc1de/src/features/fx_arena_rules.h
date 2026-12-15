@@ -124,4 +124,9 @@ inline bool dense_ok(bool extended, bool stream_ok, bool count_ok, const PoolBoo
     return extended && stream_ok && count_ok && b.hooked && b.bare.empty();
 }
 
+// Review 3.2: one call of the dense draw (main+0x6aa520) whose two lists hold n instances is drawn only below the guard: at or over
+// it the call writes nothing (features/grass_draw.cpp returns it handled), so its u16 count never wraps while the watcher brings the
+// ring back to 1.5x some frames later. Every call is judged on its own count, so the calls after the fallback draw again.
+inline bool count_draws(uint32_t n, uint32_t guard) { return n < guard; }
+
 }  // namespace xc1de_fx_arena::rules

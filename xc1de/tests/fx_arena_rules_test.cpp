@@ -192,6 +192,13 @@ void pool_count_guard() {   // review 2.3: a grass list near the u16 instance co
     b.construct(kX1, true, make_ok);
     CHECK(dense_ok(true, true, true, b));
     CHECK(!dense_ok(true, true, false, b));
+    // review 3.2: the call that reaches the guard is not drawn (nor any later one at or over it); one below it is
+    constexpr uint32_t kGuard = 60000;   // fx_arena.h kListCountGuard
+    CHECK(count_draws(0, kGuard));
+    CHECK(count_draws(kGuard - 1, kGuard));
+    CHECK(!count_draws(kGuard, kGuard));
+    CHECK(!count_draws(65535, kGuard));
+    CHECK(!count_draws(65536 + 100, kGuard));   // a sum past the u16: would have wrapped to 100 in the game's count
 }
 
 void pool_stream_gate() {   // the stream not ours or the extension off: no
