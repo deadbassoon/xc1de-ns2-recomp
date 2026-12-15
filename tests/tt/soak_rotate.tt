@@ -1,0 +1,159 @@
+# Soak: load the newest save of a fixture (as perf_rotate.tt), then turn the camera right and left for ~20 minutes at 120 fps, standing
+# still for 5 s after every fourth turn (pages go quiet, then busy again). No measurement: the verdict and the error count are the result.
+#   powershell -File tools\dev\agent-run.ps1 -Save film-0027 -Script tests\tt\soak_rotate.tt -Seconds 1500 -Set xc1de.fps=120
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 45000
+@shot loaded
+@log SOAK_START
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+@log SOAK_27
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@log SOAK_54
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+@log SOAK_81
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+stick right 1 0 for 1200
+stick right -1 0 for 1200
+@sleep 5000
+@log SOAK_108
+@log SOAK_END
+@shot end
+# A script must not end on @shot (issue 0034).
+@sleep 2000
+@pass

@@ -719,12 +719,16 @@ constexpr uint64_t kGranule = mem::kAllocGranularity;
 constexpr uint64_t kGranulePages = kGranule / mem::kPage;
 
 // [memory] vamm_run_reserve (issue 0050, default off): MapPhysicalMemory reserves each run of new granules of a call as ONE host
-// reservation instead of one per 64 KiB granule. GetWriteWatch cannot cross two reservations, so with one per granule the capture's
+// reservation (cut at every kRunBytes of address) instead of one per 64 KiB granule. GetWriteWatch cannot cross two reservations, so with one per granule the capture's
 // write-watch poll pays one call for every granule that holds a tracked page (~1,500 a frame in XC1DE NS2); inside a long reservation
 // one call covers a whole span. A run stays reserved until its last granule is unmapped: a granule unmapped before that is decommitted
 // (its pages fault, as released ones do) and can be mapped again, but the host address stays taken for anything else (alias_alloc
 // there fails). g_phys_runs: reservation base -> size and the granules of it that hold mapped pages. A granule outside every run is
 // its own reservation, as without the key.
+// The longest reservation. Not the whole call: VirtualQuery walks every page of the block it answers for (write-watch arming asks it per
+// range; a 640 MiB pool in one reservation cost 5 ms a query and the game ran at 54 fps, run 20261214-220444), and a reservation lives
+// until its last granule is unmapped.
+constexpr uint64_t kRunBytes = 2ull << 20;
 struct PhysRun {
     uint64_t size = 0;
     uint64_t live = 0;
@@ -832,7 +836,7 @@ void map_physical_memory(::Ctx* c) {
             auto run = run_of(g);
             uint64_t bytes = run == g_phys_runs.end() ? kGranule : 0;   // 0: reserved already (an emptied granule of a live run)
             if (bytes && run_reserve)   // every new granule that follows in this call (all checked free above) goes into the same reservation
-                for (uint64_t n = g + kGranule; n < end && g_phys.find(n) == g_phys.end() && run_of(n) == g_phys_runs.end(); n += kGranule) bytes += kGranule;
+                for (uint64_t n = g + kGranule; n < end && n % kRunBytes != 0 && g_phys.find(n) == g_phys.end() && run_of(n) == g_phys_runs.end(); n += kGranule) bytes += kGranule;
             // MEM_WRITE_WATCH: the write tracker reads which pages the CPU wrote (GetWriteWatch) instead of making them read-only; a
             // protection change under a live GPU import of these pages hung the NVIDIA GPU once the CPU and GPU overlapped (write_watch.cpp)
             if (bytes && VirtualAlloc(reinterpret_cast<void*>(g), static_cast<SIZE_T>(bytes), MEM_RESERVE | MEM_WRITE_WATCH, PAGE_READWRITE) != reinterpret_cast<void*>(g)) {

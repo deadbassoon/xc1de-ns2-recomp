@@ -933,6 +933,8 @@ uint64_t reservation_end(uint64_t addr) {
 }
 }  // namespace
 
+bool vamm_reservations_exist() { return g_run_count.load(std::memory_order_acquire) != 0; }
+
 void vamm_reservation(uint64_t base, uint64_t size, bool live) {
     std::unique_lock lk(g_run_mu);
     if (live) g_runs[base] = base + size;

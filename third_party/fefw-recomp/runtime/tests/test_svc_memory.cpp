@@ -484,7 +484,11 @@ NXTEST(map_physical_memory_run_reserve) {
     const uint64_t addr = mem::kAliasBase + 0x800000;
     const uint64_t size = 8 * kMiB, mid = addr + 3 * kMiB;
     CHECK_EQ(svc(0x2C, addr, size).rc, 0u);
-    CHECK_EQ(reinterpret_cast<uint64_t>(host(addr + size - kPg).AllocationBase), addr);   // one reservation for the whole call
+    CHECK_EQ(reinterpret_cast<uint64_t>(host(addr + 2 * kMiB - kPg).AllocationBase), addr);   // one reservation per 2 MiB of the call
+    CHECK_EQ(reinterpret_cast<uint64_t>(host(addr + 2 * kMiB).AllocationBase), addr + 2 * kMiB);
+    CHECK(mem::is_mapped(mid, 8));
+    CHECK(mem::is_mapped(addr + 2 * kMiB - 4, 8));                // across two reservations
+    CHECK(!mem::is_mapped(addr + size - 4, 8));                   // the end of the mapping
     *word_at(addr) = 0x1111u;
     *word_at(mid) = 0x2222u;
     *word_at(addr + size - kPg) = 0x3333u;
@@ -492,18 +496,24 @@ NXTEST(map_physical_memory_run_reserve) {
     CHECK_EQ(svc(0x2D, mid, kMiB).rc, 0u);                      // a hole: free for the guest, decommitted on the host, still reserved
     CHECK_EQ(query(mid).type, kTypeFree);
     CHECK_EQ(touch(mid, false), 0);
+    CHECK(!mem::is_mapped(mid, 8));
+    CHECK(!mem::is_mapped(mid - 4, 8));
     CHECK_EQ(host(mid).State, static_cast<DWORD>(MEM_RESERVE));
     CHECK_EQ(*word_at(addr), 0x1111u);
     CHECK_EQ(*word_at(addr + size - kPg), 0x3333u);
     CHECK_EQ(svc(0x2C, mid, kMiB).rc, 0u);                      // mapped again inside the live reservation: zero pages
     CHECK_EQ(*word_at(mid), 0u);
-    CHECK_EQ(reinterpret_cast<uint64_t>(host(mid).AllocationBase), addr);
+    CHECK_EQ(reinterpret_cast<uint64_t>(host(mid).AllocationBase), addr + 2 * kMiB);
+    CHECK(mem::is_mapped(mid - 4, 8));
     CHECK_EQ(svc(0x2C, addr + size, kMiB).rc, 0u);              // a later call beside it: its own reservation
     CHECK_EQ(reinterpret_cast<uint64_t>(host(addr + size).AllocationBase), addr + size);
 
-    CHECK_EQ(svc(0x2D, addr, 2 * kMiB).rc, 0u);                 // unmapped piece by piece: released with the last one
+    CHECK_EQ(svc(0x2D, addr, 2 * kMiB).rc, 0u);                 // unmapped piece by piece: a reservation goes with its last granule
+    CHECK_EQ(host(addr).State, static_cast<DWORD>(MEM_FREE));
     CHECK_EQ(svc(0x2D, addr + 2 * kMiB, 3 * kMiB).rc, 0u);
-    CHECK_EQ(host(addr).State, static_cast<DWORD>(MEM_RESERVE));
+    CHECK_EQ(host(addr + 2 * kMiB).State, static_cast<DWORD>(MEM_FREE));
+    CHECK_EQ(host(addr + 4 * kMiB).State, static_cast<DWORD>(MEM_RESERVE));
+    CHECK_EQ(host(addr + 5 * kMiB).State, static_cast<DWORD>(MEM_COMMIT));
     CHECK_EQ(*word_at(addr + size - kPg), 0x3333u);
     CHECK_EQ(svc(0x2D, addr + 5 * kMiB, 3 * kMiB).rc, 0u);
     CHECK_EQ(host(addr).State, static_cast<DWORD>(MEM_FREE));
