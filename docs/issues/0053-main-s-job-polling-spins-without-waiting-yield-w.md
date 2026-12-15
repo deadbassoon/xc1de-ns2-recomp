@@ -37,27 +37,100 @@ Part of the 4-core track (user, 2026-12-14: focus on 4-core CPUs, which also hel
 - Actual:
 
 ## Evidence
+All runs: `tools\dev\agent-run.ps1 -DebugMode -Save film-0027 -Script tests\tt\perf_rotate.tt`, reference ini, install exe, sandbox
+`F:\Games\XB\work\sandbox\main-spin\runs\<stamp>`; place checked (`mpfmap/ma0101` load, PERF marks); `settings` off default besides
+the reference ini: `debug.enabled=1`, `xc1de.fps`, `sched.render_place=3`, `xc1de.main_probe=600` and the keys named per run.
+
+### What main does (read in the lifted code, then measured with the probe)
+- The frame function `main+0x9c7ec0` runs the update walk, then `main+0x9b4d80` (waits for jobs), `main+0x9b4950` (posts up to three
+  jobs and waits for each), then the limiter. Every wait is `main+0x9b1ba0`: lock, test the job (`0x9b10e0`), run jobs itself
+  (`0x9b5ee0`), signal every worker that has a job queued or running (its event, vtable +72), `nn::os::YieldThread`, repeat.
+  The yield is `SwitchToThread`, which returns at once with free processors: a poll loop.
+- None of `0x9b20a0`, `0x9b4400`, `0x9b5ee0`, `0x9c7e40` can be hooked without a re-lift (direct calls, no site). What can be
+  wrapped without one: sdk exports (`fn_register` over the sdk's definition catches main's imports) and functions reached through
+  a table (the limiter `0x979680`).
+- **Baseline, unpinned 120** (run `20261214-220953`, probe only; 116.0 fps, 1% low 99.7): main's frame of 8.62 ms = 1.99 ms of
+  its own work + **6.54 ms polling** (6.14 in the first wait of `0x9b4d80`, return address `0x9b4ddc`; 0.36 in the third wait of
+  `0x9b4950`, `0x9b4ad8`) + 0.10 limiter spin: 7070 passes a frame, main 100 % busy. At the end of every render job main is in the
+  `0x9b4ddc` wait: **main waits for the render job, 6 ms a frame**; it is never what the frame waits for at 120.
+- **Probe A (0054): the 0.8-1.1 ms before the next render job** is 0.90 ms here (600 gaps, max 2.3): 0.45 ms main's own work
+  (end of its frame, start of the next), **0.36 ms main waiting for the job it posts at `0x9b4950` (third wait)**, 0.06 ms the
+  game's limiter spinning, ~0.03 the other waits. No hand-over latency in it. What the `0x9b4ad8` job is and which thread runs it
+  was not followed up: it is the one piece of the gap that is not main's own code.
+- The limiter loop reads the timer and calls the period virtual with no wait: 1170-1540 rounds a frame at 120 (0.1 ms); at 60
+  it is the 62 % of main that 0054 saw. `host_vsync_period_ns2` made a `VirtualQuery` (`mem::is_mapped`) on every round: 3 % of
+  main in 0047's profile; cached now (unconditional).
+
+### Job wait + limiter wait (`xc1de.job_wait=1`, `xc1de.limiter_wait=1000`), DLL 5f4b19a
+| run | variant | fps / 1% low (measured turns) | main busy | passes / frame | render gap | missed events / frame |
+|---|---|---|---|---|---|---|
+| `20261214-220953` | unpinned 120, off | 116.0 / 99.7 | 8.62 ms (100 %) | 7072 | 0.90 ms | - |
+| `20261215-025409` | unpinned 120, on | 116.0 / 99.1 | 2.11 ms (24 %) | 34 | 1.02 ms | 0.002 |
+| (60 fps, `ff`, `ff000`, `fff`: not measured, see History) | | | | | | |
+- Unpinned 120: same fps and 1% low, main gives back 0.75 of a core. **The gap grows by 0.12 ms** (the third wait of `0x9b4950`
+  0.36 -> 0.57 ms: main sleeps where it polled, and wakes later than a poll would see the job end). At the 116 cap it is hidden by
+  the wait in present; where the builder chain is the limit it is +0.12 ms a frame. Not done: waiting only in the long wait
+  (`0x9b4ddc`) and polling the short ones as before, which should keep the gap at 0.90 for 0.4 ms of polling a frame.
+- Load time: `mpfmap/ma0101` loads at t=101.6 s (on) against 100.9 s (off) in a script of fixed sleeps: no difference seen.
+- First try froze at frame 5 (runs `20261214-224535`, `20261214-225458`): with no SVC left in the loop the runtime's keep-alive
+  pump (`play::busy_pump`, run before every SVC of main) never ran and the render thread's `SetWindowTitle` blocked for good.
+  The wait is now followed by the game's own yield call.
 
 ## Root cause
-Not a defect: a busy-wait in the game's job system (lifted) plus a per-SVC pump.
+Not a defect: the game's job waits poll (`main+0x9b1ba0`, a yield per pass that does not block on PC) and its limiter spins
+(`main+0x979680`). At 120 fps main polls 6.5 of 8.6 ms, 6.1 of them waiting for the render job.
 
 ## Fix
-xc1de-feature: entry hooks on `f_71009b20a0` / `f_71009b4400` (as `kernel/busy_mutex.cpp` does for LockBusyMutex) that yield or wait
-briefly when the poll finds no job; busy_pump reads the clock every Nth call. Behind a key. Guards (0047 table): main busy 69 % -> ~45 %;
-fps and 1% low not lower on masks fff, ff, f and the 4-core stand-in; `[kernel] wait_stats` wake latency unchanged; a load-time check.
+`xc1de/src/features/main_spin.cpp` (new), called from `boot.cpp`; `framerate.cpp` calls `limiter_poll` from the period hook. All off by default.
+- `[xc1de] job_wait = 1`: wrappers on the sdk's `nn::os::YieldThread` and `nn::os::UnlockMutex`. An unlock whose return address
+  is in the job system (`main+0x9b1000..0x9b6200`) is an event. A yield from one of the three sites of `0x9b1ba0` waits
+  (`WaitOnAddress` on the event counter, 1 ms at most) after two passes without an event of another thread and without a job run
+  by the thread itself (the worker's end-of-job stamp at +464), then makes the game's yield call. A timeout followed by work or by
+  the end of the wait counts as a missed event: the thread polls for 256 passes, doubling while it repeats.
+- `[xc1de] limiter_wait = <us>`: inside the limiter loop the thread sleeps until `<us>` before the deadline (elapsed time from the
+  loop's v8); the game's compare still ends the loop.
+- `host_vsync_period_ns2`: the `is_mapped` query once instead of per call.
+- `busy_pump` (0.36 ms a frame in 0047) was left alone: it runs per SVC of main, and with the job wait main makes ~35 yields a
+  frame instead of ~7000.
+- Not default-on: the guards below are only measured unpinned at 120 so far (see History for what is queued).
 
 ## Regression check
-Before/after table on the masks above; the 0026/0027 checks still pass.
+`[xc1de] main_probe = 600` (debug) on `tests/tt/perf_rotate.tt`: the `xc1de.spin` line's passes per frame and "asleep".
+Off (run `20261214-220953`): 7072 passes, asleep 0.00 ms. On (run `20261215-025409`): 34 passes, asleep 6.51 ms, fps 116.0 / 99.1
+against 116.0 / 99.7, 0.002 missed events a frame. Guards still open: masks `fff`, `ff`, the 4-core stand-in `ff000`, and 60 fps
+for the limiter wait; 0026/0027 scripts not rerun.
 
 ## Diagnostics added
+- `[xc1de] main_probe = <frames>` (debug key, in `kDebugKeys`, documented in `config/key-docs.tsv`): `xc1de.spin` lines with main's
+  frame split (job waits per caller, limiter, rest), sleeps, missed events, and the render gap with what main did in it.
+  Proposed to stay (promoted): it is the guard for these keys and 0054's probe A.
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Nothing changes by default. To try: `nxrt.ini` `[xc1de] job_wait = 1` and `limiter_wait = 1000`, load a save, play a few minutes
+   at 120 and at 60 fps: frame rate as before, no freeze on boot or loading, and Task Manager shows the game using about one
+   core less.
 
 ## History
 - 2026-12-14 14:38: new
 - 2026-12-14 (main session): filed (4-core track).
 - 2026-12-14 14:38: status new -> triaged
 - 2026-12-14 21:54: status triaged -> in-progress; branch  -> feature/main-spin
+- 2026-12-15 (xc1de-feature): probe + job wait + limiter wait implemented behind keys, all default off (commits ae1e441..HEAD on
+  feature/main-spin; DLL 5f4b19a). Measured: unpinned 120 only (Evidence). **Not fix-ready**: the game slot was held by other runs
+  (one sandbox game ran 20+ min), so these are still open, one run each with `sched.render_place=3` (`3000` on `ff000`, where
+  processors 0-1 are outside the process mask) and `xc1de.main_probe=600`:
+  1. unpinned 60 fps, on and off (`-Seconds 260`): the limiter wait has **never been measured** (only smoke-run at 120, where the
+     limiter hardly spins); check "limiter spin" / "asleep: limiter" and that 60 fps holds 59.9 with the same 1% low.
+  2. process pinned to `ff`, `ff000`, `fff` (`sched.host_cpus=<mask>` + process affinity set after start), on and off: fps and
+     1% low not lower, `missed` near 0.
+  3. Decide the gap cost (+0.12 ms): try waiting only when the caller of `0x9b1ba0` is `0x9b4ddc` (`[x29+8]` at the yield, as
+     the probe's `caller_slot` reads it) and compare the "render gap" line with 0.90 ms.
+  4. `tests/tt/event_theater_0026.tt` and `film_0027.tt` with the keys on; a load-time check on a real load.
+  A run of item 1 "on" (`w60`) was queued when this agent stopped and may have landed in the sandbox's `runs\` after
+  `20261215-030202`; check its `summary.json` settings before using it. Scratch helpers (not committed, may be gone):
+  `...\scratchpad\run.ps1` (agent-run + affinity watcher) and `...\scratchpad\ms\ana.py` (reads marks, hitch windows and
+  `xc1de.spin` lines of a run folder).
+  Also seen, not fixed here: the render thread's `SetWindowTitle` (overlay title note) blocks until main pumps window messages,
+  which only happens on main's SVCs and at the frame boundary.
