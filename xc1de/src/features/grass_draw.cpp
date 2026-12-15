@@ -1,28 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Issue 0060: the dense grass group's per-frame draw, main+0x6aa520 (XC1 DE NS2 2.0.0), with its steady instances computed by host code.
+// Issue 0060: the dense grass group's per-frame draw, main+0x6aa520 (XC1 DE NS2 2.0.0), in host code.
 //
-// The function (2088 instructions, called per grass group from fn 0x6a00c0 on the frame builder) writes one 0x38-byte record per
-// visible grass instance into the frame's instance stream: a 3x3 rotation (the instance's ground normal against a global axis, then
-// a turn about that axis by an angle hashed from the instance's address) times a hashed scale, and the position. Lifted, that is
-// ~1 ms a frame in a grass field at the console's ring and 2.3 ms at x1.5 (issue 0057): each float operation goes through the guest
-// register file with the console's NaN rules, and sinf / cosf are the guest's own.
+// The function (2088 instructions, called once per frame and grass group from fn 0x6a00c0 on the frame builder) writes one 0x38-byte
+// record per visible grass instance into the frame's instance stream: a 3x3 rotation (the instance's ground normal against a global
+// axis, then a turn about that axis by an angle hashed from the instance's address) times a hashed scale, and the position. Lifted
+// that is ~0.85 ms a frame for the ~5100 instances of a grass field at the console's ring and 2.3 ms at x1.5 (issues 0057, 0060):
+// each float operation goes through the guest register file with the console's NaN rules, and sinf / cosf are the guest's own.
 //
-// Arguments: x0 = the grid, x1 = the group's list L, x2 = a camera object, x3 = the stream writer W, x4 = list 1 (cells whose
-// instances are steady: nodes {s32 n; cells*; next at +0x10}), x5 = list 2 (cells fading in or out: next at +0x18), s0 = a scale term.
-// A cell is {u16 count at +0, ... instances at +0x58}, an instance 0x20 bytes {pos xyz, u32 tag, normal xyz, f32 fade}.
-// The stream region of a call is [base, base + (0x80 +) total * 0x38): unsplit one bucket, or (bit 2 of u16 [L+0x22]) a 0x80-byte
-// header and 16 buckets chosen by a hash of the instance's address. In a bucket list 1's records grow up from its start, followed by
-// the list-2 instances that are fully faded in; the fading ones grow down from its end.
+// Arguments: x0 = the grid, x1 = the group's list L, x2 = a camera object, x3 = the stream writer W, x4 = list 1 (nodes {s32 n;
+// cells*; next at +0x10}), x5 = list 2 (the same, next at +0x18), s0 = a scale term. A cell is {u16 count at +0, f32 radius at +0x10,
+// f32 alpha at +0x20, instances at +0x58}, an instance 0x20 bytes {pos xyz, u32 tag, normal xyz, f32 fade}.
+// The function has four loops: list 1 and list 2, each for an unsplit stream region or (bit 2 of u16 [L+0x22]) one split into a
+// 0x80-byte header and 16 buckets chosen by a hash of the instance's address. In Colony 9's grass every call is split and list 1
+// holds no instance (8395 of 8395 calls), so this module replaces exactly that case, whole: the head (bucket layout, the counts in
+// L, the writer), and list 2's loop with its fade state machine (an instance fades in while its distance to the camera is inside
+// the cell's radius, out otherwise; a fully faded-in one of an opaque cell goes to the front of its bucket, a fading one to the
+// back with its alpha in the tag). Any other call (unsplit, or instances in list 1) runs the lifted function.
 //
-// What runs where:
-//   - host: all of list 1 (the four loops' first two; one record layout, bit for bit the lifted result for inputs without NaNs:
-//     the same operation order, fused where the game's code is fused, sin / cos from a 256-entry table filled by the guest's own
-//     sinf / cosf, since the angle has only 256 values);
-//   - lifted, unchanged: the header, the counts in L, the writer, and list 2 with its fade state machine. It is called with x4 = 0.
-//     It then places its faded-in records at the start of each bucket, where list 1's belong: those slots are saved, marked with
-//     a NaN no arithmetic produces, and after the call the lifted records are moved behind list 1's and the slots restored.
-// So the stream, L and the cells end up byte for byte as the lifted function leaves them; `[xc1de] grass_draw_ab` (debug) proves it
-// per call (run lifted, keep the result, restore, run this, compare) and times both.
+// The result is bit for bit the lifted one for inputs without NaNs: the same operations in the same order, fused where the game's
+// code is fused, and sin / cos from a 256-entry table filled by the guest's own sinf / cosf (the angle has only 256 values).
+// `[xc1de] grass_draw_ab` (debug) proves it per call (run lifted, keep everything it wrote, restore, run this, compare) and times both.
 //
 // The function is reached by direct calls only: the hook needs `entryhook 71006aa520` in xc1de/sites/sites-main.txt and a re-lift.
 #include "features/grass_draw.h"
@@ -32,6 +29,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <climits>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -57,7 +55,7 @@ constexpr uint64_t kFnHash = 0x2524972a7a2edb03ull;      // FNV-1a 64 of that co
 constexpr uint64_t kSinf = 0x9d1360, kCosf = 0x9d1370;   // main's import stubs
 constexpr uint64_t kAxisPtr = 0xbce538;                  // -> the global axis (4 floats), read per instance as the game does
 constexpr uint32_t kSlot = 0x38, kInst = 0x20, kCellHdr = 0x58, kSplitHdr = 0x80, kBuckets = 32;
-constexpr uint32_t kSentinel = 0x7fc5ea55;               // a NaN payload no operation produces: "the lifted code did not write here"
+constexpr uint64_t kGlobalPtr = 0xc0fd10;                // what fn 0x675bb0 returns: [G+0x3b1c] u8 switch, [G+0x38f4] f32 fade rate
 
 nxrt::GuestFn g_orig = nullptr, g_sinf = nullptr, g_cosf = nullptr;
 uint64_t g_main = 0;
@@ -91,8 +89,8 @@ struct Env {
     float f0, k;           // s0, and (s0 + s0) * 0.03125
 };
 
-// One record: main+0x6aaa68..0x6aaa64 (and its copy at 0x6aaf2c). Same operations in the same order; `fma32` where the game's
-// code has fmadd / fmla / fmls.
+// One record's twelve floats: main+0x6abd30..0x6ac2e0 (and its copy at 0x6abddc..0x6ac4dc). Same operations in the same order;
+// `fma32` where the game's code has fmadd / fmla / fmls.
 NGD_FMA inline void emit(const uint8_t *p, uint8_t *o, const Env &e) {
     const uint32_t p32 = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p));
     const uint32_t ang = (p32 + (p32 >> 1) + (p32 >> 2)) & 0xff;
@@ -186,74 +184,12 @@ NGD_FMA inline void emit(const uint8_t *p, uint8_t *o, const Env &e) {
     r[9] = sc * (yz - xw);
     r[10] = sc * (1.0f - (xx + yy));
     r[11] = pz;
-    std::memcpy(o, r, 0x30);
-    std::memcpy(o + 0x30, p + 0xc, 4);   // the tag; bytes 0x34..0x37 of a record are never written
+    std::memcpy(o, r, 0x30);   // the tag at +0x30 is the caller's; bytes 0x34..0x37 of a record are never written
 }
 
-struct Layout {
-    uint8_t *base = nullptr;   // the call's first stream byte
-    uint32_t bytes = 0;        // the call's stream region
-    uint32_t nb = 1;           // buckets: 1 or 32 (16 used)
-    bool split = false;
-    uint32_t off[kBuckets] = {}, cap[kBuckets] = {};   // each bucket's first byte (from base) and its records
-};
-
-// What the function's head computes (0x6aa554..0x6aa74c), without writing anything.
-bool layout_of(uint64_t L, uint64_t W, Layout &ly) {
-    uint32_t pos = rd<uint32_t>(W + 8);
-    if (pos & 31) pos += (0u - pos) & 31;
-    ly.base = hp(rd<uint64_t>(W + 0x18) + static_cast<uint32_t>(rd<uint32_t>(W + 0x10) + pos));
-    const uint64_t A = rd<uint64_t>(L), B = rd<uint64_t>(L + 0x10);
-    ly.split = (rd<uint16_t>(L + 0x22) & 4) != 0;
+uint32_t count_list(uint64_t list, uint64_t next) {
     uint32_t total = 0;
-    if (!ly.split) {
-        for (uint32_t i = 0; i < kBuckets; ++i) total += rd<uint16_t>(A + i * 2) + rd<uint16_t>(B + i * 2);
-        ly.nb = 1;
-        ly.off[0] = 0;
-        ly.cap[0] = total;
-        ly.bytes = total * kSlot;
-    } else {
-        uint32_t at = 0;
-        for (uint32_t i = 0; i < kBuckets; ++i) {
-            const uint32_t n = rd<uint16_t>(A + i * 2) + rd<uint16_t>(B + i * 2);
-            ly.off[i] = kSplitHdr + at;
-            ly.cap[i] = n;
-            at += n * kSlot;
-            total += n;
-        }
-        ly.nb = kBuckets;
-        ly.bytes = kSplitHdr + at;
-    }
-    return total == rd<uint16_t>(L + 0x20);   // what the function advances the writer by; anything else is not the case we know
-}
-
-// List 1 into the stream at `base`. False: a bucket would overflow (nothing outside the call's region was written).
-NGD_FMA bool run_list1(uint64_t list, const Layout &ly, const Env &e, uint32_t *cnt, uint32_t *written) {
-    uint32_t total = 0;
-    for (uint64_t node = list; node; node = rd<uint64_t>(node + 0x10)) {
-        const int32_t n = rd<int32_t>(node);
-        if (n < 1) continue;
-        const uint64_t cells = rd<uint64_t>(node + 8);
-        for (int32_t i = 0; i < n; ++i) {
-            const uint64_t cell = rd<uint64_t>(cells + static_cast<uint64_t>(i) * 8);
-            const uint32_t m = rd<uint16_t>(cell);
-            const uint8_t *p = hp(cell + kCellHdr);
-            for (uint32_t j = 0; j < m; ++j, p += kInst) {
-                const uint32_t b = ly.split ? bucket_of(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p))) : 0;
-                if (cnt[b] >= ly.cap[b]) return false;
-                emit(p, ly.base + ly.off[b] + cnt[b] * kSlot, e);
-                ++cnt[b];
-            }
-            total += m;
-        }
-    }
-    *written = total;
-    return true;
-}
-
-uint32_t count_list2(uint64_t list) {
-    uint32_t total = 0;
-    for (uint64_t node = list; node; node = rd<uint64_t>(node + 0x18)) {
+    for (uint64_t node = list; node; node = rd<uint64_t>(node + next)) {
         const int32_t n = rd<int32_t>(node);
         if (n < 1) continue;
         const uint64_t cells = rd<uint64_t>(node + 8);
@@ -262,10 +198,28 @@ uint32_t count_list2(uint64_t list) {
     return total;
 }
 
-struct Counts {
-    uint32_t list1 = 0, list2 = 0, odd = 0;
-    bool split = false;
+// The call's stream region before it runs: [base, base + bytes) (what the head computes at 0x6aa564..0x6aa74c).
+struct Region {
+    uint8_t *base = nullptr;
+    uint32_t pos = 0, bytes = 0;
 };
+Region region_of(uint64_t L, uint64_t W) {
+    Region r;
+    r.pos = rd<uint32_t>(W + 8);
+    if (r.pos & 31) r.pos += (0u - r.pos) & 31;
+    r.base = hp(rd<uint64_t>(W + 0x18) + static_cast<uint32_t>(rd<uint32_t>(W + 0x10) + r.pos));
+    const uint64_t A = rd<uint64_t>(L), B = rd<uint64_t>(L + 0x10);
+    uint32_t total = 0;
+    for (uint32_t i = 0; i < kBuckets; ++i) total += rd<uint16_t>(A + i * 2) + rd<uint16_t>(B + i * 2);
+    r.bytes = kSplitHdr + total * kSlot;
+    return r;
+}
+
+struct Counts {
+    uint32_t seen = 0, front = 0, back = 0;   // list-2 instances, and the records written to the buckets' fronts and backs
+};
+
+template <class T> inline void wr(uint64_t a, T v) { std::memcpy(hp(a), &v, sizeof v); }
 
 void call_lifted(::Ctx *c) {
     t_in = true;
@@ -273,64 +227,131 @@ void call_lifted(::Ctx *c) {
     t_in = false;
 }
 
-// The whole call: list 1 here, the rest by the lifted function. False: not a case this handles; the caller lets the lifted function
-// run (the only writes so far are list-1 records inside the call's own stream region, which it writes again).
+// The whole call for a split region with no instance in list 1. False: another case, nothing was written; the lifted function runs.
 NGD_FMA bool run_native(::Ctx *c, Counts *out) {
-    const uint64_t self = c->x[0], L = c->x[1], W = c->x[3], l1 = c->x[4], l2 = c->x[5];
-    if (!l1 || !rd<uint16_t>(L + 0x20)) return false;
-    Layout ly;
-    if (!layout_of(L, W, ly)) return false;
+    const uint64_t self = c->x[0], L = c->x[1], cam = c->x[2], W = c->x[3], l1 = c->x[4], l2 = c->x[5];
+    if (!rd<uint16_t>(L + 0x20) || !(rd<uint16_t>(L + 0x22) & 4) || count_list(l1, 0x10)) return false;
+    const float f0 = c->v[0].f[0];
+
+    // Head (0x6aa564..0x6aa7ac): the writer aligned to 32, the buckets laid out behind a 0x80-byte header, L's arrays compacted
+    // to the buckets in use (A = front counts, [L+8] = front offsets, B = back counts, [L+0x18] = back offsets).
+    uint32_t pos = rd<uint32_t>(W + 8);
+    if (pos & 31) {
+        pos += (0u - pos) & 31;
+        wr<uint32_t>(W + 8, pos);
+    }
+    uint8_t *const base = hp(rd<uint64_t>(W + 0x18) + static_cast<uint32_t>(rd<uint32_t>(W + 0x10) + pos));
+    const uint64_t A = rd<uint64_t>(L), F = rd<uint64_t>(L + 8), B = rd<uint64_t>(L + 0x10), K = rd<uint64_t>(L + 0x18);
+    uint8_t *front[kBuckets], *back[kBuckets];
+    uint16_t used[kBuckets], slot[kBuckets];
+    wr<uint16_t>(L + 0x26, 0);
+    wr<uint32_t>(L + 0x28, pos);
+    wr<uint32_t>(L + 0x2c, 0x40080);
+    {
+        uint32_t at = 0, tag = 0;
+        uint8_t *hdr = base;
+        for (uint32_t i = 0; i < kBuckets; ++i, tag += 2) {
+            used[i] = 0;
+            slot[i] = 0;
+            front[i] = back[i] = nullptr;
+            if (!rd<uint16_t>(A + i * 2) && !rd<uint16_t>(B + i * 2)) continue;
+            front[i] = base + kSplitHdr + at;
+            uint32_t n = rd<uint16_t>(L + 0x26);
+            wr<uint32_t>(F + n * 4, at + pos + kSplitHdr);
+            wr<uint16_t>(A + n * 2, rd<uint16_t>(A + i * 2));
+            at += (static_cast<uint32_t>(rd<uint16_t>(A + i * 2)) + rd<uint16_t>(B + i * 2)) * kSlot;
+            back[i] = base + kSplitHdr + at;
+            n = rd<uint16_t>(L + 0x26);
+            wr<uint32_t>(K + n * 4, at + pos + kSplitHdr);
+            wr<uint16_t>(B + n * 2, 0);
+            slot[i] = static_cast<uint16_t>(n);
+            wr<uint16_t>(L + 0x26, static_cast<uint16_t>(n + 1));
+            std::memcpy(hdr, &tag, 4);
+            hdr += 4;
+        }
+    }
+    wr<uint32_t>(W + 8, rd<uint32_t>(W + 8) + kSplitHdr + rd<uint16_t>(L + 0x20) * kSlot);
+    const float g = rd<float>(rd<uint64_t>(self + 0x38) + static_cast<uint64_t>(rd<uint16_t>(L + 0x24)) * 0x18 + 8);
+    const float g25 = g * 2.5f;
+    const float h = rd<uint8_t>(rd<uint64_t>(g_main + kGlobalPtr) + 0x3b1c) ? g25 : 0.0f;
+    if (!l2) return true;
+    const float h2 = h * h;
     Env e;
     e.self = self;
     e.axis = hp(rd<uint64_t>(g_main + kAxisPtr));
-    e.f0 = c->v[0].f[0];
-    e.k = (e.f0 + e.f0) * 0.03125f;
-    uint32_t cnt[kBuckets] = {};
-    uint32_t n1 = 0;
-    if (!run_list1(l1, ly, e, cnt, &n1)) return false;
-    const uint32_t n2 = count_list2(l2);
-    out->list1 = n1;
-    out->list2 = n2;
-    out->split = ly.split;
+    e.f0 = f0;
+    e.k = (f0 + f0) * 0.03125f;
 
-    // The lifted call below starts each bucket at its first slot: keep what is there, and mark the slots to see how many it wrote.
-    static thread_local std::vector<uint8_t> saved, moved;
-    uint32_t range[kBuckets] = {};
-    if (n2) {
-        size_t need = 0;
-        for (uint32_t b = 0; b < ly.nb; ++b) {
-            range[b] = ly.cap[b] < n2 ? ly.cap[b] : n2;
-            need += static_cast<size_t>(range[b]) * kSlot;
-        }
-        saved.resize(need);
-        size_t at = 0;
-        for (uint32_t b = 0; b < ly.nb; ++b) {
-            uint8_t *s = ly.base + ly.off[b];
-            std::memcpy(saved.data() + at, s, static_cast<size_t>(range[b]) * kSlot);
-            at += static_cast<size_t>(range[b]) * kSlot;
-            for (uint32_t i = 0; i < range[b]; ++i) std::memcpy(s + i * kSlot, &kSentinel, 4);
-        }
-    }
-    c->x[4] = 0;
-    call_lifted(c);
-    if (n2) {
-        size_t at = 0;
-        for (uint32_t b = 0; b < ly.nb; ++b) {
-            uint8_t *s = ly.base + ly.off[b];
-            const uint8_t *sv = saved.data() + at;
-            at += static_cast<size_t>(range[b]) * kSlot;
-            uint32_t k = 0;   // records the lifted code put at the bucket's start
-            while (k < range[b] && ld<uint32_t>(s + k * kSlot) != kSentinel) ++k;
-            moved.assign(s, s + static_cast<size_t>(k) * kSlot);
-            for (uint32_t i = 0; i < range[b]; ++i)
-                if (i < k || ld<uint32_t>(s + i * kSlot) == kSentinel) std::memcpy(s + i * kSlot, sv + i * kSlot, kSlot);
-            if (cnt[b] + k > ly.cap[b]) {   // more than the bucket holds: the counts in L were not what the lists held
-                ++out->odd;
-                k = ly.cap[b] - cnt[b];
+    // List 2 (0x6abb58..0x6ac4f8).
+    bool faded = false;
+    for (uint64_t node = l2; node; node = rd<uint64_t>(node + 0x18)) {
+        const int32_t n = rd<int32_t>(node);
+        if (n < 1) continue;
+        const uint64_t cells = rd<uint64_t>(node + 8);
+        for (int32_t i = 0; i < n; ++i) {
+            const uint64_t cell = rd<uint64_t>(cells + static_cast<uint64_t>(i) * 8);
+            const uint32_t m = rd<uint16_t>(cell);
+            if (!m) continue;
+            const float cr = rd<float>(cell + 0x10);
+            const float r2 = cr * cr;
+            uint8_t *p = hp(cell + kCellHdr);
+            out->seen += m;
+            for (uint32_t j = 0; j < m; ++j, p += kInst) {
+                const uint32_t b = bucket_of(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p)));
+                float fade = ld<float>(p + 0x1c);
+                const float dx = ld<float>(p) - rd<float>(self + 0x50), dy = ld<float>(p + 4) - rd<float>(self + 0x54),
+                            dz = ld<float>(p + 8) - rd<float>(self + 0x58);
+                const float xx = dx * dx, yy = dy * dy, zz = dz * dz;
+                const float xy = xx + yy;
+                const float d2 = xy + zz;
+                const float step = rd<float>(rd<uint64_t>(g_main + kGlobalPtr) + 0x38f4) * fbits(0x3dcccccd);   // 0.1
+                const uint32_t snap = rd<uint32_t>(cam + 0xae8);   // nonzero: no fading this frame (0 or 1 at once)
+                if (h2 < d2 && d2 < r2) {
+                    if (!snap) fade = fade + step;
+                    if (snap || fade > 1.0f) {
+                        fade = 1.0f;
+                        std::memcpy(p + 0x1c, &fade, 4);
+                    } else {
+                        std::memcpy(p + 0x1c, &fade, 4);
+                        if (fade == 0.0f) continue;
+                    }
+                } else {
+                    if (!snap) fade = fade - step;
+                    if (snap || fade < 0.0f) {
+                        std::memset(p + 0x1c, 0, 4);
+                        continue;
+                    }
+                    std::memcpy(p + 0x1c, &fade, 4);
+                    if (fade == 0.0f) continue;
+                }
+                const float alpha = rd<float>(cell + 0x20);
+                const uint32_t tag = ld<uint32_t>(p + 0xc);
+                if (fade >= 1.0f && alpha >= 1.0f) {   // steady: the next record at the bucket's front
+                    uint8_t *o = front[b] + static_cast<size_t>(used[b]) * kSlot;
+                    ++used[b];
+                    emit(p, o, e);
+                    std::memcpy(o + 0x30, &tag, 4);
+                    wr<uint16_t>(A + slot[b] * 2, static_cast<uint16_t>(rd<uint16_t>(A + slot[b] * 2) + 1));
+                    ++out->front;
+                } else {                               // fading: the next record down from the bucket's back, alpha in the tag
+                    uint8_t *o = back[b] - kSlot;
+                    back[b] = o;
+                    emit(p, o, e);
+                    const float a255 = fade * 255.0f;
+                    const float af = a255 * alpha;
+                    // fcvtzs: toward zero, saturating, NaN = 0
+                    const int32_t ai = af != af ? 0 : af >= 2147483648.0f ? INT32_MAX : af <= -2147483648.0f ? INT32_MIN : static_cast<int32_t>(af);
+                    const uint32_t t = (tag & 0x00ffffffu) | (static_cast<uint32_t>(ai) << 24);
+                    std::memcpy(o + 0x30, &t, 4);
+                    wr<uint32_t>(K + slot[b] * 4, rd<uint32_t>(K + slot[b] * 4) - kSlot);
+                    wr<uint16_t>(B + slot[b] * 2, static_cast<uint16_t>(rd<uint16_t>(B + slot[b] * 2) + 1));
+                    faded = true;
+                    ++out->back;
+                }
             }
-            std::memcpy(s + cnt[b] * kSlot, moved.data(), static_cast<size_t>(k) * kSlot);
         }
     }
+    if (faded) wr<uint16_t>(L + 0x22, static_cast<uint16_t>(rd<uint16_t>(L + 0x22) | 8));
     return true;
 }
 
@@ -342,8 +363,8 @@ struct Piece {
 struct Ab {
     std::vector<Piece> pieces;
     std::vector<uint8_t> pre, lifted;
-    uint64_t calls = 0, native_calls = 0, split = 0, bad_calls = 0, bad_bytes = 0, list1 = 0, list2 = 0, odd = 0;   // since start
-    uint64_t w_calls = 0, w_list1 = 0, w_list2 = 0;                                                                 // this second
+    uint64_t calls = 0, other = 0, bad_calls = 0, bad_bytes = 0, seen = 0, front = 0, back = 0;   // since start
+    uint64_t w_calls = 0, w_seen = 0, w_front = 0, w_back = 0;                                                                 // this second
     int64_t w_lifted_ns = 0, w_native_ns = 0, w_start = 0;
     int lines = 0;
 };
@@ -367,8 +388,11 @@ void gather(const std::vector<Piece> &pieces, std::vector<uint8_t> &to) {
 NGD_FMA int run_ab(::Ctx *c) {
     Ab &a = t_ab;
     const uint64_t L = c->x[1], W = c->x[3], l1 = c->x[4], l2 = c->x[5];
-    Layout ly;
-    if (!l1 || !rd<uint16_t>(L + 0x20) || !layout_of(L, W, ly)) return 0;
+    if (!rd<uint16_t>(L + 0x20) || !(rd<uint16_t>(L + 0x22) & 4) || count_list(l1, 0x10)) {
+        ++a.other;   // not the case this module replaces: lifted
+        return 0;
+    }
+    const Region ly = region_of(L, W);
     // Everything the function writes: L and its four arrays, the writer, the call's stream region, the list-2 instances' fade.
     a.pieces.clear();
     a.pieces.push_back({hp(L), 0x30});
@@ -408,15 +432,15 @@ NGD_FMA int run_ab(::Ctx *c) {
     ++a.w_calls;
     a.w_lifted_ns += t1 - t0;
     if (!ok) {
-        call_lifted(c);   // run_native left the input as it was
+        call_lifted(c);   // cannot happen (the same test as above); run_native wrote nothing
+        ++a.other;
     } else {
-        ++a.native_calls;
-        a.split += k.split;
-        a.odd += k.odd;
-        a.list1 += k.list1;
-        a.list2 += k.list2;
-        a.w_list1 += k.list1;
-        a.w_list2 += k.list2;
+        a.seen += k.seen;
+        a.front += k.front;
+        a.back += k.back;
+        a.w_seen += k.seen;
+        a.w_front += k.front;
+        a.w_back += k.back;
         a.w_native_ns += t3 - t2;
         uint64_t bad = 0;
         at = 0;
@@ -429,9 +453,9 @@ NGD_FMA int run_ab(::Ctx *c) {
                         ++a.lines;
                         const size_t w = j & ~static_cast<size_t>(3);
                         NXLOG_W(kTag, "grass draw ab: call %llu differs: piece %zu (0 L, 1-4 its arrays, 5 writer, 6 stream, 7+ cells) "
-                                "offset 0x%zx: lifted %08x, native %08x (list1 %u, list2 %u, %s)",
+                                "offset 0x%zx: lifted %08x, native %08x (%u instances, %u front, %u back)",
                                 static_cast<unsigned long long>(a.calls), i, j, ld<uint32_t>(a.lifted.data() + at + w),
-                                ld<uint32_t>(x.p + w), k.list1, k.list2, k.split ? "split" : "unsplit");
+                                ld<uint32_t>(x.p + w), k.seen, k.front, k.back);
                     }
                     ++bad;
                 }
@@ -443,18 +467,18 @@ NGD_FMA int run_ab(::Ctx *c) {
     }
     if (!a.w_start) a.w_start = t0;
     if (t3 - a.w_start >= 1000000000ll) {
-        NXLOG_I(kTag, "grass draw ab: %llu calls in the last second, %llu + %llu instances (list 1 + list 2), lifted %.2f ms, "
-                "native %.2f ms; since start %llu calls (%llu native, %llu split, %llu odd), %llu + %llu instances, "
-                "%llu calls differ (%llu bytes)",
-                static_cast<unsigned long long>(a.w_calls), static_cast<unsigned long long>(a.w_list1),
-                static_cast<unsigned long long>(a.w_list2), static_cast<double>(a.w_lifted_ns) / 1e6,
-                static_cast<double>(a.w_native_ns) / 1e6, static_cast<unsigned long long>(a.calls),
-                static_cast<unsigned long long>(a.native_calls), static_cast<unsigned long long>(a.split),
-                static_cast<unsigned long long>(a.odd), static_cast<unsigned long long>(a.list1),
-                static_cast<unsigned long long>(a.list2), static_cast<unsigned long long>(a.bad_calls),
+        NXLOG_I(kTag, "grass draw ab: %llu calls in the last second, %llu instances (%llu front, %llu back records), lifted %.2f ms, "
+                "native %.2f ms; since start %llu calls compared (%llu other calls ran lifted only), %llu instances "
+                "(%llu front, %llu back), %llu calls differ (%llu bytes)",
+                static_cast<unsigned long long>(a.w_calls), static_cast<unsigned long long>(a.w_seen),
+                static_cast<unsigned long long>(a.w_front), static_cast<unsigned long long>(a.w_back),
+                static_cast<double>(a.w_lifted_ns) / 1e6, static_cast<double>(a.w_native_ns) / 1e6,
+                static_cast<unsigned long long>(a.calls), static_cast<unsigned long long>(a.other),
+                static_cast<unsigned long long>(a.seen), static_cast<unsigned long long>(a.front),
+                static_cast<unsigned long long>(a.back), static_cast<unsigned long long>(a.bad_calls),
                 static_cast<unsigned long long>(a.bad_bytes));
         a.w_start = t3;
-        a.w_calls = a.w_list1 = a.w_list2 = 0;
+        a.w_calls = a.w_seen = a.w_front = a.w_back = 0;
         a.w_lifted_ns = a.w_native_ns = 0;
     }
     return 1;
@@ -478,7 +502,7 @@ bool fill_table(::Ctx *c) {
     }
     *c = before;
     g_table.store(2);
-    NXLOG_I(kTag, "grass draw: first call of main+0x%llx through its entry hook: list 1 is computed by host code%s",
+    NXLOG_I(kTag, "grass draw: first call of main+0x%llx through its entry hook: host code runs it%s",
             static_cast<unsigned long long>(kFn), g_ab ? " ([xc1de] grass_draw_ab: every call also runs lifted and is compared)" : "");
     return true;
 }
