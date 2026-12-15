@@ -42,6 +42,7 @@ struct PoolChunk {
     VkDeviceMemory mem = VK_NULL_HANDLE;
     VkBuffer buffer = VK_NULL_HANDLE;
     void* view = nullptr;             // private small view of the heap section the import goes through (nullptr: imported at its own address)
+    uint64_t pin_addr = 0, pin_size = 0;   // mem::ww::import_pin of an import at its own address (undone after vkFreeMemory)
     uint64_t off = 0;                 // pool offset (from PoolGpu::base) of byte 0 of the import
     VkDeviceSize size = 0;
     bool tried = false;               // import attempted
@@ -161,6 +162,12 @@ bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const c
         }
     }
 
+    if (!c.view) {   // the pool's own pages: the write tracker must not change their protection while the GPU holds them ([memory] ww_hot_cold)
+        c.pin_addr = start;
+        c.pin_size = size;
+        mem::ww::import_pin(start, size);
+    }
+
     VkMemoryHostPointerPropertiesEXT hp = {VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
     VkResult r;
     const auto tm0 = std::chrono::steady_clock::now();
@@ -267,6 +274,7 @@ void destroy_chunk(PoolChunk& c) {
         vk_gauge_memory_bytes().sub(static_cast<int64_t>(c.size));   // the size the allocation was made with
     }
     if (c.view) mem::heap_private_view_unmap(c.view);
+    if (c.pin_size) mem::ww::import_unpin(c.pin_addr, c.pin_size);
     c = PoolChunk{};
 }
 
@@ -1284,6 +1292,16 @@ void cap_log() {
     NXLOG_I(kTag, "mirror_capture time, last 10 s: at submit (game thread) %lld captures, %.1f ms (%.3f ms each: poll %.3f + copy %.3f), %lld KiB; at replay start %.1f ms; first uses %.1f ms",
             (long long)tn, tns / 1e6, tn ? tns / 1e6 / tn : 0.0, tn ? tpns / 1e6 / tn : 0.0, tn ? tcns / 1e6 / tn : 0.0,
             (long long)(tb >> 10), g_cap_apply_ns / 1e6, g_cap_ensure_ns / 1e6);
+    {   // the write-watch poll behind "poll" (issue 0050): queries and pages they span, pages found; the watched set; [memory] ww_hot_cold
+        mem::ww::CaptureDiag d;
+        mem::ww::capture_diag(&d);
+        const double np = d.polls ? static_cast<double>(d.polls) : 1.0;
+        NXLOG_I(kTag, "mirror_capture poll, last 10 s: %llu polls, per poll %.1f GetWriteWatch over %.1f MiB, %.1f pages written; armed %llu pages "
+                "(%llu under a GPU import), written in the last %u polls %llu; hot/cold %s: cold %llu, %llu cold writes, %llu made cold, %llu protects",
+                (unsigned long long)d.polls, d.queries / np, d.span_pages * 4.0 / 1024.0 / np, d.returned / np, (unsigned long long)d.armed,
+                (unsigned long long)d.armed_pinned, d.window, (unsigned long long)d.recent, d.hot_cold ? "on" : "off", (unsigned long long)d.cold,
+                (unsigned long long)d.cold_faults, (unsigned long long)d.decayed, (unsigned long long)d.protects);
+    }
     g_cap_apply_ns = g_cap_ensure_ns = 0;
     g_cap_again = 0;
     g_cap_pool_writes = 0;
