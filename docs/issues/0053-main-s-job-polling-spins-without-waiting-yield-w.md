@@ -1,8 +1,8 @@
-﻿---
+---
 id: 0053
 title: main's job polling spins without waiting: yield when it finds nothing (0047 item 6, 4-core)
 type: feature
-status: fix-ready
+status: verifying
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -200,4 +200,4 @@ against 116.0 / 99.7, 0.002 missed events a frame. Leg 3 (job_wait=2): off 100 %
 - 2026-12-15: status in-progress -> fix-ready
 - 2026-12-15 10:55: status in-progress -> fix-ready
 - 2026-12-15 (xc1de-feature, re-measure after the unlock fix): six runs (Evidence "After unlock fix"). Verdict: the busy saving holds (main busy 100 % -> 28-38 %), and `ff000` is no longer worse, it is better with the keys on (+0.8..1.5 fps, +3..7 on the 1% low, two pairs); `ff` unchanged within noise. Status stays fix-ready; default-on is the main session's call (0065 may still help the hand-over).
-
+- 2026-12-15 11:47: status fix-ready -> verifying
