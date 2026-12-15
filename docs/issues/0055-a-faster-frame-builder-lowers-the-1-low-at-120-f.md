@@ -2,7 +2,7 @@
 id: 0055
 title: A faster frame builder lowers the 1% low at 120 fps (guest waits rise)
 type: bug
-status: in-progress
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -195,7 +195,8 @@ caught one of my runs, see History). Run folders under `F:\Games\XB\work\sandbox
 | fff new | 162044 | 114.3 / 115.6 | 77.7 / 85.7 | 6.7, 6.6 / 1.2, 1.0 | auto: no free core (6 console cores on fff): left to Windows |
 | ff (4 cores + SMT, pinned) base | 162412 | 116.0 / 116.0 | 95.3 / 98.1 | 5.0 / 0.8 | Windows |
 | ff new, first try (auto on core 0) | 164140 | 115.8 / 115.8 | **81.1 / 83.1** | 5.2 / 0.4 | auto: affinity 3 (core 0, which the 4-core model leaves for interrupts) |
-Fix after that run: `auto` does nothing when the console cores share physical cores (SMT used as cores = 4-core CPUs). Rerun: see History.
+| ff new, with the SMT fallback | 164557 | 115.9 / 115.9 | 94.3 / 96.0 | 5.3 / 0.9 | auto: console cores share physical cores: left to Windows (as base) |
+Fix after the 164140 run: `auto` does nothing when the console cores share physical cores (SMT used as cores = 4-core CPUs).
 (162741: the stand-in's pin was overwritten 3 s after start by another agent's watcher (0xFF000): not used.)
 Reading: the 7900X3D unpinned case reaches the issue's target (1% low >= 94; before 69-81). `fff` gains little (floor only; nothing to place).
 On the 4-core stand-in the unplaced base is already at 95-98, and placing the render thread on core 0 made it worse: hence the fallback.
@@ -205,8 +206,8 @@ None new beyond the setting `[latency] refresh_floor` (promoted: keys.tsv/key-do
 `[sched] render_place` default is now `auto` and logs what it chose (`render_place = auto: ...`); `place_log` unchanged.
 
 ## Verify steps
-<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Play at 120 fps in the field turning the camera (any 6+ core CPU with a free core): no new hitching; the log has `render_place = auto: ...`.
+2. 4-core CPU (or any case with no free core): log says `render_place = auto: no free physical core ... left to Windows`; frame pacing as before.
 
 ## History
 - 2026-12-14 14:53: new
@@ -221,3 +222,5 @@ None new beyond the setting `[latency] refresh_floor` (promoted: keys.tsv/key-do
   run (4-core stand-in with the SMT fallback; expect nvn-render left to Windows and 1% low back near base 95-98), (b) fill Verify steps, set status fix-ready,
   (c) optional: unpinned floor-only vs place-only attribution; hitch ring stamp after the limiter. Pin tool: scratchpad pin.ps1 must start
   before agent-run and check the log says `host_cpus ff: using processors ff of ff`; another agent's watcher can re-pin a run (seen once).
+- 2026-12-14 16:52 (xc1de-feature): 164557 (SMT fallback, 4-core stand-in) = base within noise; status fix-ready. Not done: threads.md (absent), hitch-ring stamp, floor-only vs place-only attribution.
+- 2026-12-14 16:49: status in-progress -> fix-ready
