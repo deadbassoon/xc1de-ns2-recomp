@@ -449,3 +449,18 @@ Debug mode on, `[xc1de] grass_distance = 4`, `grass_dense_max = 2.5`, `[memory] 
   pool over that heap follows its size; option a would need an NVN pool of our own), then the 24 MiB stream size; all or nothing.
   Count guard removed (grass_draw back to dev), `grass_pool` key removed, round-4 L/W facts in Evidence 7. Run 142552 PASS / check
   PASS; unit OK; check.ps1 ok. Two runs pending (held by the main session): the no-site default smoke and the setting-0 run.
+- 2026-12-15 (main session): review round 5 (`/code-review medium`, on 55ab0a6, the memory-setting design): two important findings,
+  both small. Direction:
+  1. `fx_arena.cpp` ~395 `kHeapExtra` = 2 x 18 MiB + 4 covers two enlarged streams, but the stream size at main+0xbf60d8 is global:
+     every W made afterwards is 24 MiB, also for renderers without a set (the fx arena plans for up to `rules::kPool` = 4). Size
+     `kHeapExtra` for the most W that can be alive at once (`rules::kPool` x 18 MiB + margin) and update the budget the setting
+     asks for (key-docs, the reservation's I line). R_b has ~217 MiB free (0066 survey), so this fits.
+  2. `fx_arena.cpp` ~425 `pool_constructed`: an X constructed while `!g_pool_reserved` returns early and never enters `bare`, so
+     `dense_ok` can turn true on a later X while this one has only the game's pool. Record every X the constructor hook sees;
+     before the reservation it is bare. Unit test for it.
+  3. Not a finding, a check to record in Evidence: the 0066 survey (feature/memory-partitions @228f800, issue 0066 Evidence, fn
+     0x75b2a0) says G0 = 1318.1 MiB is the sum of its children (170/1024/114/10 MiB) and R_b (1536 MiB) has ~217 MiB free. Confirm in
+     the lift that 0x75b2a0 computes G0 from the struct *after* the hook's write to [x0+8] (so G0 grows with the 114 MiB child and no
+     sibling is squeezed; a full heap returns NULL silently, 0066 finding 1), and say so in the code comment.
+  Runs are on hold (the user is playing): do code, build, unit tests, check.ps1; then report and wait for the go for the two
+  pending runs (no-site smoke; test exe with grass_extra_mb=0) plus a pool_grass.tt at x2.5 with the new budget.
