@@ -2,7 +2,7 @@
 id: 0064
 title: Grass pool: link the extra cell-pool blocks from entry hooks on X's constructor and teardown (re-lift)
 type: chore
-status: in-progress
+status: fix-ready
 severity: S3
 area: gfx
 found_in: dev@0bd998f
@@ -85,12 +85,22 @@ not merged):
 - Constructor hook: runs the constructor, checks the fresh free list (head = tail = X0 + 0x2000, one free node of 0x380000), then
   appends a set (2 blocks of 0x380000, zeroed header, own physical chain) at the tail, as the game's free does. A free set, else a new
   one from the kernel region (made on demand, at most 4; an exe without the sites reserves nothing).
-- Teardown hook (before X0 is freed): X's set is free again at once when each block is a single free node of its full size (the grid
-  freed its cells before releasing X, Evidence 2); otherwise kept out for good (W line). No kRetireFrames, no frame-begin scan of
-  free lists for the sets, no rebuild detection.
+- Teardown hook: X's set is judged as the teardown begins (clean = each block a single free node of its full size; the grid freed its
+  cells before releasing X, Evidence 2) and released after the lifted teardown has returned (no constructor on another thread can take
+  and rewrite the set while X's list still links it). The teardown f_71006d9470 touches no node (read in the lift: it finalizes X's lock
+  objects at X+0x18..0x110 through 0x76e500 / 0x76da10 / 0x76e4c0 / 0x76d9e0, frees X0 via 0x9bca60 and clears [X+0x7168], [X+0x71f0],
+  [X+0x7260]). An unclean set is kept out for good, never reclaimed (review 2.1: a late free appends to [X+0x128] of the dead X, which
+  an X built at the same address owns). No kRetireFrames, no frame-begin scan of free lists for the sets, no rebuild detection.
 - Rule 7: the frame instance stream 0x600000 -> 0x1800000 (main+0xbf60d8) at install after the code / value / pointer checks (as
-  0057); each new W drawn is checked once (u32 [W+4]); a short one turns the dense ring off for good (E line).
-- Rule 8, `dense_ring_ok()` = extension in place and the stream ours and the constructor hook has run and every X alive holds a set.
+  0057), and only when `[xc1de] grass_dense_max` > 1.5 (`kDenseConsolePool`, fx_arena.h): a default install keeps the game's pool and
+  6 MiB stream, no hooks, no sets (review 2.2; W's storage comes from the allocator object at [main+0xbe35d8] through fn 0x770bd0,
+  its headroom not read). Each new W drawn is checked once (u32 [W+4]); a short one turns the dense ring off for good (E line).
+- u16 count guard (review 2.3): grass_draw.cpp's entry hook on 0x6aa520 sums each call's instances over both cell lists (32-bit sum of
+  the cells' u16 counts, every call, native or lifted); at >= `kListCountGuard` (60000 of 65535) `list_count_high()` logs a W line and
+  turns the dense ring back to 1.5x for the session (rule 8's `count_ok`, through the dense epoch / grass watcher). Without the native
+  draw armed (`native_grass_draw = 0`, no FMA) the guard does not run; the cap is a debug key until 0056.
+- Rule 8, `dense_ring_ok()` = extension in place and the stream ours and no list near the u16 count and the constructor hook has run
+  and every X alive holds a set.
   Without the sites it never holds: the ring stays at 1.5x (the pre-0057 behaviour). Each change bumps `dense_epoch()`; gfx_ns2.cpp's
   grass watcher re-applies the radius live (`grass_dense_due`), so the order of X's construction and the radius write does not matter.
 - gfx_ns2.cpp: `grass_dense_cap()` (debug key `[xc1de] grass_dense_max`, default 1.5, up to `kGrassDenseMax`), the probe extension
@@ -144,6 +154,15 @@ Open questions, answered in the main session (2026-12-15):
   section only; agent-run reports FAIL for the missing testtools result of the cut script, 0 errors, no crash): `...\runs\20261215-130942`:
   `dense ring cap 1.5x (until X's constructor hook has run ...)`, radius 75 in all 136 probe lines, pool empty 0 samples, no hook line.
   Settings: reference.ini + `-DebugMode -Set xc1de.fps=120,xc1de.grass_distance=4,xc1de.grass_probe=1,xc1de.grass_dense_max=3`.
+- Review round 2 (@ 2c772a9): unit test OK (0 failed; `pool_reclaim` became `pool_kept_stays_kept`, new `pool_count_guard`).
+  pool_grass.tt, test exe, x2.5: `F:\Games\XB\work\sandbox\grass-pool-hooks\runs\20261215-133817` agent-run PASS (0 errors, 37899
+  frames, 116 fps), check PASS: radius 125 in all 100 judged lines, pool empty 0 samples, least free 7639 KiB, stream max 1969 KiB
+  (36011 instances); 3 teardowns all clean, the set reused each time; no count-guard line (Colony 9 stays far below 60000).
+  Settings: reference.ini + `-DebugMode -Set xc1de.fps=120,xc1de.grass_distance=4,xc1de.grass_probe=1,xc1de.grass_dense_max=2.5`.
+  No-site smoke, install exe, no cap key: `...\runs\20261215-134446` PASS, 0 errors; log `grass_dense_max = 1.5: the game's 3584 KiB
+  cell pool and 6144 KiB instance stream`, no stream write, no hooks. Settings: reference.ini + `-DebugMode -Set
+  xc1de.grass_distance=4,xc1de.grass_probe=1`. (agent-run labels both runs `fba39f6, dirty`: the DLL was linked from the tree that
+  became 2c772a9 before it was committed.)
 - check.ps1 ok.
 
 ## Diagnostics added
@@ -152,6 +171,7 @@ Open questions, answered in the main session (2026-12-15):
 - `[xc1de] grass_dense_max` (debug key, kDebugKeys): the ring past 1.5x until 0056 makes it a setting. Documented in keys.tsv /
   key-docs.tsv; 0056 replaces it.
 - Log lines of the hooks (`grass pool: X ... constructed` / `torn down`, first 40): state changes, kept (I/W level, rate-limited).
+- The count guard's W line (`a grass list drawn holds N instances ...`, once): a safety fallback, kept.
 - Test-only: `F:\Games\XB\work\measure\grass-pool\` (the patched exe, not in the repo); obsolete after the re-lift.
 
 ## Verify steps
@@ -162,6 +182,8 @@ Needs a re-lift with the new sites (`xc1de/sites/sites-main.txt`: 71006d8920, 71
 2. Go to the title screen and load again (an area change): `torn down: its block set ... is free again`, then `constructed` again;
    no `kept out for good`, no crash; the ring is as far as before.
 3. Before the re-lift (today's exe): nothing changes, the ring stays at 1.5x.
+4. Without `grass_dense_max` (or at 1.5): the log says `grass_dense_max = 1.5: the game's 3584 KiB cell pool and 6144 KiB instance
+   stream`; grass as before.
 
 ## History
 - 2026-12-15 09:01: new
@@ -236,3 +258,13 @@ Needs a re-lift with the new sites (`xc1de/sites/sites-main.txt`: 71006d8920, 71
      touches the set, take the clean snapshot before calling `g_dtor` and release after it returns (snapshot before, release after:
      both round-1 #3 and this hold). Make the rule 6 comment match the code.
 - 2026-12-15 13:33: status fix-ready -> in-progress
+- 2026-12-15 (xc1de-feature, Opus): review round 2 fixed (@ 2c772a9). (1) `PoolBook::reclaim` removed: a kept set stays kept; test
+  `pool_kept_stays_kept` (an X rebuilt at the dead X's address never gets the kept set). (2) `install_pool` leaves the stream (and
+  hooks, sets) as the game has them unless `[xc1de] grass_dense_max` > 1.5; W's storage traced to the allocator object at
+  [main+0xbe35d8] (fn 0x6dd980 -> 0x775bb0 -> 0x770bd0), headroom not measured. (3) Guard added where the count is in hand: grass_draw.cpp
+  hook sums both lists per call, >= 60000 -> `list_count_high()` -> ring 1.5x for the session (rule 8 `count_ok`); test
+  `pool_count_guard`. "Measure Gaur Plain before raising kGrassDenseMax or the default" stays for 0056. (4) f_71006d9470 read in the
+  lift: no node header written, no list walk; the clean snapshot is now taken before `g_dtor`, the release after it; rule 6 comment
+  rewritten to match (and the wrong "the teardown walks X's free list" comment removed). Runs: x2.5 test exe 133817 PASS / check PASS,
+  no-site default smoke 134446 PASS with the 6144 KiB stream. key-docs / keys.tsv updated, check.ps1 ok.
+- 2026-12-15 13:46: status in-progress -> fix-ready
