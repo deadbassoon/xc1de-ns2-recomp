@@ -19,16 +19,17 @@
 //     (main+0x9b1000..0x9b6200: posting a job, taking one, the queue walk after a job has ended) counts as an event. A YieldThread
 //     from one of the three sites waits (WaitOnAddress on the event counter) when the passes before it saw no event from
 //     another thread: nothing was posted and no worker finished anything, so the next pass would find what this one found. The
-//     counter value the wait compares is read before the pass, so an event during the pass is never lost. A wait that ends by its
-//     1 ms timeout means an event the wrappers do not see: the thread then polls as the game does for the next kPenaltyPasses.
+//     counter value the wait compares is read before the pass, so an event during the pass is never lost. Each wait ends after
+//     1 ms at the latest (one pass, then the next wait). If the loop ends right after such a timeout, what it waited for finished
+//     without an event the wrappers see: the thread then polls as the game does for the next kPenaltyPasses passes.
 //   - [xc1de] limiter_wait = N (microseconds, 0 = off): the period hook (framerate.cpp) calls limiter_poll from inside the
 //     limiter loop; the loop's elapsed time is in v8 (callee-saved, set just before the period call). While the deadline is
 //     more than N us away the thread sleeps until N us before it; the game's own compare still ends the loop.
 //   - [xc1de] main_probe = <frames> (debug key): one `xc1de.spin` line every <frames> frames with main's frame split into
 //     job waits (per caller of main+0x9b1ba0), the limiter's job and its spin, and the rest; and what main did between the end
 //     of a render job and the start of the next (issue 0054, probe A). The render job (main+0x9c7e40) is a direct call from the
-//     worker loop, so its start and end are taken from the worker's own sleeps: a wrapper on nn::os::WaitConditionVariable
-//     treats a stretch of more than 2.5 ms between two sleeps of a thread as a render job.
+//     worker loop, so its start and end are taken from the worker's own sleeps: wrappers on nn::os::WaitEvent and
+//     TimedWaitEvent (the workers' sleep, main+0x7c0310) treat more than 2.5 ms between two sleeps of a thread as a render job.
 #include "features/main_spin.h"
 
 #include <windows.h>
@@ -54,20 +55,22 @@ namespace {
 constexpr const char* kCh = "xc1de.spin";
 constexpr const char* kYieldName = "_ZN2nn2os11YieldThreadEv";
 constexpr const char* kUnlockName = "_ZN2nn2os11UnlockMutexEPNS0_9MutexTypeE";
-constexpr const char* kCondWaitName = "_ZN2nn2os21WaitConditionVariableEPNS0_21ConditionVariableTypeEPNS0_9MutexTypeE";
+constexpr const char* kWaitEventName = "_ZN2nn2os9WaitEventEPNS0_9EventTypeE";   // a job worker's sleep (main+0x7c0310)
+constexpr const char* kTimedWaitEventName = "_ZN2nn2os14TimedWaitEventEPNS0_9EventTypeENS_8TimeSpanE";
 constexpr uint64_t kLimiter = 0x979680;
 constexpr uint64_t kJobLo = 0x9b1000, kJobSpan = 0x9b6200 - 0x9b1000;   // return addresses inside the job system
 constexpr uint32_t kQuietPasses = 2;      // passes without a foreign event before the first wait of a stretch
-constexpr uint32_t kPenaltyPasses = 256;  // passes polled as the game does after a wait timed out
+constexpr uint32_t kPenaltyPasses = 256;  // passes polled as the game does after a wait missed the end of what it waited for
 
 uint64_t g_main = 0;
-nxrt::GuestFn g_orig_yield = nullptr, g_orig_unlock = nullptr, g_orig_limiter = nullptr, g_orig_condwait = nullptr;
+nxrt::GuestFn g_orig_yield = nullptr, g_orig_unlock = nullptr, g_orig_limiter = nullptr, g_orig_wait_event = nullptr, g_orig_timed_wait_event = nullptr;
 std::atomic<bool> g_job_wait{false};
 std::atomic<int64_t> g_limiter_margin_us{0};
 int64_t g_probe_frames = 0;
 
 alignas(64) std::atomic<uint32_t> g_events{0};    // job-system events of every thread
 alignas(64) std::atomic<uint32_t> g_waiters{0};
+std::atomic<uint32_t> g_frame{0};                 // main's frames (limiter calls)
 thread_local uint32_t tl_own_events = 0;          // the events this thread made itself
 
 inline bool yield_site(uint64_t lr) { return lr == 0x9b1cd4 || lr == 0x9b1d48 || lr == 0x9b1fac; }
@@ -96,11 +99,11 @@ struct MainProbe {
     uint64_t last = 0, frames = 0, last_log = 0, log_frames = 0;
     uint64_t caller[kCallers] = {};
     int ncallers = 0;
-    uint64_t passes[kCallers] = {}, waits[kCallers] = {}, timeouts[kCallers] = {};
+    uint64_t passes[kCallers] = {}, waits[kCallers] = {}, timeouts[kCallers] = {}, missed[kCallers] = {};
     uint64_t slept_job = 0, slept_lim = 0, lim_iters = 0;
     uint64_t was_cum[kPhases] = {};
 } g_mp;                                        // main only
-std::atomic<uint64_t> g_other_passes{0}, g_other_waits{0}, g_other_timeouts{0};   // the yield sites on other threads
+std::atomic<uint64_t> g_other_passes{0}, g_other_waits{0}, g_other_timeouts{0}, g_other_missed{0};   // the yield sites on other threads
 // The render worker's side: the gap between two render jobs and what main did in it.
 std::atomic<uint64_t> g_gap_n{0}, g_gap_sum{0}, g_gap_max{0}, g_gap_phase[kPhases], g_at_done[kPhases], g_at_start[kPhases];
 
@@ -150,15 +153,16 @@ void probe_log() {
              qpc_ms(d[kLimSpin]) * per, static_cast<double>(p.lim_iters) * per);
     s += b;
     for (int i = 0; i < p.ncallers || (i == kCallers - 1 && p.passes[i]); i++) {
-        snprintf(b, sizeof b, ", wait@%llx %.2f (%.1f passes, %.2f waits, %.3f timeouts)", static_cast<unsigned long long>(p.caller[i]),
-                 qpc_ms(d[kWait0 + i]) * per, static_cast<double>(p.passes[i]) * per, static_cast<double>(p.waits[i]) * per,
-                 static_cast<double>(p.timeouts[i]) * per);
+        snprintf(b, sizeof b, ", wait@%llx %.2f (%.1f passes, %.2f waits, %.3f timeouts, %.3f missed)",
+                 static_cast<unsigned long long>(p.caller[i]), qpc_ms(d[kWait0 + i]) * per, static_cast<double>(p.passes[i]) * per,
+                 static_cast<double>(p.waits[i]) * per, static_cast<double>(p.timeouts[i]) * per, static_cast<double>(p.missed[i]) * per);
         s += b;
-        p.passes[i] = p.waits[i] = p.timeouts[i] = 0;
+        p.passes[i] = p.waits[i] = p.timeouts[i] = p.missed[i] = 0;
     }
-    snprintf(b, sizeof b, "; asleep: job waits %.2f, limiter %.2f ms; other threads at the yield sites: %.1f passes, %.2f waits, %.3f timeouts",
+    snprintf(b, sizeof b, "; asleep: job waits %.2f, limiter %.2f ms; other threads at the yield sites: %.1f passes, %.2f waits, %.3f timeouts, %.3f missed",
              qpc_ms(p.slept_job) * per, qpc_ms(p.slept_lim) * per, static_cast<double>(g_other_passes.exchange(0)) * per,
-             static_cast<double>(g_other_waits.exchange(0)) * per, static_cast<double>(g_other_timeouts.exchange(0)) * per);
+             static_cast<double>(g_other_waits.exchange(0)) * per, static_cast<double>(g_other_timeouts.exchange(0)) * per,
+             static_cast<double>(g_other_missed.exchange(0)) * per);
     s += b;
     NXLOG_I(kCh, "%s", s.c_str());
     p.slept_job = p.slept_lim = p.lim_iters = 0;
@@ -200,19 +204,27 @@ void probe_log() {
 
 void wrap_limiter(::Ctx* c) {
     tl_main = true;
+    g_frame.fetch_add(1, std::memory_order_relaxed);
+    if (g_probe_frames <= 0) {
+        g_orig_limiter(c);
+        return;
+    }
     main_event(kLimJob);
     g_orig_limiter(c);
     main_event(kOther);
     if (++g_mp.frames - g_mp.log_frames >= static_cast<uint64_t>(g_probe_frames) || !g_mp.last_log) probe_log();
 }
 
-// A worker's sleep for the next job. A stretch of more than 2.5 ms between two sleeps of one thread is taken as a render job.
-void wrap_condwait(::Ctx* c) {
-    struct Snap {
-        uint64_t t = 0, cum[kPhases] = {};
-        int phase = 0;
-    };
-    thread_local Snap wake, done;
+// A worker's sleep for the next job (nn::os::WaitEvent / TimedWaitEvent). A stretch of more than 2.5 ms between two sleeps of one thread is taken as a render job.
+struct Snap {
+    uint64_t t = 0, cum[kPhases] = {};
+    int phase = 0;
+};
+thread_local Snap tl_wake, tl_done;
+template <nxrt::GuestFn* Orig>
+void wrap_worker_sleep(::Ctx* c) {
+    Snap& wake = tl_wake;
+    Snap& done = tl_done;
     if (!tl_main) {
         const uint64_t now = qpc();
         if (wake.t && qpc_ms(now - wake.t) > 2.5) {
@@ -230,7 +242,7 @@ void wrap_condwait(::Ctx* c) {
             for (int i = 0; i < kPhases; i++) done.cum[i] = g_cum[i].load(std::memory_order_relaxed);
         }
     }
-    g_orig_condwait(c);
+    (*Orig)(c);
     if (!tl_main) {
         wake.t = qpc();
         wake.phase = g_cur.load(std::memory_order_relaxed);
@@ -249,12 +261,15 @@ void wrap_unlock(::Ctx* c) {
 }
 
 void wrap_yield(::Ctx* c) {
-    if (!yield_site(c->x[30] - g_main)) {
+    const uint64_t lr = c->x[30] - g_main;
+    if (!yield_site(lr)) {
         g_orig_yield(c);
         return;
     }
     struct State {
-        uint32_t seen = 0, seen_own = 0, quiet = 0, penalty = 0;
+        uint32_t seen = 0, seen_own = 0, quiet = 0, penalty = 0, ep_frame = 0;
+        uint64_t ep_lr = 0, ep_sp = 0;
+        bool last_timed_out = false;
     };
     thread_local State w;
     const bool probe = g_probe_frames > 0 && tl_main;
@@ -266,8 +281,20 @@ void wrap_yield(::Ctx* c) {
     } else if (g_probe_frames > 0) {
         g_other_passes.fetch_add(1, std::memory_order_relaxed);
     }
-    bool waited = false, timed_out = false;
+    bool waited = false, timed_out = false, missed = false;
     if (g_job_wait.load(std::memory_order_relaxed)) {
+        // One stretch of waiting (one call of main+0x9b1ba0) is told from the next by the call site, the stack pointer and, on main,
+        // the frame. A stretch whose last wait ended by its timeout ended without an event: the wrappers missed what finished it.
+        const uint32_t frame = tl_main ? g_frame.load(std::memory_order_relaxed) : 0;
+        if (w.ep_lr != lr || w.ep_sp != c->x[31] || w.ep_frame != frame) {
+            missed = w.last_timed_out;
+            if (missed) w.penalty = kPenaltyPasses;
+            w.quiet = 0;
+            w.ep_lr = lr;
+            w.ep_sp = c->x[31];
+            w.ep_frame = frame;
+        }
+        w.last_timed_out = false;
         uint32_t g = g_events.load(std::memory_order_seq_cst);
         if (g - w.seen != tl_own_events - w.seen_own) w.quiet = 0;   // another thread posted, took or finished something
         else if (w.quiet < kQuietPasses) w.quiet++;
@@ -279,7 +306,7 @@ void wrap_yield(::Ctx* c) {
             timed_out = !ok && GetLastError() == ERROR_TIMEOUT;
             g_waiters.fetch_sub(1, std::memory_order_seq_cst);
             waited = true;
-            if (timed_out) w.penalty = kPenaltyPasses;
+            w.last_timed_out = timed_out;
             if (probe) g_mp.slept_job += qpc() - t0;
         }
     }
@@ -290,9 +317,11 @@ void wrap_yield(::Ctx* c) {
         main_event(kWait0 + slot);
         g_mp.waits[slot] += waited;
         g_mp.timeouts[slot] += timed_out;
-    } else if (g_probe_frames > 0 && waited) {
-        g_other_waits.fetch_add(1, std::memory_order_relaxed);
+        g_mp.missed[slot] += missed;
+    } else if (g_probe_frames > 0) {
+        if (waited) g_other_waits.fetch_add(1, std::memory_order_relaxed);
         if (timed_out) g_other_timeouts.fetch_add(1, std::memory_order_relaxed);
+        if (missed) g_other_missed.fetch_add(1, std::memory_order_relaxed);
     }
 }
 
@@ -348,10 +377,13 @@ void install(uint64_t main_base) {
                 if (wrap_export(kUnlockName, wrap_unlock, &g_orig_unlock)) g_job_wait.store(true);
             }
         }
-        if (probe > 0) {
+        if (g_job_wait.load() || probe > 0) {   // the frame count (the job wait tells one frame's waits from the next's) and the probe
             g_orig_limiter = nxrt::fn_lookup(main_base + kLimiter);
             if (g_orig_limiter) nxrt::fn_register(main_base + kLimiter, wrap_limiter);
-            wrap_export(kCondWaitName, wrap_condwait, &g_orig_condwait);
+        }
+        if (probe > 0) {
+            wrap_export(kWaitEventName, wrap_worker_sleep<&g_orig_wait_event>, &g_orig_wait_event);
+            wrap_export(kTimedWaitEventName, wrap_worker_sleep<&g_orig_timed_wait_event>, &g_orig_timed_wait_event);
         }
         if (margin_us > 0) g_limiter_margin_us.store(margin_us);
         NXLOG_I(kCh, "main's busy waits: job wait %s, limiter wait %s (%lld us before the deadline), probe every %lld frames",
