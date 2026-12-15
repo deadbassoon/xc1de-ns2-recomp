@@ -45,11 +45,38 @@
 //     begins (a deleted X stops being drawn, so it cannot hold grass down for the rest of the session). Grass once raised stays
 //     raised; the pool and the fallback of rule 2 keep each later X off the game's arena.
 //
+// The grass cell pool and the frame instance stream (issues 0057, 0064). The same X holds the grass grid's cell pool: a heap of
+// 0x380000 bytes at X0+0x2000, sized for the console's dense ring (radius 50). It is a free list of nodes (head [X+0x120], tail
+// [X+0x128], next +0x28, prev +0x30, size u32 +0x1c, used = bit 1 of u16 +2), split and merged through a second, physical chain
+// (+0x38 / +0x40), all by pointer: no code compares a node with the pool's base or end, and [X+0x130] (the base) is read only by X's
+// constructor, which is the only place the list is set up (main+0x6d9224..0x6d9250). So more room is given the way the game's own free
+// (main+0x6a0a3c..0x6a0a64) returns a node: kPoolBlocks free nodes of 0x380000 bytes each (the size the game makes itself; one larger
+// node would pass what its u16 fields ever held), each with a zeroed header and a physical chain of its own (it never merges with X0's
+// nodes), appended at the tail. First fit still takes X0 first, so the console's ring never reaches them.
+//  6. X's lifetime is seen by entry hooks (sites 71006d8920 / 71006d9470 in sites-main.txt, both reached by direct calls only): its
+//     constructor f_71006d8920 (one caller, the owner's acquire main+0x67d7a0) and its teardown f_71006d9470 (the owner's release
+//     main+0x67d830 when X's count u32 [X+8] drops to 0, and the ctx teardown main+0x67c794), which frees X0. The constructor hook runs
+//     the constructor, then appends a set's blocks to the fresh list before anything can take a cell (rules::PoolBook::construct: a
+//     free set, else a new one from the kernel region, at most kPoolSets). The teardown hook releases X's set before X0 goes: the map's
+//     grass grid frees every cell into X's list before it releases X (main+0x69e670: the grid teardown 0x69ee60, then 0x67d800), so
+//     each block is one free node of its full size again, and the set is free at once (clean). A set with a node still in use (a grid
+//     that did not free its cells, e.g. the ctx teardown) is kept out for good: a cell there could still be read or freed. An X whose
+//     constructor finds no set keeps the game's pool (its far ring fills in late, nothing is at risk).
+//  7. The dense ring's instances (0x38 bytes each, main+0x6aa520 and the other grass draws) go into a frame writer W =
+//     [[ctx+8]+0x10] with no check against its size: u32 main+0xbf60d8 = 0x600000, half per frame = 56173 instances. install() writes
+//     kStreamSize there before the game makes W (main+0x6dd9d8 reads it once, through the pointer at main+0xbe3c30), after checking the
+//     code and the pointer. Each new W drawn is checked once: its frame room u32 [W+4] (fn 0x775bb0) must be ours, else the dense ring
+//     falls back for good (E line).
+//  8. dense_ring_ok() (features/gfx_ns2.cpp lets the dense ring pass 1.5x only while it holds) = rules::dense_ok: the extension in
+//     place, the constructor hook has run, every X alive holds a set and the stream is ours. With an exe lifted without the sites the
+//     hooks never run and the ring stays at 1.5x (as before issue 0057). Each change bumps dense_epoch(); gfx_ns2.cpp's grass watcher
+//     then re-applies the cap to the loaded rings live, so the order of X's construction and the area's radius write does not matter.
+//
 // Hook: main+0x653c10 (ldr x0, [x0, #0x10]; b main+0x67a040) is the vtable method the frame's renderer list calls through a
 // pointer (main+0x99c658); main+0x67a040 begins the frame (f_710067a1f0: X = [[x0+0x88]+0x20], reset) and draws the lists. It is
 // the only way in: main+0x67a040, f_710067a1f0 and the reset main+0x6d94f0 have one direct caller each (that chain), no other code
 // or data refers to them, the thunk has one vtable slot (main+0xbb94c8), and [X+0x7150] is written only by X's constructor.
-// (The teardown main+0x6d9470 is reached by direct calls only, so hooking it would need a new entry hook site and a re-lift.)
+// (The arena blocks keep this inference; the cell pool's sets follow X's constructor and teardown through entry hooks, rule 6.)
 #include "features/fx_arena.h"
 #include "features/fx_arena_rules.h"
 
@@ -63,6 +90,7 @@
 
 #include "nxrt/config.h"
 #include "nxrt/dispatch.h"
+#include "nxrt/hooks.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
 
@@ -81,6 +109,20 @@ constexpr uint64_t kXNext = 0x7158;             // the float buffers right after
 constexpr uint64_t kXUsed = 0x7160;             // arena offset (s32), reset each frame
 constexpr uint64_t kGameArenaOff = 0x382000;
 constexpr uint32_t kGameArenaSize = 0x20000;
+constexpr uint64_t kXPoolHead = 0x120;          // the grass cell pool's free list (rule 6)
+constexpr uint64_t kXPoolTail = 0x128;
+constexpr uint64_t kXPoolBase = 0x130;          // X0 + kGamePoolOff, written by the constructor
+constexpr uint64_t kGamePoolOff = 0x2000;
+constexpr uint32_t kPoolNode = 0x380000;        // the game's one node; each of our blocks is one more of the same size
+constexpr unsigned kPoolBlocks = 2;             // per set: 3 x 3.5 MiB for an X in all (a radius-150 ring needs 6.5-8 MiB, issue 0057)
+constexpr uint64_t kCtor = 0x6d8920;            // X's constructor (x0 = X), entry hook site 71006d8920
+constexpr uint64_t kDtor = 0x6d9470;            // X's teardown (x0 = X), entry hook site 71006d9470
+constexpr uint64_t kCtxStream = 0x8;            // W = [[ctx+8]+0x10], the frame instance stream (rule 7)
+constexpr uint64_t kStreamObjW = 0x10;
+constexpr uint64_t kStreamSizeVar = 0xbf60d8;   // u32: W's size (main+0x6dd9d8 -> fn 0x775bb0); a frame writes into half of it
+constexpr uint64_t kStreamPtrVar = 0xbe3c30;    // u64: the pointer main+0x6dd9d4 loads, to kStreamSizeVar
+constexpr uint32_t kGameStreamSize = 0x600000;
+constexpr uint32_t kStreamSize = 0x1800000;     // 12 MiB a frame = 224694 instances
 
 struct Word {
     uint64_t off;
@@ -110,6 +152,29 @@ constexpr Word kWords[] = {
     {0x67d834, 0x528e5001},   // mov w1, #0x7280         (  the other delete path)
     {0x67d840, 0xf900127f},   // str xzr, [x19, #0x20]
 };
+// The grass cell pool and the instance stream (rules 6 and 7): checked apart, a mismatch leaves both as the game has them.
+constexpr Word kPoolWords[] = {
+    {0x67d7e0, 0x94016c50},   // bl 0x6d8920             (X's owner: construct X, x0 = X)
+    {0x67c794, 0x94017337},   // bl 0x6d9470             (the ctx teardown: X's teardown)
+    {0x67d830, 0x94016f10},   // bl 0x6d9470             (the owner's release, count 0: X's teardown)
+    {0x6d8958, 0xaa0003f3},   // mov x19, x0             (the constructor keeps X)
+    {0x6d9224, 0xf9409a68},   // ldr x8, [x19, #0x130]   (  the pool's one node)
+    {0x6d922c, 0x52a0070a},   // mov w10, #0x380000
+    {0x6d9234, 0xa9122268},   // stp x8, x8, [x19, #0x120]
+    {0x6d9250, 0xb9001d0a},   // str w10, [x8, #0x1c]
+    {0x6d9480, 0xaa0003f3},   // mov x19, x0             (the teardown keeps X)
+    {0x6d94a4, 0xf978b660},   // ldr x0, [x19, #0x7168]  (  X0, freed)
+    {0x6d94b8, 0xf938b67f},   // str xzr, [x19, #0x7168]
+    {0x69e688, 0x940001f6},   // bl 0x69ee60             (the map's grass destroy: the grid frees its cells, then releases X)
+    {0x6a0a3c, 0x7900051f},   // strh wzr, [x8, #2]      (free: the node goes to the tail)
+    {0x6a0a40, 0xf9409409},   // ldr x9, [x0, #0x128]
+    {0x6a0a48, 0xf9001909},   // str x9, [x8, #0x30]
+    {0x6a0a50, 0xf9001528},   // str x8, [x9, #0x28]
+    {0x6a0a64, 0xf9009408},   // str x8, [x0, #0x128]
+    {0x6dd9d4, 0xf9461908},   // ldr x8, [x8, #0xc30]    (W's size, through the pointer at main+0xbe3c30)
+    {0x6dd9d8, 0xb9400101},   // ldr w1, [x8]
+    {0x775bdc, 0x29002293},   // stp w19, w8, [x20]      (fn 0x775bb0: [W] = size, [W+4] = size / 2)
+};
 
 constexpr uint64_t kMaxSize = 64ull << 20;      // largest arena (the s32 offset could address 2 GiB)
 constexpr uint64_t kAllocBackoff = 1200;        // frame begins without a new block after the kernel region said no
@@ -136,6 +201,19 @@ bool g_told_layout = false, g_told_max = false, g_told_kept = false, g_told_earl
 int g_overflow_lines = 0;            // W lines for frames past the capacity (first 20)
 int g_nomem_lines = 0;               // W lines for a block the kernel region did not give (first 5)
 int g_on_game_lines = 0;             // W lines for an X left on the game's arena (first 5)
+
+// Rules 6-8 (issues 0057, 0064). g_book is guarded by g_mu; a set's base never changes once made (g_set_base mirrors it for the probe).
+rules::PoolBook g_book;
+std::atomic<uint64_t> g_set_base[rules::kPoolSets] = {};
+bool g_pool_on = false;                      // install_pool's checks passed, the stream size written, the hooks registered
+bool g_stream_bad = false;                   // a W drawn had less room than ours (rule 7), for good
+std::atomic<uint64_t> g_stream_seen{0};      // the last W checked
+std::atomic<bool> g_dense_ok{false};         // dense_ring_ok(), rule 8
+std::atomic<uint64_t> g_dense_epoch{0};      // dense_epoch(): changes of g_dense_ok
+std::atomic<uint64_t> g_last_stream{0};      // last_stream()
+nxrt::GuestFn g_ctor = nullptr;              // the lifted constructor, run by its hook
+thread_local bool t_in_ctor = false;         // the hook's own call of it
+int g_pool_lines = 0;                        // I/W lines of the hooks (first 40)
 
 template <class T> T rd(uint64_t a) {
     T v;
@@ -228,6 +306,132 @@ void publish() {
                      std::memory_order_release);
 }
 
+template <class T> void wr(uint64_t a, T v) { std::memcpy(reinterpret_cast<void *>(a), &v, sizeof v); }
+
+// Rule 8, under g_mu: the dense ring's answer, and a new epoch when it changed.
+void publish_dense() {
+    const bool d = rules::dense_ok(g_pool_on, !g_stream_bad, g_book);
+    if (g_dense_ok.exchange(d, std::memory_order_acq_rel) != d) g_dense_epoch.fetch_add(1, std::memory_order_acq_rel);
+}
+
+constexpr uint64_t kSetBytes = static_cast<uint64_t>(kPoolBlocks) * kPoolNode;   // a page multiple
+
+// Rule 6: a new set from the kernel region, 0 if it has no room (logged once).
+uint64_t make_set() {
+    const uint64_t b = nxrt::mem::alloc_kernel(kSetBytes);
+    if (!b) {
+        static bool told = false;
+        if (!told) {
+            told = true;
+            NXLOG_W(kTag, "grass pool: the kernel region has no %llu KiB for another block set", static_cast<unsigned long long>(kSetBytes / 1024));
+        }
+        return 0;
+    }
+    for (auto &m : g_set_base)
+        if (!m.load(std::memory_order_relaxed)) {
+            m.store(b, std::memory_order_release);
+            break;
+        }
+    return b;
+}
+
+// Rule 6: no node of the set is in use: each block is again the one free node of its full size that was appended (every free merges
+// with its free physical neighbours, so a block whose cells all came back is a single node).
+bool set_clean(uint64_t base) {
+    for (unsigned i = 0; i < kPoolBlocks; ++i) {
+        const uint64_t b = base + static_cast<uint64_t>(i) * kPoolNode;
+        if ((rd<uint16_t>(b + 2) & 2) || rd<uint32_t>(b + 0x1c) != kPoolNode || rd<uint64_t>(b + 0x38)) return false;
+    }
+    return true;
+}
+
+template <class... A> void pool_line(bool warn, const char *fmt, A... a) {
+    if (g_pool_lines >= 40) return;
+    ++g_pool_lines;
+    if (warn) NXLOG_W(kTag, fmt, a...);
+    else NXLOG_I(kTag, fmt, a...);
+}
+
+// Rule 6, after X's constructor ran (its hook, any thread; nothing else knows X yet): a set appended to its fresh free list.
+void pool_constructed(uint64_t x) {
+    std::lock_guard<std::mutex> g(g_mu);
+    if (const int old = g_book.set_of(x); old >= 0) {   // the constructor again over a live X: its list was set up anew
+        const uint64_t b = g_book.sets[old].base;
+        const bool clean = set_clean(b);
+        g_book.release(x, clean);
+        pool_line(!clean, clean ? "grass pool: X 0x%llx constructed again: its block set at 0x%llx left its cell pool and is free"
+                                : "grass pool: X 0x%llx constructed again: its block set at 0x%llx still has cells in use: kept out for good",
+                  static_cast<unsigned long long>(x), static_cast<unsigned long long>(b));
+    }
+    const uint64_t x0 = rd<uint64_t>(x + kXBlock);
+    const uint64_t node = x0 + kGamePoolOff, head = rd<uint64_t>(x + kXPoolHead), tail = rd<uint64_t>(x + kXPoolTail);
+    const bool fresh = x0 && rd<uint64_t>(x + kXPoolBase) == node && head == node && tail == node && rd<uint32_t>(node + 0x1c) == kPoolNode &&
+                       !rd<uint64_t>(node + 0x28) && !(rd<uint16_t>(node + 2) & 2);
+    const int i = g_book.construct(x, fresh, make_set);
+    if (i < 0) {
+        pool_line(true, "grass pool: X 0x%llx (X0 0x%llx) constructed with the game's cell pool only: %s (the dense ring stays at 1.5x "
+                  "while it lives)", static_cast<unsigned long long>(x), static_cast<unsigned long long>(x0),
+                  fresh ? "no block set is free and the kernel region gave no new one" : "its free list is not the constructor's one node");
+        publish_dense();
+        return;
+    }
+    const uint64_t base = g_book.sets[i].base;
+    for (unsigned k = 0; k < kPoolBlocks; ++k) {   // appended as main+0x6a0a40..0x6a0a64 returns a node
+        const uint64_t b = base + static_cast<uint64_t>(k) * kPoolNode;
+        std::memset(reinterpret_cast<void *>(b), 0, 0x60);   // free (u16 +2 = 0), no physical neighbours (+0x38 / +0x40)
+        wr<uint32_t>(b + 0x1c, kPoolNode);
+        const uint64_t t = rd<uint64_t>(x + kXPoolTail);
+        wr64(b + 0x30, t);
+        wr64(t + 0x28, b);
+        wr64(x + kXPoolTail, b);
+    }
+    pool_line(false, "grass pool: X 0x%llx (X0 0x%llx) constructed: the block set at 0x%llx appended to its cell pool",
+              static_cast<unsigned long long>(x), static_cast<unsigned long long>(x0), static_cast<unsigned long long>(base));
+    publish_dense();
+}
+
+// Rule 6, as X's teardown begins (its hook; X0 is freed right after): X's set leaves, free at once when clean.
+void pool_torn_down(uint64_t x) {
+    std::lock_guard<std::mutex> g(g_mu);
+    const int i = g_book.set_of(x);
+    const uint64_t base = i >= 0 ? g_book.sets[i].base : 0;
+    const bool clean = base && set_clean(base);
+    g_book.release(x, clean);
+    if (base)
+        pool_line(!clean, clean ? "grass pool: X 0x%llx torn down: its block set at 0x%llx is free again"
+                                : "grass pool: X 0x%llx torn down with cells of its block set at 0x%llx still in use: kept out for good",
+                  static_cast<unsigned long long>(x), static_cast<unsigned long long>(base));
+    publish_dense();
+}
+
+int ctor_hook(::Ctx *c, uint64_t, void *) {
+    if (t_in_ctor) return 0;   // the call below, running the constructor itself
+    const uint64_t x = c->x[0];
+    t_in_ctor = true;
+    g_ctor(c);   // the whole function: the registers are left as its return leaves them
+    t_in_ctor = false;
+    if (x) pool_constructed(x);
+    return 1;
+}
+
+int dtor_hook(::Ctx *c, uint64_t, void *) {
+    if (c->x[0]) pool_torn_down(c->x[0]);
+    return 0;   // the teardown runs as lifted
+}
+
+// Rule 7: a W drawn for the first time has our room per frame (u32 [W+4], fn 0x775bb0); else the dense ring falls back for good.
+void stream_check(uint64_t w) {
+    if (!w || g_stream_seen.exchange(w, std::memory_order_relaxed) == w || !nxrt::mem::is_mapped(w + 4, 4)) return;
+    const uint32_t room = rd<uint32_t>(w + 4);
+    if (room >= kStreamSize / 2) return;
+    std::lock_guard<std::mutex> g(g_mu);
+    if (!g_stream_bad)
+        NXLOG_E(kTag, "grass pool: the instance stream 0x%llx has %u KiB a frame, not our %u: the dense ring stays at 1.5x",
+                static_cast<unsigned long long>(w), room / 1024, kStreamSize / 2048);
+    g_stream_bad = true;
+    publish_dense();
+}
+
 void frame_begin(uint64_t ctx, uint64_t x) {
     const uint64_t x0 = rd<uint64_t>(x + kXBlock);
     const uint64_t base = rd<uint64_t>(x + kXBase);
@@ -315,6 +519,12 @@ void wrap_draw(::Ctx *c) {
     const uint64_t x = rd<uint64_t>(ctx + kXOff);
     if (x) {
         g_last_x.store(x, std::memory_order_relaxed);
+        if (g_pool_on) {   // rule 7 (the grass probe reads W through checked loads)
+            const uint64_t so = rd<uint64_t>(ctx + kCtxStream);
+            const uint64_t w = so && nxrt::mem::is_mapped(so + kStreamObjW, 8) ? rd<uint64_t>(so + kStreamObjW) : 0;
+            g_last_stream.store(w, std::memory_order_relaxed);
+            stream_check(w);
+        }
         frame_begin(ctx, x);
     }
     g_orig(c);
@@ -331,6 +541,85 @@ bool can_enlarge() { return g_armed && g_reserved >= rules::kPool; }
 uint64_t size() { return g_armed ? g_size : 0; }
 
 uint64_t last_x() { return g_last_x.load(std::memory_order_relaxed); }
+
+uint64_t last_stream() { return g_last_stream.load(std::memory_order_relaxed); }
+
+bool dense_extended() { return g_pool_on; }
+
+bool dense_ring_ok() { return g_dense_ok.load(std::memory_order_acquire); }
+
+uint64_t dense_epoch() { return g_dense_epoch.load(std::memory_order_acquire); }
+
+bool pool_block_has(uint64_t addr, uint64_t len) {
+    for (const auto &m : g_set_base) {
+        const uint64_t b = m.load(std::memory_order_acquire);
+        if (b && addr >= b && addr + len <= b + kSetBytes) return true;
+    }
+    return false;
+}
+
+uint64_t pool_bytes(uint64_t x) {
+    std::lock_guard<std::mutex> g(g_mu);
+    return kPoolNode + (g_book.set_of(x) >= 0 ? kSetBytes : 0);
+}
+
+namespace {
+
+// Rules 6 and 7 at install: every check first (the code, the size word, the pointer the game reads it through), then the stream size
+// and the hooks. The sets are made as X's are constructed, so an exe without the sites costs only the larger stream.
+void install_pool(uint64_t main_base) {
+    if (nxrt::config_get_int("xc1de", "grass_pool", 1) <= 0) {
+        NXLOG_I(kTag, "grass pool: [xc1de] grass_pool = 0: the game's %u KiB cell pool and %u KiB instance stream (dense grass ring at "
+                "most 1.5x)", kPoolNode / 1024, kGameStreamSize / 1024);
+        return;
+    }
+    for (const Word &w : kPoolWords) {
+        uint32_t v = 0;
+        if (!nxrt::mem::is_mapped(main_base + w.off, 4) ||
+            (std::memcpy(&v, reinterpret_cast<const void *>(main_base + w.off), 4), v != w.word)) {
+            NXLOG_W(kTag, "grass pool: main+0x%llx is not the expected code (another build?): the game's cell pool and instance stream",
+                    static_cast<unsigned long long>(w.off));
+            return;
+        }
+    }
+    const uint64_t var = main_base + kStreamSizeVar;
+    const uint32_t have = nxrt::mem::is_mapped(var, 4) ? rd<uint32_t>(var) : 0;
+    if (have != kGameStreamSize) {
+        NXLOG_W(kTag, "grass pool: main+0x%llx holds 0x%x, not the instance stream's 0x%x: the game's cell pool and instance stream",
+                static_cast<unsigned long long>(kStreamSizeVar), have, kGameStreamSize);
+        return;
+    }
+    // The game reads the size through the pointer at main+0xbe3c30 (main+0x6dd9d4). At install the loader may not have relocated that
+    // data word yet: it then holds the offset, not the address; both are accepted. Each W drawn is checked as well (rule 7).
+    const uint64_t ptr_var = main_base + kStreamPtrVar;
+    const uint64_t target = nxrt::mem::is_mapped(ptr_var, 8) ? rd<uint64_t>(ptr_var) : 0;
+    if (target != var && target != kStreamSizeVar) {
+        NXLOG_W(kTag, "grass pool: the pointer at main+0x%llx is 0x%llx, not main+0x%llx: the game's cell pool and instance stream",
+                static_cast<unsigned long long>(kStreamPtrVar), static_cast<unsigned long long>(target),
+                static_cast<unsigned long long>(kStreamSizeVar));
+        return;
+    }
+    g_ctor = nxrt::fn_lookup(main_base + kCtor);
+    if (!g_ctor || !nxrt::fn_lookup(main_base + kDtor)) {
+        NXLOG_W(kTag, "grass pool: main+0x%llx / 0x%llx are not lifted functions of this build: the game's cell pool and instance stream",
+                static_cast<unsigned long long>(kCtor), static_cast<unsigned long long>(kDtor));
+        return;
+    }
+    wr<uint32_t>(var, kStreamSize);
+    {
+        std::lock_guard<std::mutex> g(g_mu);
+        g_pool_on = true;
+        publish_dense();
+    }
+    nxrt::hook_add_entry(main_base + kCtor, ctor_hook);
+    nxrt::hook_add_entry(main_base + kDtor, dtor_hook);
+    NXLOG_I(kTag, "grass pool: up to %u sets of %u x %u KiB for the grass cell pool (the game's: %u KiB), one per X as it is constructed; "
+            "instance stream %u KiB (the game's: %u KiB). Needs the entry hooks 71006d8920 / 71006d9470 in sites-main.txt: without them "
+            "no `constructed` line follows and the dense ring stays at 1.5x", rules::kPoolSets, kPoolBlocks, kPoolNode / 1024,
+            kPoolNode / 1024, kStreamSize / 1024, kGameStreamSize / 1024);
+}
+
+}  // namespace
 
 void install(uint64_t main_base) {
     const int64_t kb = nxrt::config_get_int("xc1de", "fx_arena_kb", 8192);
@@ -363,6 +652,7 @@ void install(uint64_t main_base) {
     NXLOG_I(kTag, "fx arena: effect lists get an arena of %llu KiB (+ as much slack), the game's is %u KiB; %u of %u blocks reserved%s",
             static_cast<unsigned long long>(g_size / 1024), kGameArenaSize / 1024, g_reserved, rules::kPool,
             g_reserved < rules::kPool ? " (grass stays at the console's distance)" : "");
+    if (g_reserved >= rules::kPool) install_pool(main_base);
 }
 
 }  // namespace xc1de_fx_arena

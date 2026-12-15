@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 
 namespace xc1de_fx_arena::rules {
 
@@ -58,6 +59,65 @@ inline unsigned on_game_count(const Arenas &as, uint64_t frame) {
 // reserved at install, a block is ready for the next X, and no X draws on the game's arena.
 inline bool grass_may_rise(bool armed, unsigned reserved, unsigned ready, unsigned on_game) {
     return armed && reserved >= kPool && ready >= 1 && on_game == 0;
+}
+
+// Issue 0064: the grass cell pool's block sets (fx_arena.cpp rules 6-8), kept by entry hooks on X's constructor and teardown. The
+// bookkeeping only: fx_arena.cpp reads and writes the free lists and passes what it found (fresh, clean).
+constexpr unsigned kPoolSets = 4;   // sets made at most (each a few blocks of 3.5 MiB), as X's are constructed; one or two X live at once
+
+struct PoolSet {
+    uint64_t base = 0;     // 0: not made yet
+    uint64_t holder = 0;   // the X whose free list holds its blocks, 0 = free, kKept = kept out for good
+};
+
+struct PoolBook {
+    PoolSet sets[kPoolSets];
+    std::set<uint64_t> bare;   // X's constructed and not torn down that hold no set (they have the game's pool only)
+    bool hooked = false;       // X's constructor hook has run: the exe has the site
+
+    int set_of(uint64_t x) const {
+        for (unsigned i = 0; i < kPoolSets; ++i)
+            if (sets[i].base && sets[i].holder == x) return static_cast<int>(i);
+        return -1;
+    }
+    // X's teardown, or its constructor running again over a live X (both end the free list that held the set). clean: no node of the
+    // set is in use (each block is one free node of its full size again), so no cell there can be freed or read later: the set is
+    // free at once. Else it is kept out for good. Returns the set's index, -1 if X held none.
+    int release(uint64_t x, bool clean) {
+        bare.erase(x);
+        const int i = set_of(x);
+        if (i >= 0) sets[i].holder = clean ? 0 : kKept;
+        return i;
+    }
+    // X's constructor has run. fresh: X's free list is the one node the constructor makes (nothing taken from it yet). A set for X: a
+    // free one, else a new one from make() (its base, 0 if no memory), else none. -1: X keeps the game's pool and counts as bare
+    // until its teardown. A live X's set is released by the caller first (release), so no X ever holds two.
+    template <class Make> int construct(uint64_t x, bool fresh, Make make) {
+        hooked = true;
+        int pick = -1;
+        if (fresh) {
+            for (unsigned i = 0; i < kPoolSets && pick < 0; ++i)
+                if (sets[i].base && !sets[i].holder) pick = static_cast<int>(i);
+            for (unsigned i = 0; i < kPoolSets && pick < 0; ++i)
+                if (!sets[i].base) {
+                    if (!(sets[i].base = make())) break;
+                    pick = static_cast<int>(i);
+                }
+        }
+        if (pick < 0) {
+            bare.insert(x);
+            return -1;
+        }
+        sets[pick].holder = x;
+        return pick;
+    }
+};
+
+// The dense grass ring may pass 1.5x (features/gfx_ns2.cpp): the extension is in place (the stream enlarged at install, the hooks
+// registered), the stream of the frames drawn so far is ours, X's constructor hook has run (an exe without the site never gets
+// here: the cap stays 1.5x, the behaviour before issue 0057), and every X alive holds a set.
+inline bool dense_ok(bool extended, bool stream_ok, const PoolBook &b) {
+    return extended && stream_ok && b.hooked && b.bare.empty();
 }
 
 }  // namespace xc1de_fx_arena::rules

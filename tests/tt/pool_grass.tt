@@ -1,0 +1,90 @@
+# Issues 0057 / 0064: the dense grass ring past 1.5x: the cell pool, the frame instance stream and the cost. Loads save slot 2 of fixture
+# film-0027 (Colony 9 outskirts by day, the grass field towards the shore, as walk_grass.tt / ring_grass.tt), then walks forward and
+# back and turns once, with the camera level and with it tilted each way. Log only: tests\tt\grass_pool_check.py.
+# Needs an exe with the entry hook sites 71006d8920 / 71006d9470 (X's constructor and teardown, issue 0064) and 71006aa520 (the native
+# grass draw, issue 0060): a re-lift, or before it the test exe of F:\Games\XB\work\measure\grass-pool\build.py.
+#   powershell -File tools\dev\agent-run.ps1 -Exe F:\Games\XB\work\measure\grass-pool\xc1de_boot.exe -Save film-0027 -Script tests\tt\pool_grass.tt -Seconds 490 -Wait 3600 -DebugMode -Set xc1de.fps=120,xc1de.grass_distance=4,xc1de.grass_probe=1,xc1de.grass_dense_max=N[,prof.sample_hz=250]
+# Check the place first (log: mpfmap/ma0101 loaded; shot `loaded`). The `grass probe:` lines between POOL start and POOL end are
+# judged; the 10 s `hitch:` windows and the sampler's labels (level_walk, level_turn, tilt_walk, tilt_turn, down_turn) give the cost.
+# Then two area changes: the system menu (PLUS, UP = title screen, A, UP = yes (the dialog starts on no), A) back to the title map and
+# the same save loaded again (a 4K shot stalls the game ~2.6 s: a press right after one was lost, so each shot gets 5 s); between AREA
+# loaded and AREA end the probe lines are judged as the POOL ones (the renderer X torn down and its set free again, a new X constructed
+# with a set, the ring back at the wanted radius). Shots area_menu / area_confirm / area_title / area_loaded show where it is.
+# For the cost table copy <sandbox>\prof_samples.folded into the run folder first. `for <n>` counts frames: compare runs at the same [xc1de] fps only.
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press UP for 12
+@sleep 1500
+press A for 12
+@sleep 6000
+press A for 12
+@log pool: load confirmed
+@sleep 45000
+@shot loaded
+@log POOL start
+@log SCENE start level_walk
+stick left 0 1 for 720
+stick left 0 -1 for 720
+@log SCENE start level_turn
+stick right 1 0 for 1200
+@log SCENE end level_turn
+@rate 60
+stick right 0 1 for 90
+@rate 0
+@sleep 2000
+@shot tilt_a
+@log SCENE start tilt_walk
+stick left 0 1 for 720
+stick left 0 -1 for 720
+@log SCENE start tilt_turn
+stick right 1 0 for 1200
+@log SCENE end tilt_turn
+@rate 60
+stick right 0 -1 for 180
+@rate 0
+@sleep 2000
+@shot tilt_b
+@log SCENE start down_turn
+stick right 1 0 for 1200
+@log SCENE end down_turn
+@log POOL end
+@shot end
+@sleep 2000
+@log AREA start
+press PLUS for 12
+@sleep 3000
+press UP for 12
+@sleep 1000
+@shot area_menu
+@sleep 5000
+press A for 12
+@sleep 3000
+press UP for 12
+@sleep 1500
+@shot area_confirm
+@sleep 5000
+press A for 12
+@sleep 25000
+@shot area_title
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press UP for 12
+@sleep 1500
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 45000
+@shot area_loaded
+@log AREA loaded
+stick left 0 1 for 720
+stick left 0 -1 for 720
+stick right 1 0 for 1200
+@log AREA end
+@sleep 2000
+@pass

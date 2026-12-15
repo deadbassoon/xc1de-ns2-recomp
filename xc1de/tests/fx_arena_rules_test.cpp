@@ -93,6 +93,85 @@ void gate() {   // rule 5
     CHECK(!grass_may_rise(true, kPool, 1, 1));        // an X draws on the game's arena
 }
 
+// Issue 0064: the grass cell pool's block sets, kept by X's constructor and teardown hooks (fx_arena.cpp rules 6-8).
+constexpr uint64_t kX1 = 0x2040c58000, kX2 = 0x2041000000, kX3 = 0x2042000000;
+uint64_t g_next_set = 0x7f00000000ull;
+uint64_t make_ok() { return g_next_set += 0x700000; }
+uint64_t make_none() { return 0; }
+
+void pool_no_hook() {   // an exe without the sites: the hooks never run, the ring stays at 1.5x
+    PoolBook b;
+    CHECK(!dense_ok(true, true, b));
+    CHECK(!dense_ok(false, true, b));
+}
+
+void pool_area_change() {   // round 3 findings 1 and 2: a set is free exactly at X's teardown, and the next X takes it at once
+    PoolBook b;
+    const int s1 = b.construct(kX1, true, make_ok);
+    CHECK(s1 == 0);
+    CHECK(dense_ok(true, true, b));
+    CHECK(b.release(kX1, true) == s1);   // teardown: the grid freed every cell first (clean)
+    CHECK(b.sets[s1].holder == 0);
+    CHECK(b.construct(kX2, true, make_ok) == s1);   // no retire delay, no second set made
+    CHECK(!b.sets[1].base);
+    CHECK(dense_ok(true, true, b));
+}
+
+void pool_two_alive() {   // the next X is constructed before the old one is torn down: each holds its own set
+    PoolBook b;
+    const int s1 = b.construct(kX1, true, make_ok), s2 = b.construct(kX2, true, make_ok);
+    CHECK(s1 >= 0 && s2 >= 0 && s1 != s2);
+    CHECK(b.release(kX1, true) == s1);
+    CHECK(b.set_of(kX2) == s2);
+    CHECK(dense_ok(true, true, b));
+}
+
+void pool_unclean_kept() {   // round 3 finding 2: a set with a cell still in use at teardown is never handed out again
+    PoolBook b;
+    const int s1 = b.construct(kX1, true, make_ok);
+    CHECK(b.release(kX1, false) == s1);
+    CHECK(b.sets[s1].holder == kKept);
+    const int s2 = b.construct(kX2, true, make_ok);
+    CHECK(s2 >= 0 && s2 != s1);
+}
+
+void pool_exhausted() {   // no set for an X: it keeps the game's pool, the ring falls back while it lives, rises again after it
+    PoolBook b;
+    for (unsigned i = 0; i < kPoolSets; ++i) CHECK(b.construct(0x3000000000ull + i * 0x10000, true, make_ok) >= 0);
+    CHECK(b.construct(kX3, true, make_ok) == -1);
+    CHECK(!dense_ok(true, true, b));
+    CHECK(b.release(kX3, true) == -1);   // torn down holding nothing
+    CHECK(dense_ok(true, true, b));
+    PoolBook c;
+    CHECK(c.construct(kX1, true, make_none) == -1);   // the kernel region gave nothing
+    CHECK(!dense_ok(true, true, c));
+}
+
+void pool_not_fresh() {   // a free list not as the constructor leaves it: no set appended, the ring falls back while X lives
+    PoolBook b;
+    CHECK(b.construct(kX1, false, make_ok) == -1);
+    CHECK(!b.sets[0].base);
+    CHECK(!dense_ok(true, true, b));
+}
+
+void pool_constructed_again() {   // the constructor over a live X (its list set up anew): the old set leaves first, never two sets
+    PoolBook b;
+    const int s1 = b.construct(kX1, true, make_ok);
+    CHECK(b.release(kX1, true) == s1);   // fx_arena.cpp pool_constructed releases a live X's set before construct
+    const int s2 = b.construct(kX1, true, make_ok);
+    CHECK(s2 == s1);
+    unsigned held = 0;
+    for (const PoolSet &s : b.sets) held += s.holder == kX1;
+    CHECK(held == 1);
+}
+
+void pool_stream_gate() {   // the stream not ours or the extension off: no
+    PoolBook b;
+    b.construct(kX1, true, make_ok);
+    CHECK(!dense_ok(true, false, b));
+    CHECK(!dense_ok(false, true, b));
+}
+
 }  // namespace
 
 int main() {
@@ -102,6 +181,14 @@ int main() {
     best_fit();
     on_game_goes();
     gate();
+    pool_no_hook();
+    pool_area_change();
+    pool_two_alive();
+    pool_unclean_kept();
+    pool_exhausted();
+    pool_not_fresh();
+    pool_constructed_again();
+    pool_stream_gate();
     std::printf("%s (%d check(s) failed)\n", g_failed ? "FAIL" : "OK", g_failed);
     return g_failed ? 1 : 0;
 }

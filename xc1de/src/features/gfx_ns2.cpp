@@ -1118,14 +1118,19 @@ constexpr float kGrassFineRadius = 40.f;
 //    is converted to 10-unit cells (+5 = 1: fn 0x6a3ba0 then reads the data radius) with the level doubled (the same 0.71-unit sample
 //    spacing) and radius 50 x d. Live, only its radius changes (50 x d, 50 at x1): a live change of its cell size would leave the
 //    placed 5-unit cells outside the bitmap (finding 12). A chunk loaded with d = 1 keeps its 5-unit group until the next area load.
-//    d is capped by the cell pool (0x380000 bytes, sized for the console's ring; [xc1de] grass_probe shows its free bytes): walking
-//    in Colony 9 at x4 it used ~0.9 MiB at x1, ~1.6 MiB with d = 1.5 and all of it at moments with d = 2 (cells then fill in late),
-//    and d = 2 cost ~14 fps more on the game thread (issue 0037, walk_grass.tt runs).
+//    Without fx_arena.cpp's pool blocks d is capped at kGrassDenseConsolePool by the game's cell pool (0x380000 bytes, sized for the
+//    console's ring; [xc1de] grass_probe shows its free bytes): walking in Colony 9 at x4 it used ~0.9 MiB at x1, ~1.6 MiB with
+//    d = 1.5 and all of it at moments with d = 2 (cells then fill in late; issue 0037, walk_grass.tt runs). With them (issues 0057,
+//    0064) the limit was game-thread time in the group's draw, fn 0x6aa520 lifted: 3.6 ms a frame at d = 2, 4.5 ms at d = 3 walking in
+//    Colony 9; issue 0060's native draw takes ~1/14 of that.
 //  - The sparse groups' radii and the layer fade distances grow at most x4 (kGrassSparseMax): their per-frame instance lists
 //    (fn 0x6a00c0 -> 0x6a87e0, fn 0x742de0 -> 0x6a6ec0) follow what is placed, and past x4 they add game-thread time and only tiny far
 //    tufts. The material fade ends (a shader constant, no per-frame cost) keep the full factor.
 constexpr float kGrassSparseMax = 4.f;
-constexpr float kGrassDenseMax = 1.5f;
+// Issues 0057 / 0064: with fx_arena.cpp's pool blocks and the 24 MiB instance stream (its rules 6-8) the ring may pass 1.5x.
+// MEASURING (issue 0064): 4 while x2.5 / x3 / x4 are re-measured with the native draw; set to the result before review.
+constexpr float kGrassDenseMax = 4.f;
+constexpr float kGrassDenseConsolePool = 1.5f;   // the most the game's own cell pool and instance stream hold (issues 0037, 0057)
 constexpr float kGrassDenseRadius = 50.f;   // fn 0x6a3ba0's radius for 5-unit cells (0x6a3c6c: mov w13, #0x42480000)
 inline nxrt::GuestFn g_chunk_orig[2] = {nullptr, nullptr};
 inline thread_local bool t_in_chunk = false;
@@ -1274,8 +1279,33 @@ static_assert(kGrassGridMax < kGrassBitmapRadius, "the grid cap must fit the gam
 inline float grass_scaled(float v0, float f) { return v0 >= 2.f ? (std::min)(v0 * f, (std::max)(v0, kGrassGridMax)) : v0; }
 // A (sparse) group radius, at most x4 (issue 0037). Every write, at load and live, goes through here.
 inline float grass_radius(float r0, float f) { return grass_scaled(r0, (std::min)(f, kGrassSparseMax)); }
-// The dense ring's factor and radius (a converted kind-3 group, see kGrassDenseMax); 50 x d is at most 75, far below 300.
-inline float grass_dense(float f) { return (std::clamp)(f, 1.f, kGrassDenseMax); }
+// The dense ring's factor and radius (a converted kind-3 group, see kGrassDenseMax); 50 x d stays below 300.
+// Past kGrassDenseConsolePool only with fx_arena.cpp's rules 6-8 in place (issues 0057, 0064), and only as far as [xc1de] grass_dense_max
+// (debug mode) asks: the ring's game-thread cost grows with its area (fn 0x6aa520, issue 0060).
+inline float grass_dense_cap() {
+    static const float cap = [] {
+        const double want = nxrt::config_get_double("xc1de", "grass_dense_max", kGrassDenseConsolePool);
+        if (!(want > kGrassDenseConsolePool) || !xc1de_fx_arena::dense_extended()) return kGrassDenseConsolePool;
+        const float c = (std::min)(static_cast<float>(want), kGrassDenseMax);
+        NXLOG_I("xc1de", "graphics: grass: [xc1de] grass_dense_max = %.3g: the dense ring reaches up to radius %.0f", static_cast<double>(c),
+                static_cast<double>(kGrassDenseRadius * c));
+        return c;
+    }();
+    if (cap <= kGrassDenseConsolePool) return cap;
+    // Past the console's pool only while X's constructor hook has run, every X alive holds a block set and the instance stream is ours
+    // (fx_arena.cpp rule 8; else a radius-125 ring runs 3.5 MiB dry). It is false with an exe without the hook sites and until the
+    // first X is constructed; the grass watcher re-applies the cap live when the answer changes (dense_epoch()), so a ring written at
+    // either cap is corrected, whichever of X's construction and the area's radius write comes first.
+    const bool ok = xc1de_fx_arena::dense_ring_ok();
+    static std::atomic<int> told{-1};
+    static std::atomic<int> lines{0};
+    if (told.exchange(ok ? 1 : 0) != (ok ? 1 : 0) && lines.fetch_add(1) < 20)
+        NXLOG_I("xc1de", "graphics: grass: dense ring cap %.3gx (%s)", static_cast<double>(ok ? cap : kGrassDenseConsolePool),
+                ok ? "every X alive holds cell pool blocks and the instance stream is ours"
+                   : "until X's constructor hook has run, every X alive holds cell pool blocks and the instance stream is ours");
+    return ok ? cap : kGrassDenseConsolePool;
+}
+inline float grass_dense(float f) { return (std::clamp)(f, 1.f, grass_dense_cap()); }
 inline float grass_dense_radius(float f) { return kGrassDenseRadius * grass_dense(f); }
 static_assert(kGrassDenseRadius * kGrassDenseMax <= kGrassGridMax, "the dense ring must fit the grid cap");
 
@@ -1383,6 +1413,12 @@ struct GrassWrite {
 inline bool grass_relevel_due(const FoliageChunk &c, int bias) {
     return bias >= 0 && c.bias0 >= 0 && bias != c.bias0 &&
            std::find(c.dense.begin(), c.dense.end(), static_cast<uint8_t>(kDenseConverted)) != c.dense.end();
+}
+// A converted dense group's radius is not the one factor f gives now (the dense cap changed, fx_arena.cpp rule 8): grass_apply rewrites it.
+inline bool grass_dense_due(const FoliageChunk &c, float f) {
+    for (uint64_t i = 0; i < c.lay.groups; ++i)
+        if (c.dense[i] == kDenseConverted && c.radius_now[i] != grass_dense_radius(f)) return true;
+    return false;
 }
 inline void foliage_write(FoliageChunk &c, float f, bool live, int bias, GrassWrite *w) {
     auto *d = reinterpret_cast<uint8_t *>(c.dest);
@@ -1563,7 +1599,7 @@ inline void grass_apply(uint64_t m) {
             NXLOG_W("xc1de", "graphics: grass: x%.2g waits for the enlarged effect arena (issue 0026): the console's until it is in place",
                     static_cast<double>(want));
         }
-        if (it->m != m || (it->factor == f && !grass_relevel_due(*it, bias))) { ++it; continue; }
+        if (it->m != m || (it->factor == f && !grass_relevel_due(*it, bias) && !grass_dense_due(*it, f))) { ++it; continue; }
         if (!foliage_owned(*it) || !foliage_unchanged(*it)) {
             NXLOG_I("xc1de", "graphics: grass: %s at 0x%llx is no longer loaded by map 0x%llx: record dropped", it->name.c_str(),
                     static_cast<unsigned long long>(it->dest), static_cast<unsigned long long>(m));
@@ -1770,6 +1806,7 @@ struct GrassProbe {
     uint64_t x = 0, x0 = 0, samples = 0, empty = 0, walks = 0;
     int min_free = -1, max_free = -1;
     uint64_t min_bytes = ~0ull, max_bytes = 0, min_largest = ~0ull;   // issue 0037: free bytes ([node+0x1c], u32) and the largest node
+    uint32_t stream_max = 0, stream_room = 0;   // issue 0057: the frame instance stream W, most bytes written in a frame / a frame's room
     std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
 };
 inline void grass_probe_tick(GrassProbe &p) {
@@ -1790,12 +1827,18 @@ inline void grass_probe_tick(GrassProbe &p) {
     }
     ++p.samples;
     if (!head) ++p.empty;
+    {   // issue 0057: the instance stream (0x38 bytes per drawn grass instance, unchecked by the game)
+        uint32_t w[3] = {};   // size, a frame's half, bytes written this frame
+        const uint64_t sw = xc1de_fx_arena::last_stream();
+        if (sw && guest_read(sw, w, sizeof w) && w[1] == w[0] / 2) p.stream_max = (std::max)(p.stream_max, w[2]), p.stream_room = w[1];
+    }
     if (p.samples % 100 == 1) {   // count the free nodes now and then
         int n = 0;
         uint64_t bytes = 0, largest = 0;
         for (uint64_t b = head; b && n < 100000; ++n) {
             uint32_t sz = 0;
-            if (b < p.x0 || b + 0x30 > p.x0 + kX0Size || !guest_read(b + 0x1c, &sz, 4) || !probe_read8(b + 0x28, &b)) { n = -1; break; }   // not the list it should be
+            if (((b < p.x0 || b + 0x30 > p.x0 + kX0Size) && !xc1de_fx_arena::pool_block_has(b, 0x30)) || !guest_read(b + 0x1c, &sz, 4) ||
+                !probe_read8(b + 0x28, &b)) { n = -1; break; }   // not the list it should be (X0 or fx_arena's pool blocks, issue 0057)
             bytes += sz, largest = (std::max)(largest, static_cast<uint64_t>(sz));
         }
         if (n >= 0) {
@@ -1821,15 +1864,17 @@ inline void grass_probe_tick(GrassProbe &p) {
         }
     }
     const bool counted = p.walks != 0;
-    NXLOG_I("xc1de", "grass probe: X 0x%llx: pool empty in %llu of %llu samples, free nodes %d..%d, free KiB %llu..%llu of 3584, "
-            "largest free node KiB >= %llu (%llu counts); radii%s",
+    NXLOG_I("xc1de", "grass probe: X 0x%llx: pool empty in %llu of %llu samples, free nodes %d..%d, free KiB %llu..%llu of %llu, "
+            "largest free node KiB >= %llu (%llu counts); stream max %u KiB of %u (%u instances); radii%s",
             static_cast<unsigned long long>(p.x), static_cast<unsigned long long>(p.empty), static_cast<unsigned long long>(p.samples),
             p.min_free, p.max_free, static_cast<unsigned long long>(counted ? p.min_bytes >> 10 : 0),
-            static_cast<unsigned long long>(p.max_bytes >> 10), static_cast<unsigned long long>(counted ? p.min_largest >> 10 : 0),
-            static_cast<unsigned long long>(p.walks), radii.empty() ? " (no chunk)" : radii.c_str());
+            static_cast<unsigned long long>(p.max_bytes >> 10), static_cast<unsigned long long>(xc1de_fx_arena::pool_bytes(p.x) >> 10),
+            static_cast<unsigned long long>(counted ? p.min_largest >> 10 : 0),
+            static_cast<unsigned long long>(p.walks), p.stream_max >> 10, p.stream_room >> 10, p.stream_max / 0x38, radii.empty() ? " (no chunk)" : radii.c_str());
     p.samples = p.empty = p.walks = 0;
     p.min_free = p.max_free = -1;
     p.min_bytes = p.min_largest = ~0ull, p.max_bytes = 0;
+    p.stream_max = 0;
 }
 
 // Posts config changes for the game thread (the F1 page posts itself; this also catches config_set from the dev panel or a test
@@ -1840,6 +1885,7 @@ inline void grass_watch() {
         uint64_t gen = nxrt::config_generation();
         bool arena = grass_arena_ready();
         int bias = grass_level_bias();   // a change re-levels converted dense groups (grass_apply, issue 0037)
+        uint64_t dense = xc1de_fx_arena::dense_epoch();   // a change re-caps the dense rings (issue 0057, fx_arena.cpp rule 8)
         GrassProbe probe;
         for (;;) {
             const bool probing = g_grass_probe;
@@ -1848,8 +1894,9 @@ inline void grass_watch() {
             const uint64_t g = nxrt::config_generation();
             const bool a = grass_arena_ready();
             const int b = grass_level_bias();
-            if (g == gen && a == arena && b == bias) continue;
-            gen = g, arena = a, bias = b;
+            const uint64_t d = xc1de_fx_arena::dense_epoch();
+            if (g == gen && a == arena && b == bias && d == dense) continue;
+            gen = g, arena = a, bias = b, dense = d;
             grass_post();
         }
     }).detach();
