@@ -2,7 +2,7 @@
 id: 0064
 title: Grass pool: link the extra cell-pool blocks from entry hooks on X's constructor and teardown (re-lift)
 type: chore
-status: fix-ready
+status: in-progress
 severity: S3
 area: gfx
 found_in: dev@0bd998f
@@ -182,3 +182,25 @@ Needs a re-lift with the new sites (`xc1de/sites/sites-main.txt`: 71006d8920, 71
   Runs: before FAIL / after PASS (x2.5, x3, x4), no-site run stays 1.5x. Re-measure with the native draw: cost no longer limits; cap
   set to 3 (x4 waits for a fully grassed map's u16 count). Not taken: free_kernel_tail (no up-front reservation any more).
 - 2026-12-15 13:14: status in-progress -> fix-ready
+- 2026-12-15 (main session): review round 1 (`/code-review medium dev...feature/grass-pool-hooks`): five important findings. Fix
+  each or argue it away here with evidence (file:line, a run):
+  1. `fx_arena_rules.h` ~501 `PoolBook::construct`: an X put in `bare` (no set free) is never taken out of it when a later
+     construction at the same address gets a set (only `release()` erases from `bare`, and `pool_constructed` calls it only when
+     `set_of(x) >= 0`). `dense_ok()` then stays false for the session. Fix: `bare.erase(x)` at the top of `construct()` (or always
+     release before construct); add the case to `fx_arena_rules_test.cpp`.
+  2. `fx_arena.cpp` ~401 `pool_torn_down`: a teardown that finds cells still in use marks the 7 MiB set kept for good; with 4 sets and
+     no free in the kernel region, a few such teardowns use them all up (ring falls back to 1.5x, 28 MiB leaked). The ctx teardown
+     path (0x67c794) is documented as not freeing the grid's cells first. Measure how often each caller path reaches the hook unclean
+     (title return, area change, the untraced 0x7425a0 / 0x742a40); if it happens in play, defer the clean check until the cells are
+     freed or reclaim a kept set once its X0 is gone, instead of keeping it forever.
+  3. `fx_arena.cpp` ~404 `dtor_hook`: the set is freed in `pool_torn_down` *before* the lifted teardown runs (returns 0 after), so a
+     constructor on another thread can take the set and memset its headers while the old teardown still walks that free list. Run
+     the teardown first (call the original as `ctor_hook` does via `g_ctor`) and release after, or keep the set busy until it
+     returns. Also note which threads the two hooks ran on in the runs.
+  4. `fx_arena.cpp` ~320 `make_set`: sets come from the same no-free kernel region as the fx arena blocks; up to 28 MiB can leave
+     the arena unable to grow. Check the region's budget (64 MiB reserved + arena growth + sets) and either reserve the sets at
+     install beside the arena blocks or refuse a set when the arena's headroom would drop below what it needs; log the numbers.
+  5. `gfx_ns2.cpp` ~1135 `kGrassDenseMax` = 3: the u16 instance count (0x6a88c8 / 0x6aa620) is unguarded at run time and Gaur Plain
+     is unmeasured. Default stays 1.5 (debug key), but add a run-time guard (list count near 65535 -> ring back to 1.5 via the
+     existing epoch/watcher) or keep the cap at 2.5 until a full-grass map is measured.
+- 2026-12-15 13:17: status fix-ready -> in-progress
