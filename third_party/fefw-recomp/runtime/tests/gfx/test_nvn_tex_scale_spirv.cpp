@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "nvn_shaders.h"
+#include "nxrt/gfx_tuning.h"
 #include "nvn_spirv_patch.h"
 #include "project_root.h"
 #include "test_framework.h"
@@ -267,4 +268,20 @@ NXTEST(xc1de_resolve_shaders_rewrite_and_validate) {
         ++seen;
     }
     if (!seen) std::printf("  (skipped: no resolve shader under %s)\n", dir.c_str());
+}
+
+// Review round 3: the rules must be in place before the first module or program layout is made. A layout made earlier lacks the
+// support buffer that a module rewritten afterwards reads (XC1DE registered them after the shader prepare had run). A late
+// registration is refused and leaves the rules as they were, so old layouts never meet new modules. Order-independent: whatever
+// this process registered before, a read (as create_module / prog_layout do) closes the registration.
+NXTEST(rules_registered_after_the_first_read_are_refused) {
+    namespace g = nxrt::gfx;
+    size_t n0 = 0;
+    const g::TexScaleRule* r0 = g::tex_scale_rules(&n0);   // what every module and layout asks first
+    static const g::TexScaleRule late[] = {{0x1234ull, "fp_t_tcb_A", 0, g::TexScaleRule::Div, 64, 4}};
+    CHECK(!g::set_tex_scale_rules(late, 1));
+    size_t n1 = 0;
+    const g::TexScaleRule* r1 = g::tex_scale_rules(&n1);
+    CHECK(r1 == r0);
+    CHECK_EQ(n1, n0);
 }
