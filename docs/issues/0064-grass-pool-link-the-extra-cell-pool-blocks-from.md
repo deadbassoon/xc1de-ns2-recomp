@@ -342,3 +342,33 @@ Needs a re-lift with the new sites (`xc1de/sites/sites-main.txt`: 71006d8920, 71
      fallback is 1.5x, the safe side. Only addition: one W line when `dense_ok` turns false because no set is left
      ("session fallback to 1.5x: N sets kept").
 - 2026-12-15 14:05: status fix-ready -> in-progress
+- 2026-12-15 (main session, user decision): **round-4 leg stopped (its code is 080dc7a); re-brief: reserve at install behind a
+  memory setting, drop the count guard.** Reason: rounds 2-4 kept adding run-time checks against two unmeasured limits (the
+  stream's heap room, the u16 list count) and each check drew new findings (5 of the last 7). The hook lifecycle itself converged.
+  The user prefers growing memory up front, gated by a setting, over checking after the fact; a general survey of the game's
+  allocator partitions is filed separately (NEW-memory-partitions) and will absorb this mechanism later.
+  **This leg (from 080dc7a):**
+  1. **Setting** `[memory] grass_extra_mb` (name may change if a better one fits `config/keys.tsv`; a setting, not a debug key;
+     default 0 = console budgets, nothing reserved, no hooks act: a default install is exactly dev). When > 0, at install,
+     reserve from the kernel region everything the bigger ring needs, up front: the pool sets (how many: the most X alive at once
+     seen in the runs, +1; not made on demand any more) and the instance stream's storage. If any part cannot be reserved,
+     reserve nothing, log one W line, and the ring stays 1.5x. `grass_dense_max` (debug key) can pass 1.5 only when the
+     reservation succeeded; that and the hooks having run are the whole cap rule. Log the reserved total once (I line).
+  2. **Stream storage, guaranteed instead of checked:** round 4 found W's storage comes from the game's heap (fn 0x9bc9a0, buffer
+     object at W+0x18 via fn 0x75b6f0, mapped by 0x770bd0). Choose the smaller of: (a) give W our reserved storage (a hook at W's
+     creation 0x775bb0 / the allocation for W only, if it can be told apart from other writers), or (b) raise the game heap's size
+     where it is created so its headroom covers the extra 18 MiB with a margin (find that site; record the heap's size and peak
+     use). Record the choice and the evidence in Fix. Then `stream_check`'s storage test can go (keep the [W+4] size check: it
+     costs nothing and catches a missed write).
+  3. **Remove the u16 count guard entirely:** `list_count_high`, `count_draws`, `draw_nothing`, `armed()` in dense_ok, the guard
+     part of grass_draw.cpp (grass_draw.cpp back to dev except what the hooks need, if anything), their tests. Keep the round-4
+     L/W layout facts in the issue (Evidence) for whoever builds a list split later.
+  4. **Keep** from rounds 1-4: hooks + teardown order, whole-X clean judgement (+0x40 too), kept sets never reclaimed and the
+     fallback W line, the cap 2.5, bare erase.
+  5. Cap 2.5 stays a debug key, documented as "measured in Colony 9 only (36k of 65535 per call at x2.5)". Add to 0056's brief
+     (main checkout, dev): measuring a full-grass map (Gaur Plain fixture) is a precondition for a user-facing setting and picks
+     between a fixed cap with margin and a list split.
+  Tests: unit tests for the reservation rule (all-or-nothing, cap gate), check.ps1, pool_grass.tt at x2.5 with the test exe and
+  the setting on, a no-site smoke with the install's exe and default settings (nothing reserved, no new log lines beyond the
+  setting dump), and one test-exe run with the setting at 0 and grass_dense_max 2.5 (ring stays 1.5x, one line says why).
+- 2026-12-15 14:14: status in-progress -> in-progress
