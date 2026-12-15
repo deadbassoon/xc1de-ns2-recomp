@@ -297,10 +297,28 @@ place (Verify steps 1-3), not this fixture.
    none of `nvn_block_source|mirror_capture_bytes|apply_tex_scale_rule|tex_scale_hits|tex-scale constants|edited uniform block`.
    The `gfx_nvn_texgpu` case `tex_scale_reads_without_creating_the_image` stays (`support_for_draw` reads `tex_scale`). `check.ps1` ok.
 
+4. Review round 3 (one important finding): `set_tex_scale_rules` ran in `xc1de_gfx::install`, after `install_backend` and the shader
+   prepare (`xc1de_shader_prepare::run`, boot.cpp), which already make program layouts (`prog_layout`, cached by ShaderInfo pointer) and
+   modules: a resolve layout made there has no support-buffer binding, the prewarm later reuses it with a module rewritten to read the
+   support buffer (invalid pipeline); with `--prepare-shaders` the rules were never set. Fix (7e0e228): `xc1de_gfx::register_shader_rules()`
+   is called in main() right before `install_backend`; `set_tex_scale_rules` now returns false, logs an error and keeps the old rules
+   once any module or layout has read them, so a future reordering shows as an error and never mixes old layouts with new modules.
+   - Unit test `gfx_nvn_tex_scale_spirv: rules_registered_after_the_first_read_are_refused` (read the rules as create_module /
+     prog_layout do, then a late registration: refused, rules unchanged). Before: does not build (`set_tex_scale_rules` returned void and
+     replaced the rules at any time). After: Passed; `tex_scale_spirv` 4 of 4, all `^gfx_` groups 61 of 61, `check.ps1` ok.
+   - In game, run `20261215-080939` (code = 7e0e228; summary says af94996 dirty because the DLL was built before the commit; s4, same
+     command as item 2; PASS, errors 0): `gfx: tex-scale rules: 33 registered` at 3.114 s, before `shader prepare` (3.147 s) and the
+     prewarm (4.78 s); all four resolve shaders logged as patched. The sandbox and the install have no `programs.bin` (prepare logs
+     "skipped"), and agent-run cannot pass `--programs`, so the prepare path itself could not be run with the resolve programs; the
+     ordering is what the run shows, the guard covers the rest. This run presented at 60.0 fps (fifo, 16.7 ms median; the run before
+     it on 41fad1a at 99.9 fps with the same settings: the display, not this change [guess]), so frame 14900 was never reached and it
+     has no mask snapshot; the shader rewrite is unchanged since the mask rows of item 2 (41fad1a: 2.9 / 3.1 %).
+
 ## Diagnostics added
 None left as a probe. Kept as state lines: `nvn.pipe: tex_scale_floats: patched fs <hash>: N loads of M rules ...` (Info, once per
 module made, at most 20 a run) and the Warn `tex_scale_floats: fs <hash> is listed ... could not be rewritten` (a listed shader whose
 layout the rewrite does not follow keeps the game's constants): they tell a log whether the resolve follows the map scale.
+Also `gfx: tex-scale rules: N registered` (Info, once at start) and its Error for a late registration (review round 3).
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
@@ -373,3 +391,6 @@ After the fix of part 1 (this branch):
   (2.9-3.1 %, terraces gone) and s1 (5.3 / 5.4 %, unchanged), smoke PASS 0 errors on 41fad1a; the round-1 block-source code is fully
   gone (Regression check 2-3). Part 2 still waits on the user's checks. Status fix-ready for review round 3.
 - 2026-12-15 07:59: status in-progress -> fix-ready
+- 2026-12-15 (xc1de-feature, review round 3): the rules were registered after the shader prepare had made layouts without them; now
+  registered before `install_backend`, a late registration is refused with an error; unit test, smoke s4 PASS 0 errors (Regression
+  check 4). fix-ready for review.
