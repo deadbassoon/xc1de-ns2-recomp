@@ -17,6 +17,7 @@
 #include "nxrt/config.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/frame_limiter.h"
+#include "features/main_spin.h"
 #include "nxrt/hooks.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
@@ -54,7 +55,11 @@ static std::atomic<bool> g_ns2_meter_native{false};   // [xc1de] fps_meter = 60:
 static void host_vsync_period_ns2(::Ctx *c) {
     const uint64_t mb = g_ns2_main_base;
     int32_t iv = 1;
-    if (nxrt::mem::is_mapped(mb + kNs2Interval, 4)) std::memcpy(&iv, reinterpret_cast<const void *>(mb + kNs2Interval), 4);
+    // The interval is in main's data: once mapped it stays mapped, and the limiter calls this in a loop (issue 0053: the query was
+    // 3 % of the main thread's time).
+    static std::atomic<bool> iv_mapped{false};
+    if (!iv_mapped.load(std::memory_order_relaxed) && nxrt::mem::is_mapped(mb + kNs2Interval, 4)) iv_mapped.store(true, std::memory_order_relaxed);
+    if (iv_mapped.load(std::memory_order_relaxed)) std::memcpy(&iv, reinterpret_cast<const void *>(mb + kNs2Interval), 4);
     const uint64_t lr = c->x[30] - mb;
     const bool is_limiter = lr == 0x97972c || lr == 0x9797b0;
     // Only the 60 fps arrangement (interval 1) is changed; anything else gets the game's own 1/60 back, and so do callers other
@@ -79,6 +84,9 @@ static void host_vsync_period_ns2(::Ctx *c) {
                     static_cast<unsigned long long>(lr), role, iv, static_cast<double>(period) * 1000.0);
         }
     }
+    // Inside the limiter's loop: let it sleep while its deadline is far ([xc1de] limiter_wait, features/main_spin.cpp). The loop
+    // compares the elapsed time with period x interval x 0.997 (lr main+0x97972c), or with 2 x period x 0.997 when the interval is 0.
+    if (is_limiter) xc1de_main_spin::limiter_poll(c, period * (lr == 0x97972c ? static_cast<float>(iv) : 2.0f) * 0.997f);
     c->v[0].u64[0] = 0;
     c->v[0].u64[1] = 0;
     c->v[0].f[0] = period;

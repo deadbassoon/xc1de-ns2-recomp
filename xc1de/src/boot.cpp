@@ -47,6 +47,7 @@
 #include "features/debug_keys.h"
 #include "features/film_slot.h"
 #include "features/dynres.h"
+#include "features/main_spin.h"
 #include "features/framerate.h"
 #include "features/fx_arena.h"
 #include "features/grass_draw.h"
@@ -487,6 +488,7 @@ int main(int argc, char **argv) {
     xc1de_gfx::install(main_base);
     xc1de_grass_draw::install(main_base);  // the dense grass group's per-frame draw in host code (issue 0060; needs its entry hook site)
     xc1de_framerate::install(main_base);   // XC1 DE NS2's own addresses, checked against the binary before anything is armed
+    xc1de_main_spin::install(main_base);   // the main thread's job polling and limiter spin as real waits (issue 0053; off by default)
     xc1de_dynres::install(main_base);      // the game's dynamic-resolution controller held at its top rung (issue 0035)
     xc1de_ui_lerp::install(main_base);     // UI fades and slides drawn interpolated between the 30 Hz ticks, above 60 fps
     xc1de_film_slot::install(main_base);   // the film draws the newest complete picture of its slot ring
