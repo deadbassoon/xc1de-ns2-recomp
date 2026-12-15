@@ -123,43 +123,110 @@ Not constant; more noticeable at certain camera angles.
     native, lock_render_size 1): FAIL (freeze: `nvn.shot_frames` with the HDR ini costs ~1.6 s a frame and ran into the end of the
     script). The fixture loads into a fight in the shade of a building; 15 consecutive presented frames show no sun shadow of Shulk.
     Not a usable spot as scripted.
+  - Runs K-M (sandbox `shadow-flicker`, fixture colony9-commercial-1022 = commercial district 10:22 by day, the party in a fight at
+    the edge of a building's shadow, sun shadows of all three on flat ground; `-UserIni -DebugMode`; settings off their defaults
+    (summary.json): the user's ini (`gfx.shadow_scale 4`, `dlss.upscaler dlss`, preset K, `upscale.render_quality native`,
+    `lock_render_size 1`, `nvn.mirror_capture auto`, `nvn.present_ahead auto`, `nvn.mirror_gfx_storage_writeback 0`, ...),
+    `xc1de.fps 120 (-Set)`, `debug.enabled 1`, the trace keys `nvn.trace_compact 2`, `trace_span 2`, `trace_snap_fs a299a459`,
+    `trace_targets 388`, and `NXRT_NVN_TRACE_FRAME=14900,...` from the environment (a comma list cannot go through `-Set`). Script:
+    load slot 1, `@rate 120`, right stick 0.3 held (0.13-0.44 degrees a frame), then the listed consecutive frames are traced with the
+    resolve's target t388 saved per frame (`work\sandbox\shadow-flicker\work\trace\snap_f<frame>_d<draw>_t388_RGBA8.png`):
+    - K `20261214-221038` (s4, frames 14900-14909, PASS). [measured] Per frame, in world space (resolve matrix x the frame's view
+      matrix): all four maps keep orientation and scale to 1e-7 and move by **whole console texels only** (cascade 0: +1, -1, +1, +1,
+      +2 ... texels a frame; the character map 0, 0, 0, +1 ..., once +14), and the cache copy offsets of the same frame move by the
+      same whole numbers; resolve matrix = caster matrix in every frame. The raw mask of Shulk's shadow is the same picture in all
+      10 frames: nothing is stale, nothing lags, nothing blends over time. But the picture itself is wrong: the penumbra consists of
+      **exactly five levels** (mask values 102 / 140 / 178 / 217 / 255 = 0, 1, 2, 3, 4 of the 4 taps lit; histogram of the crop) in
+      terraces about one console texel wide (10 px at 4K) with hard edges and thin lines between them: four hard copies of the
+      shadow, each shifted by half a console texel. On the presented frames (12 `@shot`s one frame apart) the same notched double
+      outline shows around Shulk's shadow. **This is the "two offset layers" at shadow_scale 4, seen in the raw mask and on screen.**
+    - L `20261214-222025` (`-Set gfx.shadow_scale=1`, + `trace_snap_sampled 1`, frames 14900-14905, PASS; its 12 `@shot`s came out
+      black and are not used). [measured] The same checks hold (whole-texel moves, matrices equal). The raw mask of Shulk's shadow at
+      1x is one smooth blob with a continuous ramp (every level between 102 and 255 occurs), the same in all 6 frames: the game's own
+      filter working as designed on a 3.7 cm texel (the character map spans 38 world units on 1024 texels; cascade 0 is 4.9 cm, cascade
+      1 is 29 cm a texel). **No double layer and no frame-to-frame change in the raw mask at 1x.**
+    - M (s1, `-Shots 14300:14317:1`: 18 consecutive presented frames during the turn) was queued behind eight other agents' runs and
+      cancelled by the investigator before it started (turn budget). **Not measured: what the presented picture does at 1x while the
+      camera turns.** The command is in "Fix", step 0.
+  - Leads from the user's A/B, checked [measured unless marked]:
+    - a stale map sampled with a newer matrix (present_ahead, capture order, write-back): not in any of the 17 traced frames (K, L, I,
+      J); the maps are render targets written and sampled on the GPU in replay order, their matrices are uniform data captured with
+      the frame's one submission, and the skinning palette is written by vertex shaders earlier in the same frame, never written back
+      and never read by the CPU [read in code: boot.cpp:141, nvn_replay.cpp:3351-3371]. Caveat: a traced frame takes 1.5-9 s, so a
+      race that needs the game to run a frame ahead of the GPU cannot show in a trace; none was found by reading either. A/B runs of
+      `present_ahead 0` / `mirror_capture 0` were not spent: there was no moving artefact in the raw masks to compare.
+    - a temporal filter on the shadow mask: none; t388 is sampled directly by the lighting draws of the same frame. The only temporal
+      stage after it is the upscaler (DLSS).
+    - cascade selection flipping: the cascades do step back and forth by one texel while the camera turns one way (+1, -1, +1), but
+      as whole texels with the copy and the matrix in step, which changes nothing in the picture at 1x.
 
 ## Root cause
-Found in code with the game's constants measured; not yet seen on screen in a sandbox (the test spot's rock and grass looked the
-same at s1 and s4, run B/C), so the user's A/B below confirms it.
+Two different things; the first is found and seen, the second is not reproduced.
 
-`[gfx] shadow_scale` makes the shadow maps 4x larger (nvn_gpu_texture.cpp:909 `compute_shadow_scale`) and tells shaders through the
-support buffer, but the game's shadow resolve does not ask the texture for its size: it filters with its own constants for the
-console size [measured, run I: `fp_c3[34] = 1024`, `[35] = (2048, 1024)`, taps `+-1/2048`, `+-1/4096`]. In
-fs a299a459f92d0361 every tap is a manual bilinear PCF: `textureGather` returns the 2x2 texels around the tap **on the 4x grid**, and
-the weights are `fract(uv * 1024 - 0.498)` **on the console grid** [read in code]. At 4x:
-1. the weights no longer belong to the gathered texels: across one console texel the gathered quad changes 4 times while the weight
-   ramps once, so the filtered value jumps at every fine texel (a sawtooth instead of a ramp): stair-stepped, aliased edges;
-2. the 4 taps sit +-half a console texel (= +-2 fine texels) apart with a 1-fine-texel footprint each, so the filter skips the texels
-   between them: the 8192 map's fine detail (leaves, the player) is point-sampled, not filtered.
-Both move with any sub-texel change of the light-space projection: camera position (cascade fit), the sun (time of day moves it every
-frame at 120 fps) and the characters' animation. That is shimmer on tree shadows and a player's shadow that "redraws" as it changes
-[guess for the on-screen part: plausible from 1-2, not yet observed]. The 3 Dref variants (3bfd76e9, 477de85c, d1e33c5f) have only
-problem 2 for the cascades (a hardware compare tap is bilinear on the fine grid) and problem 1 for 3bfd76e9's tcb_10.
+**1. shadow_scale 2 / 4: the resolve filters the larger map with the console's constants** [measured: runs I, K; read in the SPIR-V].
+`[gfx] shadow_scale` makes the maps larger (nvn_gpu_texture.cpp:909 `compute_shadow_scale`), but fs a299a459f92d0361 (and the three
+other resolve variants) filter with the game's constants for the console size: tap offsets `fp_c3[16..27]`, `[41..44]` = +-half a
+console texel, sizes `[34]`, `[35]` = 1024 / 2048 for the bilinear weights `fract(uv * size - 0.498)`, and a +0.5 console texel bias
+inside each resolve matrix (uv translation of `[7]`, `[11]`, `[15]`, `[40]`: measured exactly 0.5 texel against the casters' matrix).
+At 4x a tap's `textureGather` returns four *fine* texels while its weights ramp over a *console* texel, and the four taps sit 4 fine
+texels apart with a 1-texel footprint. The result is not a filter: four hard copies of the shadow, each offset by half a console
+texel, summed in steps of 25 % (run K: five levels only). On screen: a notched, doubled outline around every shadow edge, most
+visible on the character map (the player's shadow) because it is the finest map; on foliage the 4 taps skip the texels between them,
+so leaves that move in the wind switch whole taps on and off (shimmer). This is the earlier diagnosis, now seen in the raw mask and
+on the presented frame; the user's A/B does not contradict it, it says there is more.
 
-Ruled out [measured]: 0022's resolution / DLSS mode swing (2 mode lines in the user's hour), per-pass remakes of the maps, stale
-cascades (every map is redrawn every frame), the game's shadow cache copy (whole console texels, exact at 4x), DLSS jitter reaching
-the shadow casters [read in code].
+**2. What the user still sees at 1x ("the same, only coarser"; two layers that blur and sharpen; shimmering foliage shadows in the
+residential area): not reproduced** [measured: run L]. At 1x the raw shadow mask is the game's own filter, smooth, and identical frame
+to frame while the camera turns; the maps move in whole texels; nothing in the frame is out of step. So what is left is (a) the game's
+own low-resolution shadows (3.7 cm a texel for characters, 4.9 / 29 cm for the scenery: a moving caster's soft edge swims on that
+grid, on the console too) seen at 4K through (b) DLSS, which gets no motion vectors for a shadow that moves over still ground and so
+lags and re-converges on it ("blurs, then sharpens") [guess: both plausible, neither shown], or (c) a state left by switching the
+setting live in the F1 menu (the live maps are remade at the new size at their next pass, the 4 cached tiles of each cascade only
+when the game next redraws them; a restart at 1 was not part of the A/B) [guess]. Deciding between them needs the user's eyes on a
+build started at 1x, see Verify steps.
+
+Ruled out [measured]: 0022's resolution / DLSS mode swing; per-pass remakes of the maps; stale cascades or matrices (17 traced frames);
+the shadow cache copy (whole console texels); a temporal filter on the mask; aliasing of the sampled and the rendered map (one image,
+nvn_gpu_texture.cpp:724); DLSS jitter reaching the casters [read in code].
 
 ## Fix
-Proposed (for `xc1de-feature`; not implemented):
-- Scale the game's shadow filter constants with the map's scale, per draw, from a copy of the block (the game's memory untouched),
-  as `ufs_scale_for` / the `ufs_*` tuning does for one shader (nvn_replay.cpp:1804, applied at :3296-3310; gfx_tuning.h:29-34). That
-  mechanism is one shader, one scale and a 32-float mask; it needs a small table instead: {fs hash, block 0, float index, power of
-  the scale}. For a299a459f92d0361: `fp_c3[34]`, `[35]` (floats 136-143) x s, the tap offsets `fp_c3[16..23].xy` x 1/s (the
-  console's half-texel 4-tap pattern at the fine grid: correctly filtered, 4x sharper penumbra). s = the bound map's own
-  `tex_scale` (tcb_A/C/E/10 each; a map capped or failed stays right), not the setting.
-- Do the same for 3bfd76e981a8a250 (offsets `[16..23]`, `[41..44]`, size `[34]`), 477de85c14a28f96 and d1e33c5fce50011a
-  (offsets) after checking each block layout with spirv-cross, and for the forward shaders that sample t139/t141 with a compare
-  sampler (run I: 32 draws; find their fs hashes with `nvn.trace_sec` + `trace_compact 2` and check their offset constants).
-- Where: the table and the copy in the runtime next to `ufs_scale_for` (RT change, MODIFICATIONS.md); the hashes in
-  `xc1de/src/features/gfx_ns2.cpp` (game data, registered at start like the other gfx_ns2 hooks). Only when shadow_scale > 1.
-- Cheap alternative if the table is too much: offer only shadow_scale 2 (half the mismatch, still wrong) or drop 4. Not preferred.
+Proposed (for `xc1de-feature`; not implemented). Part 1 is the fix for what is found; step 0 and part 2 are for what is not.
+
+0. First, one sandbox run that the investigator could not get through the queue: the presented picture at 1x during the turn.
+   `powershell -File tools\dev\agent-run.ps1 -Save colony9-commercial-1022 -Script <turn script> -Seconds 215 -UserIni -DebugMode
+   -Wait 3600 -Set xc1de.fps=120,gfx.shadow_scale=1 -Shots 14300:14317:1` (script: load slot 1 as `tests/tt/fixture_slot1.tt`,
+   `@rate 120`, `stick right 0.3 0`, `@sleep 60000`; each shot costs ~1.6 s with the user's HDR ini). Crop Shulk's shadow from the 18
+   frames: if it changes from frame to frame while run L's raw mask does not, the upscaler is the cause of part 2 (then A/B
+   `-Set dlss.upscaler=taau`); if it is as steady as the mask, part 2 is the game's own resolution or the live switch.
+
+1. **shadow_scale 2 / 4** (cause 1): rewrite the resolve's filter constants per draw by the bound map's scale, from a copy of the block
+   (the game's memory untouched), as `ufs_scale_for` / the `ufs_*` tuning does for one shader (nvn_replay.cpp:1804, applied at
+   :3296-3310; gfx_tuning.h:29-34). That mechanism is one shader, one scale and a 32-float mask; this needs a small table
+   {fs hash, block 0, float index, rule}. For a299a459f92d0361, with s = the bound map's own `tex_scale` (tcb_A / C / E / 10 each, so
+   a map that was capped or failed stays right), not the setting:
+   - sizes `fp_c3[34].xyzw`, `[35].xyzw` (floats 136-143) x s (which component belongs to which map: `[34].xy` is tcb_10 [read in code, spirv-cross
+     output lines 955-962]; `[35].xy` = 2048 is tcb_C by its value [guess]; check all four against the gather lines);
+   - tap offsets `.xy` of `[16..19]` (tcb_A), `[20..23]` (tcb_C), `[24..27]` (tcb_E), `[41..44]` (tcb_10) x 1/s; their `.z` (depth
+     bias) stays;
+   - the half-texel bias inside the resolve matrices: uv translation `.xy` of `[7]`, `[11]`, `[15]`, `[40]` minus
+     `0.5 / size x (1 - 1/s)` (measured: the matrix is the casters' matrix + exactly 0.5 console texel; left alone, every shadow
+     sits 0.375 console texel off at 4x: 1.4 cm for characters, 11 cm in cascade 1).
+   The result is the console's filter on the fine grid: a real 4-tap bilinear PCF, penumbra 4x narrower. Then the same for
+   3bfd76e981a8a250, 477de85c14a28f96 and d1e33c5fce50011a (hardware compare taps: offsets and the bias only; 3bfd76e9 also the
+   gather part for tcb_10) after reading each layout with spirv-cross, and for the forward shaders that sample the cascades with a
+   compare sampler (32 draws in run I: list their fs hashes with `nvn.trace_sec` + `trace_compact 2`, check their offset constants).
+   Where: the table and the copy in the runtime next to `ufs_scale_for` (RT change, MODIFICATIONS.md); the hashes and indices in
+   `xc1de/src/features/gfx_ns2.cpp` (game data, registered at start like the other gfx_ns2 hooks). Only when a map's scale is > 1.
+   Check with the investigator's method: run K's command, the mask crop of Shulk's shadow must show a continuous ramp (many levels,
+   not five) about a quarter as wide as run L's.
+   Until that lands: `shadow_scale = 1` is the only correct setting; 2 and 4 are sharper and wrong. Consider defaulting the F1
+   option's label to say so, or hiding 2 / 4.
+
+2. **What is left at 1x** (cause 2): no code fix can be proposed before it is seen. After step 0 and the user's check (Verify
+   steps), the candidates are: the upscaler on shadow edges that move without motion vectors (then: nothing to fix in the shadow
+   path; a softer / larger character shadow filter or another DLSS preset is a taste question), the game's own map resolution
+   (then: part 1 *is* the improvement, at 2x / 4x), or the live switch (then: a restart note in the F1 page, or remake the cached
+   tiles on a change).
 
 Performance (the user asked) [measured, runs B-G]: at 120 fps the frame is bound by the render thread (replay 6.5-7.6 ms a frame),
 not the GPU (5.5 ms, of it DLSS 1.57 ms, shadows 0.63 ms at s4). shadow_scale 4 vs 2 or 1 is a 3-9 fps difference inside a 6 fps
@@ -170,7 +237,7 @@ save ~0.5 ms GPU and ~600 MB of VRAM.
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
 Proposed: (1) a runtime unit test of the table rewrite: a 720-byte block with run I's values and s = 4 gives `[34] = 4096`,
-`[35] = (8192, 4096)`, offsets `+-1/8192`, `+-1/16384`, other floats unchanged; s = 1 leaves the block alone (fails before: no
+`[35] = (8192, 4096)`, offsets `+-1/8192`, `+-1/16384`, the uv translation of `[7]`, `[11]`, `[15]`, `[40]` 0.375 console texel smaller, other floats unchanged; s = 1 leaves the block alone (fails before: no
 rewrite). (2) An agent-run: a tests/tt script on film-0027 slot 2 with `nvn.trace_sec` that logs the bound copy's values for
 a299a459 (fails before: the game's 1024 / 2048). Visual: a still + slow turn near Colony 9's trees at s1 vs s4 after the fix,
 shadow edges compared by a person (manual checklist).
@@ -180,12 +247,16 @@ shadow edges compared by a person (manual checklist).
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-Before the fix (user A/B, confirms the cause, 2 minutes): Colony 9 by day where the shimmer shows, camera turning slowly; F1 >
-Graphics > shadow resolution 4 -> 1 (applies live), then back to 4. Expected if the cause is right: at 1 the edges are soft and
-calm (blockier), at 4 they shimmer. If they shimmer at 1 too, the cause is elsewhere (next lead: DLSS on shadow edges, A/B
-`[dlss] upscaler`). A clip (`tools/dev/uicap/capture.cmd shadow46 20`) of both helps.
-After the fix:
-1. Same place, shadow resolution 4: tree and character shadow edges stay still while the camera turns slowly; sharper than at 1.
+Needs info from the user, on the installed build as it is (no fix yet), 5 minutes:
+1. Set shadow resolution to 1 in the F1 menu, **quit and start the game again** (the earlier A/B switched live). Colony 9 by day,
+   where Shulk's shadow showed two layers. Does it still? If yes: is it while the camera moves, while Shulk moves / idles, or also
+   with everything still?
+2. At that moment press F12 a few times (screenshots) or record 20 s (`tools\dev\uicap\capture.cmd shadow46 20`), and note the
+   place and the in-game time. A save there (slot + what to do) would let an agent reproduce it: the sandbox has no fixture in the
+   residential area.
+3. Same place, `[dlss] upscaler = taau` (launcher: upscaler) instead of DLSS: same artefact, or gone?
+After the fix of part 1:
+1. Shadow resolution 4, same place: the notched double outline around Shulk's shadow is gone; edges are smooth and sharper than at 1.
 2. Shadow resolution 1: unchanged from before the fix.
 
 ## History
@@ -209,3 +280,11 @@ After the fix:
   the previous frame sampled with this frame's matrices: present_ahead, mirror_capture ordering of the shadow constant buffer or the
   map's write-back, a cascade/matrix UBO updated after the map was drawn), a temporal filter blending two different shadow frames,
   cascade selection flipping. Next: investigate again (xc1de-investigator on Fable).
+- 2026-12-14 22:40 (xc1de-investigator, round 2, 4 sandbox runs J-L + one cancelled): the shadow pipeline traced over 10 + 6
+  consecutive frames while the camera turns. Nothing is out of step in any frame (matrices equal, maps move in whole texels, no
+  temporal filter, one image for the rendered and the sampled map), so the present_ahead / capture / cascade leads are ruled out as
+  far as a trace can show. Seen in the raw mask and on screen at shadow_scale 4: the player's shadow is four hard copies half a
+  console texel apart (five grey levels): the "two offset layers", cause = the first diagnosis (resolve constants at console size),
+  fix proposal extended (tap offsets, sizes and the half-texel bias in the matrices). At 1x the raw mask is smooth and steady: what
+  the user sees at 1x is not reproduced; next: step 0 of Fix (one queued run), then the user's three checks in Verify steps
+  (restart at 1x, where / when, DLSS vs TAAU). Status stays in-progress (needs-info for part 2; part 1 is ready for xc1de-feature).
