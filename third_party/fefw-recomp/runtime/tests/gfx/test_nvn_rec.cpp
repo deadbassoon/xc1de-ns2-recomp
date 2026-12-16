@@ -9,6 +9,10 @@
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
 
 #include "nvn_rec.h"
 #include "nvn_rec_hash.h"
@@ -517,4 +521,41 @@ NXTEST(thread_drop_after_end_async_keeps_the_earlier_submission) {
     r2.sync();
     CHECK_EQ(g_calls.load(), before + 101);
     r2.end();
+}
+
+// Issue 0083: many short submissions that end on the back end, with pauses that let nvn-vk go to sleep between them. nvn-vk once slept on
+// the 0 -> 1 edge of "a submission is open": a whole submission (open, records, end_async's close) between its check and its wait left it
+// asleep with that submission's end unplayed, and every drain hung (the first boot froze, run 20261216-083201). A stall fails the test
+// after 30 s instead of hanging the suite.
+NXTEST(thread_end_async_many_short_submissions_never_stall) {
+    setup();
+    rechash::sub_begin(kCb, 11);
+    const uint64_t runs0 = g_end_runs, before = g_calls;
+    std::atomic<bool> done{false};
+    std::thread dog([&done] {
+        for (int i = 0; i < 300 && !done.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        if (!done.load()) {
+            std::fprintf(stderr, "thread_end_async_many_short_submissions_never_stall: stalled (nvn-vk asleep with records queued)\n");
+            std::_Exit(3);
+        }
+    });
+    constexpr uint32_t kSubs = 3000;
+    for (uint32_t i = 0; i < kSubs; ++i) {
+        Rec r;
+        r.reset(i & 1 ? kCb2 : kCb, RecMode::Thread);
+        r.draw(i, 1, 0, 0);
+        uint64_t tag = i;
+        r.end_async(end_player, &tag, sizeof tag);
+        if (i % 3 == 0) std::this_thread::yield();
+        if (i % 50 == 0) {
+            rec_drain_submits();
+            std::this_thread::sleep_for(std::chrono::microseconds(200 + (i % 7) * 100));   // nvn-vk goes to sleep
+        }
+    }
+    rec_drain_submits();
+    done = true;
+    dog.join();
+    CHECK_EQ(g_end_runs.load(), runs0 + kSubs);
+    CHECK_EQ(g_calls.load(), before + kSubs);
+    CHECK_EQ(g_end_tag.load(), kSubs - 1);
 }
