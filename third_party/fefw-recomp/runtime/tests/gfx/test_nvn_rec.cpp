@@ -41,7 +41,11 @@ void install_stubs() {
 
 const VkCommandBuffer kCb = reinterpret_cast<VkCommandBuffer>(static_cast<uintptr_t>(0xC0FFEE00));
 template <class T> T h(uint64_t v) { return reinterpret_cast<T>(static_cast<uintptr_t>(v)); }
-template <class T> void poison(T& x) { std::memset(static_cast<void*>(&x), 0xA5, sizeof x); }
+// Volatile stores: a plain memset of a local that dies right after would be removed as a dead store.
+template <class T> void poison(T& x) {
+    volatile unsigned char* p = reinterpret_cast<volatile unsigned char*>(&x);
+    for (size_t i = 0; i < sizeof x; ++i) p[i] = 0xA5;
+}
 
 // Stubs, then the rec_hash shims over them (the shims forward to the stubs), once per process.
 void setup() {
@@ -54,7 +58,7 @@ void setup() {
     rechash::install();
 }
 
-// One record through loopback: `call` records it and poisons its sources; the played hash must equal the front hash and both count 1 call.
+// One record through loopback: `call` records it, poisons its sources and syncs; the played hash must equal the front hash, 1 call each.
 template <class Fn> void check_one(const char* what, Fn call) {
     setup();
     REQUIRE(rechash::on());
@@ -62,8 +66,7 @@ template <class Fn> void check_one(const char* what, Fn call) {
     Rec r;
     r.reset(kCb, true);
     const uint64_t before = g_calls;
-    call(r);
-    CHECK_MSG(g_calls == before, what);   // nothing reached the "driver" before sync
+    call(r);   // records, poisons its sources and syncs while they are still alive (a shallow copy would then play the poison)
     r.sync();
     CHECK_MSG(g_calls == before + 1, what);
     const rechash::LoopCheck c = rechash::loop_check();
@@ -117,7 +120,7 @@ NXTEST(value_records_hash_equal_after_play) {
 }
 
 NXTEST(pointer_records_copy_their_data) {
-    check_one("blend", [](Rec& r) { float c[4] = {0.1f, 0.2f, 0.3f, 0.4f}; r.set_blend_constants(c); poison(c); });
+    check_one("blend", [](Rec& r) { float c[4] = {0.1f, 0.2f, 0.3f, 0.4f}; r.set_blend_constants(c); poison(c); r.sync(); });
     check_one("bias2", [](Rec& r) {
         VkDepthBiasRepresentationInfoEXT rep = {VK_STRUCTURE_TYPE_DEPTH_BIAS_REPRESENTATION_INFO_EXT};
         rep.depthBiasRepresentation = VK_DEPTH_BIAS_REPRESENTATION_LEAST_REPRESENTABLE_VALUE_FORCE_UNORM_EXT;
@@ -127,32 +130,32 @@ NXTEST(pointer_records_copy_their_data) {
         i.depthBiasSlopeFactor = 1.0f;
         r.set_depth_bias2(&i);
         poison(i);
-        poison(rep);
+        poison(rep); r.sync();
     });
     check_one("viewports", [](Rec& r) {
         VkViewport v[2] = {{0, 0, 1280, 720, 0, 1}, {10, 20, 30, 40, 0.5f, 1}};
         r.set_viewport_with_count(2, v);
-        poison(v);
+        poison(v); r.sync();
     });
-    check_one("scissors", [](Rec& r) { VkRect2D s[1] = {{{1, 2}, {3, 4}}}; r.set_scissor_with_count(1, s); poison(s); });
+    check_one("scissors", [](Rec& r) { VkRect2D s[1] = {{{1, 2}, {3, 4}}}; r.set_scissor_with_count(1, s); poison(s); r.sync(); });
     check_one("vb2", [](Rec& r) {
         VkBuffer b[2] = {h<VkBuffer>(10), h<VkBuffer>(11)};
         VkDeviceSize o[2] = {0, 64}, sz[2] = {128, 256}, st[2] = {16, 32};
         r.bind_vertex_buffers2(1, 2, b, o, sz, st);
-        poison(b); poison(o); poison(sz); poison(st);
+        poison(b); poison(o); poison(sz); poison(st); r.sync();
     });
-    check_one("vb", [](Rec& r) { VkBuffer b = h<VkBuffer>(12); VkDeviceSize o = 8; r.bind_vertex_buffers(3, 1, &b, &o); poison(b); poison(o); });
+    check_one("vb", [](Rec& r) { VkBuffer b = h<VkBuffer>(12); VkDeviceSize o = 8; r.bind_vertex_buffers(3, 1, &b, &o); poison(b); poison(o); r.sync(); });
     check_one("xfb_bind", [](Rec& r) {
         VkBuffer b = h<VkBuffer>(13); VkDeviceSize o = 0, s = 4096;
-        r.bind_transform_feedback_buffers(0, 1, &b, &o, &s); poison(b); poison(o); poison(s);
+        r.bind_transform_feedback_buffers(0, 1, &b, &o, &s); poison(b); poison(o); poison(s); r.sync();
     });
     check_one("xfb_begin_null", [](Rec& r) { r.begin_transform_feedback(0, 0, nullptr, nullptr); });
-    check_one("xfb_end", [](Rec& r) { VkBuffer b = h<VkBuffer>(14); VkDeviceSize o = 32; r.end_transform_feedback(0, 1, &b, &o); poison(b); poison(o); });
+    check_one("xfb_end", [](Rec& r) { VkBuffer b = h<VkBuffer>(14); VkDeviceSize o = 32; r.end_transform_feedback(0, 1, &b, &o); poison(b); poison(o); r.sync(); });
     check_one("sets", [](Rec& r) {
         VkDescriptorSet s[3] = {h<VkDescriptorSet>(20), h<VkDescriptorSet>(21), h<VkDescriptorSet>(20)};
         uint32_t d[2] = {256, 512};
         r.bind_descriptor_sets(VK_PIPELINE_BIND_POINT_GRAPHICS, h<VkPipelineLayout>(30), 1, 3, s, 2, d);
-        poison(s); poison(d);
+        poison(s); poison(d); r.sync();
     });
     check_one("push_set", [](Rec& r) {
         VkDescriptorBufferInfo bi[2] = {{h<VkBuffer>(40), 0, 64}, {h<VkBuffer>(41), 128, 64}};
@@ -161,14 +164,14 @@ NXTEST(pointer_records_copy_their_data) {
         w[0].dstBinding = 0; w[0].descriptorCount = 2; w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; w[0].pBufferInfo = bi;
         w[1].dstBinding = 1; w[1].descriptorCount = 1; w[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[1].pImageInfo = &ii;
         r.push_descriptor_set(VK_PIPELINE_BIND_POINT_GRAPHICS, h<VkPipelineLayout>(31), 0, 2, w);
-        poison(bi); poison(ii); poison(w);
+        poison(bi); poison(ii); poison(w); r.sync();
     });
     check_one("template", [](Rec& r) {
         VkDescriptorBufferInfo bi[3] = {{h<VkBuffer>(50), 0, 16}, {h<VkBuffer>(51), 16, 32}, {h<VkBuffer>(50), 64, 16}};
         r.push_descriptor_set_with_template(h<VkDescriptorUpdateTemplate>(52), h<VkPipelineLayout>(53), 0, bi, 3);
-        poison(bi);
+        poison(bi); r.sync();
     });
-    check_one("push_constants", [](Rec& r) { uint8_t d[20]; for (int i = 0; i < 20; ++i) d[i] = static_cast<uint8_t>(i * 7); r.push_constants(h<VkPipelineLayout>(54), VK_SHADER_STAGE_VERTEX_BIT, 0, 20, d); poison(d); });
+    check_one("push_constants", [](Rec& r) { uint8_t d[20]; for (int i = 0; i < 20; ++i) d[i] = static_cast<uint8_t>(i * 7); r.push_constants(h<VkPipelineLayout>(54), VK_SHADER_STAGE_VERTEX_BIT, 0, 20, d); poison(d); r.sync(); });
     check_one("begin_rendering", [](Rec& r) {
         VkRenderingAttachmentInfo c[2] = {{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}, {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}};
         c[0].imageView = h<VkImageView>(60); c[0].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL; c[0].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
@@ -180,7 +183,7 @@ NXTEST(pointer_records_copy_their_data) {
         ri.renderArea = {{0, 0}, {1280, 720}}; ri.layerCount = 1; ri.colorAttachmentCount = 2; ri.pColorAttachments = c; ri.pDepthAttachment = &d;
         ri.pStencilAttachment = &d;
         r.begin_rendering(&ri);
-        poison(c); poison(d); poison(ri);
+        poison(c); poison(d); poison(ri); r.sync();
     });
     check_one("barrier2", [](Rec& r) {
         VkMemoryBarrier2 m = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
@@ -190,36 +193,36 @@ NXTEST(pointer_records_copy_their_data) {
         VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
         di.memoryBarrierCount = 1; di.pMemoryBarriers = &m; di.imageMemoryBarrierCount = 1; di.pImageMemoryBarriers = &i;
         r.pipeline_barrier2(&di);
-        poison(m); poison(i); poison(di);
+        poison(m); poison(i); poison(di); r.sync();
     });
     check_one("clear_attachments", [](Rec& r) {
         VkClearAttachment a = {VK_IMAGE_ASPECT_COLOR_BIT, 1, {}};
         a.clearValue.color.float32[2] = 0.75f;
         VkClearRect rc[2] = {{{{0, 0}, {16, 16}}, 0, 1}, {{{32, 0}, {8, 8}}, 0, 1}};
         r.clear_attachments(1, &a, 2, rc);
-        poison(a); poison(rc);
+        poison(a); poison(rc); r.sync();
     });
     check_one("clear_color", [](Rec& r) {
         VkClearColorValue v = {}; v.uint32[1] = 0x1234;
         VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 2, 0, 1};
         r.clear_color_image(h<VkImage>(71), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &rg);
-        poison(v); poison(rg);
+        poison(v); poison(rg); r.sync();
     });
     check_one("clear_depth", [](Rec& r) {
         VkClearDepthStencilValue v = {0.25f, 3};
         VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1};
         r.clear_depth_stencil_image(h<VkImage>(72), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &rg);
-        poison(v); poison(rg);
+        poison(v); poison(rg); r.sync();
     });
     check_one("label", [](Rec& r) {
         char name[16] = "gbuffer pass";
         VkDebugUtilsLabelEXT l = {VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT};
         l.pLabelName = name; l.color[1] = 1.0f;
         r.begin_debug_label(&l);
-        poison(name); poison(l);
+        poison(name); poison(l); r.sync();
     });
-    check_one("update_buffer", [](Rec& r) { uint64_t d[3] = {1, 2, 3}; r.update_buffer(h<VkBuffer>(80), 8, sizeof d, d); poison(d); });
-    check_one("copy_buffer", [](Rec& r) { VkBufferCopy c[2] = {{0, 16, 8}, {32, 64, 4}}; r.copy_buffer(h<VkBuffer>(81), h<VkBuffer>(82), 2, c); poison(c); });
+    check_one("update_buffer", [](Rec& r) { uint64_t d[3] = {1, 2, 3}; r.update_buffer(h<VkBuffer>(80), 8, sizeof d, d); poison(d); r.sync(); });
+    check_one("copy_buffer", [](Rec& r) { VkBufferCopy c[2] = {{0, 16, 8}, {32, 64, 4}}; r.copy_buffer(h<VkBuffer>(81), h<VkBuffer>(82), 2, c); poison(c); r.sync(); });
 }
 
 NXTEST(many_records_span_chunks_and_a_large_one_gets_its_own) {
