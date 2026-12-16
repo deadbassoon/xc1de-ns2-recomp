@@ -2,11 +2,11 @@
 id: 0074
 title: sched_apply: skip the four system calls when mask, ideal processor and priority are unchanged (0054 item 3)
 type: feature
-status: triaged
+status: in-progress
 severity: S4
 area: fps
 found_in: dev@75edcb6
-branch:
+branch: feature/sched-apply
 plan:
 reports: []
 soak:
@@ -64,3 +64,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-15 23:42: new
 - 2026-12-15 23:42: status new -> triaged
+- 2026-12-16 00:33: status triaged -> in-progress; branch  -> feature/sched-apply
