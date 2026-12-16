@@ -71,6 +71,7 @@ add_library(xc1de_rt SHARED
     "${XC1DE_ROOT}/xc1de/src/features/gfx_ns2.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/grass_draw.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/input.cpp"
+    "${XC1DE_ROOT}/xc1de/src/features/pose_blend.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/prompts.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/shader_prepare.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/ui_lerp.cpp"
@@ -128,6 +129,18 @@ add_test(NAME xc1de_fx_arena_rules COMMAND xc1de_fx_arena_rules_test)
 add_executable(xc1de_grass_draw_rules_test EXCLUDE_FROM_ALL "${XC1DE_ROOT}/xc1de/tests/grass_draw_rules_test.cpp")
 target_include_directories(xc1de_grass_draw_rules_test PRIVATE "${XC1DE_ROOT}/xc1de/src")
 add_test(NAME xc1de_grass_draw_rules COMMAND xc1de_grass_draw_rules_test)
+
+# No-game equivalence test of the host pose blend against the lifted function (features/pose_blend_core.h; issue 0075). The lifted
+# function is copied out of the local lift at build time (never committed); without a lift the test prints SKIPPED and passes:
+#   cmake --build <build> --target xc1de_pose_blend_equiv_test && ctest --test-dir <build> -R xc1de_pose_blend_equiv
+set(_pb_lifted "${CMAKE_CURRENT_BINARY_DIR}/pose_blend_lifted.cpp")
+add_custom_command(OUTPUT "${_pb_lifted}"
+    COMMAND ${CMAKE_COMMAND} -E env "PYTHONUTF8=1" py -3 "${XC1DE_ROOT}/xc1de/tests/extract_lifted_fn.py" "${_pb_lifted}" f_7100019e20 lifted_blend_ref
+    DEPENDS "${XC1DE_ROOT}/xc1de/tests/extract_lifted_fn.py" VERBATIM)
+set_source_files_properties("${_pb_lifted}" PROPERTIES COMPILE_OPTIONS "/clang:-O1;/clang:-mfma;/clang:-ffp-contract=off;-w")
+add_executable(xc1de_pose_blend_equiv_test EXCLUDE_FROM_ALL "${XC1DE_ROOT}/xc1de/tests/pose_blend_equiv_test.cpp" "${_pb_lifted}")
+target_include_directories(xc1de_pose_blend_equiv_test PRIVATE "${XC1DE_ROOT}/xc1de/src" "${NXRT_RECOMP_INCLUDE}")
+add_test(NAME xc1de_pose_blend_equiv COMMAND xc1de_pose_blend_equiv_test)
 
 # No-game test of the pad the button icons follow and the per-pad face mapping (features/pad_select.h, header-only):
 #   cmake --build <build> --target xc1de_pad_select_test && ctest --test-dir <build> -R xc1de_pad_select
