@@ -768,6 +768,7 @@ bool gpu_wr_done(const Mirror& m, uint64_t first, uint64_t last) {   // no page 
 //    graphics storage write left only in the copy (CopyOnly), on a page that is (2) or is not (3) part of a live vertex buffer;
 //  4 first-use copy over GPU-only bytes: a page's first use (again) copies the pool's bytes over such bytes.
 uint32_t presents_now();
+bool bits_any(const std::atomic<uint64_t>* bm, uint64_t first, uint64_t last);
 bool vb_clobber_trace_on() {
     static const bool on = config_get_bool("nvn", "trace_vb_clobber", false);
     return on;
@@ -2072,7 +2073,8 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
     if (cpu_snapshot_on() && g_cur_frame && size <= kSnapMax) {   // the CPU's bytes now, not when the GPU gets to the draw
         // Issue 0073: never a snapshot (made now or cached earlier in this submission) over pages a GPU write not yet complete wrote:
         // the host bytes do not hold that write; the pool is read in GPU order (nvn_snap_rules.h).
-        if (!gpu_wr_done(*m, first, last)) {
+        // Pages newer in the copy (a compute result held there, gpu_new) are not in the host bytes either.
+        if (!gpu_wr_done(*m, first, last) || bits_any(m->gpu_new.get(), first, last)) {
             clob_snap_hit(*m, poff, size, use, "pool");
             g_st_snap_gpuwr++;
             return out;
@@ -2324,6 +2326,19 @@ bool note_gpu_write(uint64_t gpu_address, uint64_t size, int use) {
         p += hi - lo;
     }
     return stale;
+}
+
+void note_pool_gpu_copy(uint64_t gpu_address, uint64_t size) {
+    if (g_mirrors.empty() || !size) return;
+    const PoolHit hit = pool_lookup(gpu_address);
+    if (!hit.pool || !hit.pool->gpu || !hit.pool->gpu->mirror) return;
+    PoolGpu* pg = hit.pool->gpu;
+    Mirror& m = *pg->mirror;
+    const uint64_t off = gpu_address - reinterpret_cast<uint64_t>(pg->base);
+    if (off >= pg->size) return;
+    const uint64_t first = off / kPageBytes, last = std::min<uint64_t>((off + size - 1) / kPageBytes, m.npages - 1);
+    const uint64_t ser = current_serial();
+    for (uint64_t p = first; p <= last; ++p) m.gpu_wr[static_cast<size_t>(p)] = ser;
 }
 
 void mirror_end_submit() {
@@ -2636,11 +2651,14 @@ uint64_t record_copies(VkCommandBuffer cb, const std::vector<size_t>& idx) {
     if (idx.empty()) return 0;
     copy_barrier_in(cb);
     uint64_t bytes = 0;
+    const uint64_t ser = current_serial();
     for (size_t i : idx) {
         const OutEntry& e = g_out[i];
         VkBufferCopy c = {e.moff, e.hoff, e.size};
         vkCmdCopyBuffer(cb, e.mbuf, e.hbuf, 1, &c);
         bytes += e.size;
+        if (e.m)   // issue 0073: the pool gets the result when this copy has run; CPU snapshots wait for it (resolve_read)
+            for (uint64_t p = e.first; p <= e.last && p < e.m->npages; ++p) e.m->gpu_wr[static_cast<size_t>(p)] = ser;
     }
     copy_barrier_host(cb);
     return bytes;
@@ -2884,7 +2902,7 @@ void out_end_submit(VkCommandBuffer cb, uint64_t serial) {
                 eager.push_back(i);
             }
         }
-        const uint64_t bytes = record_copies(cb, eager);
+        const uint64_t bytes = record_copies(cb, eager);   // (gpu_wr of their pages: record_copies)
         g_ob_end.fetch_add(bytes, std::memory_order_relaxed);
         for (size_t i : eager) {
             OutEntry& e = g_out[i];

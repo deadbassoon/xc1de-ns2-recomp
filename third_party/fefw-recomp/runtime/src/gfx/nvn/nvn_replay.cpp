@@ -2801,6 +2801,10 @@ void compute_out_guard(uint64_t addr, uint64_t size, int why) {
     if (!size || !out_overlaps(addr, size)) return;
     end_pass();
     if (out_flush(F->cmd(), addr, size, why)) {
+        if (!mirror_capture_on()) {      // issue 0073: bindings made before the copy-back may name a CPU snapshot of the old bytes
+            g_dirty |= kVb | kDesc;
+            g_vb_dirty_mask = 0xFFFF;
+        }
         ++g_sh_flushes;
         gstamp("compute out");
     }
@@ -3127,6 +3131,7 @@ void shadows_after_dispatch() {
         if (!any) { memory_barrier(F->cmd()); any = true; }
         VkBufferCopy c = {0, u.host.offset, u.size};
         vkCmdCopyBuffer(F->cmd(), u.buf, u.host.buffer, 1, &c);
+        note_pool_gpu_copy(u.addr, u.size);   // issue 0073: no CPU snapshot of these pages until this copy has run
         g_sh_bytes_out += u.size;
         if (u.mirror.buf) {
             VkBufferCopy mc = {0, u.mirror.offset, u.size};
@@ -3135,6 +3140,12 @@ void shadows_after_dispatch() {
         }
     }
     if (any) gstamp("shadow out");
+    for (const ShadowUse& u : g_shadow_uses)
+        if (u.writes && !mirror_capture_on()) {   // issue 0073: graphics bindings made before the dispatch may name a CPU snapshot of the old bytes
+            g_dirty |= kVb | kDesc;
+            g_vb_dirty_mask = 0xFFFF;
+            break;
+        }
     g_shadow_uses.clear();
     g_shadowing = false;
     static uint64_t last_sweep = 0;
