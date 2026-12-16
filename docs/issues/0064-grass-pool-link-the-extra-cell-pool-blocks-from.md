@@ -482,3 +482,15 @@ Debug mode on, `[xc1de] grass_distance = 4`, `grass_dense_max = 2.5`, `[memory] 
      **Direction: evidence + a cheap tripwire, no new mechanism:** count the distinct W's alive in `stream_check` (W's are already
      tracked once each); log the high-water once per area change (I line) and one W line if it ever exceeds `kPool`. Record the
      observed maximum from the runs under Evidence (the arena comment says at most 2 X alive; runs saw 1).
+- 2026-12-15 (xc1de-feature, review round 6 + run leg, branch @ 2f7e390 + this commit): (1) `pool_grass.tt` header and Verify steps use
+  `grass_extra_mb = 96`. (2) `stream_check` counts the distinct W's drawn (`g_w_seen`; an upper bound of those alive): an I line per new W
+  ("N distinct so far, high-water M, the heap covers 4"), a W line if N > kPool. Runs (all with the branch DLL, `-Wait`):
+  - pool_grass.tt x2.5, test exe, `-DebugMode`, settings memory.grass_extra_mb=96, xc1de.fps=120, xc1de.grass_distance=4,
+    xc1de.grass_probe=1, xc1de.grass_dense_max=2.5 (490 s): `F:\Games\XB\work\sandbox\grass-pool-hooks\runs\20261215-182128` PASS, 0 errors,
+    `grass_pool_check.py` PASS (reserved 90 MiB, GPU heap 114 -> 190 MiB; set appended by every X constructed, set free after every
+    teardown across 3 area changes; probe lines 103; radius 125; pool never empty (least free 7644 KiB of 10752); stream max 1968 KiB of
+    12288; hitch mean 111 fps, 1% low 78.5). **W high-water = 1** (one distinct W, the heap covers 4); X alive at once: 1.
+  - test exe, grass_extra_mb=0, grass_dense_max=2.5, 90 s: `...\runs\20261215-183056` PASS, 0 errors (grass_dense_max is a debug key: the
+    first run without `-DebugMode` is the plain default); with `-DebugMode`: `...\runs\20261215-183416` PASS, line "grass_extra_mb = 0:
+    nothing reserved, ... holds the dense grass ring at 1.5x (it needs 90 MiB ...)", no reservation, ring none.
+  - no-site smoke, install's exe, defaults, 60 s: `...\runs\20261215-183233` PASS, 0 errors, no pool lines, 116 fps.
