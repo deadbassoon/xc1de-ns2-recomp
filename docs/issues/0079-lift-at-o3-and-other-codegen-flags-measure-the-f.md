@@ -2,11 +2,11 @@
 id: 0079
 title: Lift at -O3 (and other codegen flags): measure the frame builder and workers against -O2 (0014 item 2)
 type: chore
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@75edcb6
-branch:
+branch: feature/lift-o3
 plan:
 reports: []
 soak:
@@ -67,3 +67,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-16 02:26: new
 - 2026-12-16 02:26: status new -> triaged
+- 2026-12-16 02:26: status triaged -> in-progress; branch  -> feature/lift-o3
