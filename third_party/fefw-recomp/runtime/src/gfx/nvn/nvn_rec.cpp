@@ -107,10 +107,13 @@ public:
     void publish() {
         if (!since_pub_) return;
         wr_->pub.store(wr_->used, std::memory_order_release);
-        published_.store(queued_, std::memory_order_release);
+        published_.store(queued_, std::memory_order_seq_cst);
         since_pub_ = 0;
         ++st_publishes_;
         if (!active_.load(std::memory_order_relaxed)) activate(true);
+        // The consumer sleeps on published_ between submissions (issue 0083): either it sees this store in its re-check before it
+        // blocks, or this load sees its flag and wakes it (both seq_cst). A notify before it blocks is not lost: the wait compares first.
+        if (sleeping_.load(std::memory_order_seq_cst)) published_.notify_one();
     }
     // Publishes, then waits until the back end has played everything. Counts one sync. A record that threw while it played (the back
     // end skips the rest up to here) throws on the front, where the submission's catch drops it (`rethrow`), or is logged (end / drop).
@@ -181,10 +184,8 @@ private:
     }
 
 public:
-    void activate(bool on) {
-        active_.store(on ? 1u : 0u, std::memory_order_release);
-        if (on) active_.notify_one();
-    }
+    // On: the consumer spins (then yields) when it has caught up; off (between submissions): it sleeps until the next publish.
+    void activate(bool on) { active_.store(on ? 1u : 0u, std::memory_order_release); }
     RecStats stats() const {
         RecStats s;
         s.syncs = st_syncs_;
@@ -243,7 +244,12 @@ private:
             const uint64_t pub = published_.load(std::memory_order_acquire);
             if (played == pub) {
                 if (!active_.load(std::memory_order_acquire)) {
-                    active_.wait(0u, std::memory_order_acquire);   // between submissions: sleep until the next one starts
+                    // Between submissions: sleep until the next publish. It used to sleep on active_ (0 -> 1 at the next submission), which
+                    // could miss a whole submission (1 then 0 again) between its check and its wait, and end_async now deactivates with
+                    // records still unplayed: sleeping on published_ itself loses neither.
+                    sleeping_.store(true, std::memory_order_seq_cst);
+                    if (published_.load(std::memory_order_seq_cst) == pub) published_.wait(pub, std::memory_order_acquire);
+                    sleeping_.store(false, std::memory_order_relaxed);
                     idle_n = 0;
                 } else if (idle_n++ < spin) {
                     _mm_pause();
@@ -313,6 +319,7 @@ private:
     std::atomic<uint64_t> busy_cyc_{0};
     alignas(64) std::atomic<uint64_t> submit_mark_{0};   // queued_ after the last end_async player
     std::atomic<uint32_t> active_{0};
+    std::atomic<bool> sleeping_{false};      // the consumer is about to block on published_ (or does)
     std::atomic<uint64_t> discard_to_{0};     // records in [discard_from_, discard_to_) are skipped (drop)
     std::atomic<uint64_t> discard_from_{0};
     bool dropped(uint64_t i) const {
