@@ -44,6 +44,7 @@ template <auto* PFn> struct Scalar {
 // Loopback with rec_hash on: the same call into nvn_rec_hash's front target (no driver call). Only for functions it shims.
 bool front_hashable(const void* fn);
 VkCommandBuffer front_cb();
+void note_template(const VkDescriptorBufferInfo* p, uint32_t n);   // rechash::note_template_buffers
 }  // namespace rec_detail
 
 class Rec {
@@ -135,7 +136,14 @@ public:
         if (!loop_) vkCmdPushDescriptorSetKHR(cb_, bp, l, set, n, w); else enc_push_set(bp, l, set, n, w);
     }
     // The template's data is an array of n VkDescriptorBufferInfo (the only template the replay builds: nvn_pipeline.cpp).
-    void push_descriptor_set_with_template(VkDescriptorUpdateTemplate t, VkPipelineLayout l, uint32_t set, const VkDescriptorBufferInfo* bufs, uint32_t n);
+    void push_descriptor_set_with_template(VkDescriptorUpdateTemplate t, VkPipelineLayout l, uint32_t set, const VkDescriptorBufferInfo* bufs, uint32_t n) {
+        if (!loop_) {
+            if (note_) rec_detail::note_template(bufs, n);   // [nvn] rec_hash on: what the template's data is
+            vkCmdPushDescriptorSetWithTemplateKHR(cb_, t, l, set, bufs);
+        } else {
+            enc_tmpl(t, l, set, bufs, n);
+        }
+    }
     void push_constants(VkPipelineLayout l, VkShaderStageFlags st, uint32_t o, uint32_t sz, const void* d) {
         if (!loop_) vkCmdPushConstants(cb_, l, st, o, sz, d); else enc_push_constants(l, st, o, sz, d);
     }
@@ -182,6 +190,7 @@ private:
     void enc_vb(uint32_t f, uint32_t n, const VkBuffer* b, const VkDeviceSize* o, const VkDeviceSize* sz, const VkDeviceSize* st, int kind);
     void enc_bind_sets(VkPipelineBindPoint bp, VkPipelineLayout l, uint32_t first, uint32_t n, const VkDescriptorSet* s, uint32_t dn, const uint32_t* d);
     void enc_push_set(VkPipelineBindPoint bp, VkPipelineLayout l, uint32_t set, uint32_t n, const VkWriteDescriptorSet* w);
+    void enc_tmpl(VkDescriptorUpdateTemplate t, VkPipelineLayout l, uint32_t set, const VkDescriptorBufferInfo* bufs, uint32_t n);
     void enc_push_constants(VkPipelineLayout l, VkShaderStageFlags st, uint32_t o, uint32_t sz, const void* d);
     void enc_begin_rendering(const VkRenderingInfo* ri);
     void enc_barrier2(const VkDependencyInfo* di);
@@ -193,6 +202,7 @@ private:
 
     VkCommandBuffer cb_ = VK_NULL_HANDLE;
     bool loop_ = false;
+    bool note_ = false;      // inline and rec_hash on: note the template data of each push
     bool hash_ = false;      // loopback and rec_hash on: hash each record at this API
     // Loopback buffer: chunks of kChunkWords words (an oversized record has its own, larger chunk); chunk_ = index of the one being
     // written. Chunks stay allocated across submissions.

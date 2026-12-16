@@ -31,6 +31,7 @@ bool rec_loopback() {
 namespace rec_detail {
 bool front_hashable(const void* fn) { return rechash::on() && rechash::is_shim(fn); }
 VkCommandBuffer front_cb() { return rechash::front_cb(); }
+void note_template(const VkDescriptorBufferInfo* p, uint32_t n) { rechash::note_template_buffers(p, n); }
 }  // namespace rec_detail
 
 namespace {
@@ -59,6 +60,7 @@ void Rec::reset(VkCommandBuffer cb, bool loopback) {
     cb_ = cb;
     loop_ = loopback;
     hash_ = loopback && rechash::on();
+    note_ = !loopback && rechash::on();
     for (size_t i = 0; i <= chunk_ && i < chunks_.size(); ++i) chunks_[i].used = 0;
     chunk_ = 0;
     pending_ = 0;
@@ -318,12 +320,7 @@ void Rec::enc_push_set(VkPipelineBindPoint bp, VkPipelineLayout l, uint32_t set,
     }
 }
 
-void Rec::push_descriptor_set_with_template(VkDescriptorUpdateTemplate t, VkPipelineLayout l, uint32_t set, const VkDescriptorBufferInfo* bufs, uint32_t n) {
-    if (!loop_) {
-        rechash::note_template_buffers(bufs, n);   // [nvn] rec_hash: what the template's data is (no-op when off)
-        vkCmdPushDescriptorSetWithTemplateKHR(cb_, t, l, set, bufs);
-        return;
-    }
+void Rec::enc_tmpl(VkDescriptorUpdateTemplate t, VkPipelineLayout l, uint32_t set, const VkDescriptorBufferInfo* bufs, uint32_t n) {
     if (hash_ && rec_detail::front_hashable(reinterpret_cast<const void*>(vkCmdPushDescriptorSetWithTemplateKHR))) {
         rechash::note_template_buffers(bufs, n);
         vkCmdPushDescriptorSetWithTemplateKHR(rec_detail::front_cb(), t, l, set, bufs);

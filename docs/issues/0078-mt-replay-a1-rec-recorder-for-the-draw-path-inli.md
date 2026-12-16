@@ -179,3 +179,11 @@ golden compare), with both run results; or why it cannot be automated + its entr
   (candidates: make `push_descriptor_set_with_template` inline when rec_hash is off; `cmd()` sync check). Then remove the base worktree
   (`git -C <it> status`, then `git worktree remove`).
 
+- 2026-12-16 04:40 (leg 2): removed the inline overhead: `push_descriptor_set_with_template` is header-inline in `Rec` (loopback encoder moved
+  to `enc_tmpl`), and the rec_hash `note_template_buffers` call is guarded by a member flag set in `reset()` (was an out-of-line call
+  per push in every mode). Code `src` commit 0581536+edit. A B A B `perf_rotate` (`xc1de.fps=120,nvn.replay_stats=600`, film-0027, no compiler
+  running at each start, OBS attached), replay us/draw over the 4 rstats windows: A1 `runs/20261216-041011` 2.131, base dev@224a9e5
+  `-041526` 2.139, A1 `-041849` 2.139, base `-042534` 2.072; **A1 mean 2.135 vs base 2.106 = +0.029 us/draw (pairs -0.008 / +0.067): inside
+  +-0.05** (was +0.055; run-to-run noise ~0.04). Unit test `gfx_nvn_rec` 6/6 (full suite 169/170: `gfx_pacing` failed under load, passes
+  alone 3/0/2 skipped). Loopback + rec_hash 600 `perf_rotate` run `-043303` (`xc1de.fps=120, nvn.replay_backend=loopback, nvn.rec_hash=600`,
+  `-DebugMode`): PASS, totals 19238 submissions / 0 mismatches / 0 unsynced. check.ps1 ok.
