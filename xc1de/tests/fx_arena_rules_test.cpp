@@ -112,12 +112,13 @@ void pool_reserve_all_or_nothing() {   // rule 7: every set from one reservation
     CHECK(!dense_ok(true, true, b));
     PoolBook r = reserved();
     for (unsigned i = 0; i < kPoolSets; ++i) CHECK(r.sets[i].base == kBase + i * kSetBytes && !r.sets[i].holder);
-    const Reserve need{kPoolSets * kSetBytes, 40ull << 20};
+    const Reserve need{kPoolSets * kSetBytes, 22ull << 20};
     constexpr uint64_t kLeft = 4000ull << 20, kHead = 1ull << 30;
     CHECK(!reserve_fits(0, need, kLeft, kHead));   // the default: console budgets
     CHECK(!reserve_fits(-1, need, kLeft, kHead));
     CHECK(!reserve_fits(static_cast<int64_t>(need.total() >> 20) - 1, need, kLeft, kHead));   // short of the whole need
     CHECK(reserve_fits(static_cast<int64_t>(need.total() >> 20), need, kLeft, kHead));
+    CHECK(need.total() == 36ull << 20 && !reserve_fits(35, need, kLeft, kHead) && reserve_fits(36, need, kLeft, kHead));   // the real need: 2 x 7 + 22
     CHECK(reserve_fits(64, need, kLeft, kHead));
     CHECK(!reserve_fits(64, need, need.sets + kHead - 1, kHead));   // the kernel region would keep less than the arena's headroom
 }
@@ -227,12 +228,6 @@ void pool_x_before_reservation() {   // review round 5: an X built before the re
     CHECK(dense_ok(true, true, b));
 }
 
-void w_budget() {   // review round 7: the heap covers kPool streams, the next one is over budget
-    CHECK(!w_over_budget(0));
-    CHECK(!w_over_budget(kPool));
-    CHECK(w_over_budget(kPool + 1));
-}
-
 }  // namespace
 
 int main() {
@@ -253,7 +248,6 @@ int main() {
     pool_not_fresh();
     pool_constructed_again();
     pool_x_before_reservation();
-    w_budget();
     std::printf("%s (%d check(s) failed)\n", g_failed ? "FAIL" : "OK", g_failed);
     return g_failed ? 1 : 0;
 }

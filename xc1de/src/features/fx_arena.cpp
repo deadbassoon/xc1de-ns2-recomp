@@ -79,7 +79,7 @@
 //        main+0x76f270..0x76f2ac, so the pool follows the heap's size), 0x7200000 bytes (114 MiB), the immediate at main+0x75f358 that fn
 //        0x75f2d0 passes to the heaps' creator fn 0x75b2a0 as u32 [x0+8] (the parent heap is the sum of the config, so it follows).
 //        W's 18 MiB more come from there: the entry hook on fn 0x75b2a0 (site 710075b2a0, one direct caller main+0x75f374) makes
-//        that heap kHeapExtra larger (every W's larger stream, rules::kPool of them, and a margin), so the game keeps all of its
+//        that heap kHeapExtra larger (the one W's larger stream, kMaxStreams, and a margin), so the game keeps all of its
 //        own headroom; only then is kStreamSize written for W. W itself is not touched: its storage stays the game's, mapped for the
 //        GPU by the game (fn 0x770bd0).
 //     The hook reserves the sets first (the kernel region was checked at install): if they cannot be had, the heap and the stream
@@ -364,10 +364,14 @@ void publish_dense() {
 constexpr uint64_t kSetBytes = static_cast<uint64_t>(kPoolBlocks) * kPoolNode;   // a page multiple
 constexpr uint64_t kSetHeadroom = 1ull << 30;   // the kernel region (4 GiB) keeps this much after the sets: the arena's blocks may still grow
 // Rule 7: the GPU heap grows by the larger stream of every W that can be alive at once and a margin. The stream size word is global:
-// each W made after it is written is kStreamSize, also a renderer's without a block set, and the arena plans for up to rules::kPool
-// of them (review round 5). Fn 0x75b2a0 sums its config struct (the +8 word included, read in the lift: f_710075b2a0, c_001d.cpp)
+// each W made after it is written is kStreamSize. At most one W exists in the process (issue 0064 Evidence 8, read in main_ns2.bin:
+// W <- the object at ctx+8 (fn 0x6dd980) <- ctx <- renderer <- the job 0x653d50, which makes the renderer only if [O+0x38] == 0, run
+// for the one graphics object O, whose init H (0x39350) is called only from 0x7d20 for the app registry's entry at 0xbf0010), so
+// kMaxStreams = 1. stream_check still counts the distinct W's drawn as a tripwire for what is not proven (a second creator call
+// is handled in heap_hook). Fn 0x75b2a0 sums its config struct (the +8 word included, read in the lift: f_710075b2a0, c_001d.cpp)
 // after this hook's write, so the parent heap G0 grows with the child and no sibling is squeezed; R_b has ~217 MiB free (0066).
-constexpr uint64_t kHeapExtra = rules::kPool * static_cast<uint64_t>(kStreamSize - kGameStreamSize) + (4ull << 20);
+constexpr unsigned kMaxStreams = 1;
+constexpr uint64_t kHeapExtra = kMaxStreams * static_cast<uint64_t>(kStreamSize - kGameStreamSize) + (4ull << 20);
 constexpr rules::Reserve kNeed{rules::kPoolSets * kSetBytes, kHeapExtra};
 static_assert(kGameGpuHeap + kHeapExtra < (1ull << 32), "the heap's size is a u32");
 
@@ -521,13 +525,13 @@ void stream_check(uint64_t w) {
     g_stream_seen.store(w, std::memory_order_relaxed);   // only a mapped W is recorded: an unmapped first sight is looked at again
     const uint32_t room = rd<uint32_t>(w + 4);
     std::lock_guard<std::mutex> g(g_mu);
-    // Tripwire (review round 6): the heap covers rules::kPool streams of kStreamSize; count the distinct W's drawn (an upper bound of
-    // those alive: a W's death is not seen, so it only grows: a diagnostic, it changes no state). One I line per new W, a W line past kPool.
+    // Tripwire (review round 6): the heap covers kMaxStreams streams of kStreamSize; count the distinct W's drawn (an upper bound of
+    // those alive: a W's death is not seen, so it only grows: a diagnostic, it changes no state). One I line per new W, a W line past kMaxStreams.
     if (g_w_seen.insert(w).second) {
         const size_t n = g_w_seen.size();
         if (n > g_w_high) g_w_high = n;
-        pool_line(rules::w_over_budget(n), "grass pool: instance stream 0x%llx drawn for the first time (%zu distinct so far, high-water %zu, the heap covers %u)%s",
-                  static_cast<unsigned long long>(w), n, g_w_high, rules::kPool, rules::w_over_budget(n) ? ": MORE than the heap was sized for (diagnostic only)" : "");
+        pool_line(n > kMaxStreams, "grass pool: instance stream 0x%llx drawn for the first time (%zu distinct so far, high-water %zu, the heap covers %u)%s",
+                  static_cast<unsigned long long>(w), n, g_w_high, kMaxStreams, n > kMaxStreams ? ": MORE than the heap was sized for (diagnostic only)" : "");
     }
     if (room >= kStreamSize / 2) return;
     if (!g_stream_bad)

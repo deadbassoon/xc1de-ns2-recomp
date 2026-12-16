@@ -139,7 +139,7 @@ Done (xc1de/src/features/fx_arena.cpp rules 6-8, fx_arena_rules.h `PoolBook` / `
 re-brief from 080dc7a, commit dd3ada8):
 - **Setting `[memory] grass_extra_mb`** (keys.tsv / key-docs.tsv; a setting, not a debug key). Default 0: nothing reserved, no hook
   registered, no log line (a default install is dev's; with `grass_dense_max` > 1.5 one I line says the ring stays at 1.5x and why).
-  Above 0 it is a budget: the dense ring needs 54 MiB (`kNeed`: 2 block sets x 7 MiB + the GPU heap 40 MiB larger); a smaller value,
+  Above 0 it is a budget: the dense ring needs 36 MiB (`kNeed`, round 9: 2 block sets x 7 MiB + the GPU heap 22 MiB larger: kMaxStreams = 1 W x 18 MiB + 4 MiB; was 54 / 40); a smaller value,
   a kernel region that would keep < 1 GiB after the sets, a code word not as expected or a function not lifted: nothing reserved, one
   W line. Replaces the branch's `[xc1de] grass_pool` key (removed).
 - **Reserved all at once as the game makes its heaps** (`heap_hook`, entry hook site `710075b2a0` on the heaps' creator fn 0x75b2a0,
@@ -313,7 +313,7 @@ Open questions, answered in the main session (2026-12-15):
 ## Verify steps
 Needs a re-lift with the new sites (`xc1de/sites/sites-main.txt`: 710075b2a0, 71006d8920, 71006d9470; with 0060's 71006aa520).
 Debug mode on, `[xc1de] grass_distance = 4`, `grass_dense_max = 2.5`, `[memory] grass_extra_mb = 96`:
-1. Start the game: the log has `grass pool: reserved 54 MiB ... the GPU heap 114 -> 154 MiB` before the title screen.
+1. Start the game: the log has `grass pool: reserved 36 MiB ... the GPU heap 114 -> 136 MiB` before the title screen.
 2. Load Colony 9 outskirts: `X ... constructed: the block set ... appended` and `dense ring cap 2.5x`; the tall grass reaches
    visibly farther than with `grass_dense_max = 1.5`, without holes while walking and turning.
 3. Title screen and load again: `torn down ... free again`, then `constructed` again; no `kept out for good`, no crash.
@@ -576,3 +576,10 @@ Debug mode on, `[xc1de] grass_distance = 4`, `grass_dense_max = 2.5`, `[memory] 
   1 x 18 MiB + margin, with Evidence 8's addresses in its comment; keep the W-count I/W lines as the tripwire for the unproven bits
   (a)-(c). Regression check: one pool_grass.tt run with the new size: "W high-water 1", no W line past the budget, `grass_pool_check.py`
   PASS, the GPU heap line 114 MiB + the new extra.
+- 2026-12-15 (xc1de-feature, review round 9, no game runs): `kHeapExtra` = `kMaxStreams` (1, own constant, comment cites Evidence 8: app registry
+  0xbf0010, H init 0x39350 only from 0x7d20, job 0x653d50 guarded by [O+0x38], W from 0x6dd980) x 18 MiB + 4 MiB = 22 MiB. The setting's
+  need is 36 MiB (14 MiB sets + 22 MiB heap): key-docs/keys.tsv updated, GPU heap 114 -> 136 MiB, Fix/Verify say 36 (the 96 in
+  pool_grass.tt and Verify stays: >= the need). The W-count diagnostic's threshold is `kMaxStreams` (I line / W line text); the
+  `rules::w_over_budget` helper and its unit test are removed (the constant is not in the rules header); `pool_reserve_all_or_nothing`
+  now checks the real need (36 fits, 35 does not). Build ok, unit OK, check.ps1 below. No runs; the post-meeting smoke and pool_grass.tt run
+  (expect `reserved 36 MiB ... 114 -> 136 MiB`) are pending.
