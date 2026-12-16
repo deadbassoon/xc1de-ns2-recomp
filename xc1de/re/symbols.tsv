@@ -9,7 +9,7 @@
 # the names sidecar (ours win over a dynsym name at the same address).
 0x71000076f0	main	fn	sdk::MallocStub	malloc stub	0066
 0x7100007760	main	fn	sdk::FreeStub	free stub	0066
-0x7100019b80	main	fn	anim::Blender::BlendSlots	update-list class vtable 0xb82628 slot 3 (+24), run by worker pass C (0x9b4400, 63 % of it, 0077); blends pose slot w3 (A) and w2 (B) into output pose w1 at t = (1/30 - s0) * 30 through the pose blend 0x19e20 (docs/re/animation.md)	0075, 0077
+0x7100019b80	main	fn	anim::Blender::BlendSlots	update-list class vtable 0xb82628 slot 3 (+24), run by worker pass C (0x9b4400, 63 % of it, 0077); blends pose slot w3 (A) and w2 (B) into output pose w1 at t = (1/30 - s0) * 30 through the pose blend 0x19e20 (docs/re/animation.md)	0075,0077
 0x7100019c80	main	fn	anim::Pose::CopyTo	pose vtable slot 0: copies bone records and local transforms into x1	0075
 0x7100019e20	main	fn	anim::Pose::Blend	pose vtable slot 1: per bone lerp/slerp of A and B local TRS x3, writes blended, B and A matrices	0075
 0x7100047be0	main	fn	app::MakeComponentH	component 0 (H) factory	0064
