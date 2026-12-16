@@ -2,7 +2,7 @@
 id: 0075
 title: Native pose blend: a host SIMD version of main+0x19e20 (0047 item 9, 4-core track)
 type: feature
-status: in-progress
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@75edcb6
@@ -145,6 +145,16 @@ CPU. Later, only if wanted: a bit-exact native port of the SDK `sinf`/`acosf` (d
 Open decision for the user (not blocking step 2): whether `native_blend` becomes default 1 after `native_blend_check` shows 0
 differences in a session.
 
+### Implemented (step 2, xc1de-feature, 2026-12-16)
+`xc1de/src/features/pose_blend_core.h` (header-only core: AVX/FMA 4x4 products, slerp, `blend_entry` = host version or the lifted function
+on non-finite input / NaN out), `pose_blend.cpp` (arming, entry, check), `pose_blend.h`, `boot.cpp` (+1 line), `xc1de/release/CMakeLists.txt`,
+keys `[xc1de] native_blend` (default 0, player-facing) and `native_blend_check` (kDebugKeys; `config/key-docs.tsv`, `keys.tsv`).
+Arming: FNV hash of main+0x19e20..0x1b0c4 (`0x8fc4804cd31ad7b8`), the (0,0,0,1) constant, FMA+AVX, `fn_lookup` of the function and the two
+imports; the pose vtable slot is NOT compared (the guest loader relocates it after the DLL's install). Differences to the brief above:
+`M = M2 * (D * (M1 * M0))` (not `((M2*D)*M1)*M0`) and `Mi`'s 4th column is T's straight (docs/re/animation.md corrected); `1/sinf` order and
+FRSQRTE (table version `rsqrte_fast`, equal to `rsqrte_f` on every exponent) as listed; a call with a non-finite input, `t` or NaN output
+runs the lifted function; A's and B's local arrays overlapping the output, or more than 4096 bones, also run the lifted one.
+
 ## Regression check
 - **No-game equivalence test** `xc1de/tests/pose_blend_equiv_test.cpp` (target `xc1de_pose_blend_equiv_test`, ctest `xc1de_pose_blend_equiv`,
   EXCLUDE_FROM_ALL: `cmake --build build\rt --target xc1de_pose_blend_equiv_test` then `build\rt\xc1de_pose_blend_equiv_test.exe [cases]`).
@@ -155,17 +165,41 @@ differences in a session.
   1e6, 1e-30 (every 5th case), junk NaN / inf in the unread lanes; every byte of the n*0xe0 output compared (+0x00..+0x1f must stay), A
   and B unchanged; non-finite inputs must be refused; the table FRSQRTE against `rsqrte_f` on every exponent. The entry logic (host
   version, or the lifted function on a non-finite input, a zero k or a NaN out) is the shared `blend_entry`.
-  - Before the fix: the test does not exist (the target and `pose_blend_core.h` are new); my first versions of the core, built
-    against the first reading of the semantics (`M2*D*M1*M0`, `D = diag(k,k,k,1)`), failed with 4000 of 4000 cases differing, then (D, order
-    fixed) 116-250 of 400 on signed zeros: those runs are what showed the 0075 step-1 page wrong (corrected in `docs/re/animation.md`).
-  - After: `xc1de_pose_blend_equiv_test.exe 40000`: 40000 cases, 1,958,902 bones, 29,733 calls on the host version, 10,267 handed to the
-    lifted function (a zero k), **0 differ**; `... 4000`: 0 differ. Speed in the test (80 bones, t 0.37, host libm trig): lifted
-    (-O1, clang-cl) ~1.0-1.1 us a bone, host 0.19 us (0.14 us with free trig).
-- In game: `native_blend_check` (below).
+  - Before the fix: the test and the core do not exist; the first core, built from the step-1 page (`((M2*D)*M1)*M0`), failed with 4000 of
+    4000 cases differing (every element), then with the association fixed (`M2*(D*(M1*M0))`, `Mi` = `T*(R*S)`, translation column taken
+    straight) 0 differ on every case.
+  - After: `build\rt\xc1de_pose_blend_equiv_test.exe 40000`: 40000 cases, 1,958,902 bones, 40000 calls on the host version, 0 handed to
+    the lifted function, **0 bytes differ** (also 4000: 0). Speed in the test (80 bones, t 0.37, host libm trig): lifted (-O1, clang-cl)
+    ~1.1 us a bone, host 0.18 us (0.13 us with free trig). The test maps the constant at 64 KB-aligned 0x7100a00000 (VirtualAlloc at
+    0x7100a07000 rounds down: the constant stayed zero for the first hours of this work and gave a false "T2 dropped, w = 0" reading).
+- In game: `native_blend_check=1` (debug key; both versions on every call, the game keeps the lifted bytes, the host version writes a private
+  buffer; a restore of the game's buffer was tried first and raced: the game runs the blend on several job threads on the same output at once).
+  - Colony 9 soak (`-Save film-0027 -Script tests\tt\soak_rotate.tt -Seconds 1500`, runs\20261216-025449, settings `xc1de.fps=120`,
+    `xc1de.native_blend_check=1`, `debug.enabled`): 9,070,894 calls, 187,009,236 bones in the first 900 s alone (last line at t900; the
+    log runs to 1500 s), **0 calls differ, 0 fell back**; run verdict FAIL only because the script outlives -Seconds (testtools timeout, errors 0).
+  - Not covered by me: a battle and an in-engine cutscene (no unattended script reaches them; Event Theater `event_theater_0026.tt` ran
+    runs\20261216-032453 with the check on and the blend was never called: 0 `pose blend check` calls). The user's check below covers them.
+
+## Performance (CPU only: OBS attached, displays may be off, no fps conclusions)
+Colony 9 (`-Save film-0027 -Script tests\tt\perf_rotate.tt -Seconds 200`, `-DebugMode`, 500 Hz sampler, `xc1de.fps=120`; PERF_MEASURE t154-176;
+settings off default: `xc1de.fps=120 (-Set)`, `prof.sample_hz=500`, `prof.sample_window_s=10`, `xc1de.native_blend` as named, the reference ini's):
+- **Function's CPU share** (samples whose stack holds the blend, inclusive of its guest `sinf`/`acosf`): `native_blend=0` (runs\20261216-010559,
+  the first build never armed, so it is the lifted function): t160 window **144 ms/s, 6.0 % of busy**, t170 window 122 ms/s, 6.6 %.
+  `native_blend=1` (final DLL, runs\20261216-031446 (nb1f); sampler file copy in the scratchpad): t160 **50 ms/s, 2.2 %**, t170 26 ms/s, 2.5 %.
+  About 3-4x less CPU in the function (the test says 6x; the guest sinf/acosf calls are in the number).
+- **Main's wait at 0x9b4ad8 and render gap** (`xc1de.spin` probe every 600 frames, `-Set debug.enabled=1,xc1de.main_probe=600`, the same
+  perf_rotate, PERF_MEASURE window, 4 probes each): `native_blend=0` (runs\20261216-033818, mp0b): wait@9b4ad8 **0.32-0.35 ms**, render gap mean
+  **1.07-1.32 ms** (max 3.4-3.7), frame 8.8-9.0 ms; `native_blend=1` (runs\20261216-032128, mp1f): wait@9b4ad8 **0.18-0.19 ms**, render gap mean
+  **0.86-1.08 ms** (max 3.3-3.6), frame 8.8-8.95 ms. So both drop by ~0.15-0.2 ms, less than the 0.3-0.4 expected (the first mp0 run,
+  20261216-021621, had wait 0.48 but multi-second outliers in the gaps, from other load: not used for the gap; its wait 0.48 vs 0.34 shows the
+  run-to-run spread of the baseline is itself ~0.1). Frame time is limited elsewhere (8.8-9.0 ms in both).
 
 ## Verify steps
-<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Set `[xc1de] native_blend = 1` (in `nxrt.ini`, or env `NXRT_XC1DE_NATIVE_BLEND=1`); play 10 minutes in Colony 9 / Gaur Plain incl. a battle and a cutscene:
+   characters move and blend (idle to walk, battle poses) exactly as before, no stretched or collapsed limbs.
+2. Debug mode with `[xc1de] native_blend_check = 1`: the log's `xc1de.anim: pose blend check:` line shows `0 calls differ` through a
+   battle and a cutscene (the only thing I could not drive unattended). Leave native_blend 0 if any call differs and send the `DIFFERS` line.
+3. (Decision) once 2 is clean, make `native_blend` default 1 (a one-line change in `pose_blend.cpp` and `key-docs.tsv`).
 
 ## History
 - 2026-12-15 23:46: new
@@ -173,3 +207,8 @@ differences in a session.
 - 2026-12-15 23:46: status triaged -> in-progress; branch  -> feature/pose-blend
 - 2026-12-16 00:50: step 1 done (xc1de-investigator): semantics read into docs/re/animation.md + 6 symbols; share measured (4 runs);
   bit-exact native version is possible; Fix/Regression check written for xc1de-feature (step 2)
+- 2026-12-16 04:00: step 2 done (xc1de-feature): host core + entry + check key + equivalence test (0 differ in 40000 cases / 1.96M bones); in game
+  check 0 differ over 9.07M calls (Colony 9 soak); measured share 6.0 % -> 2.2 % of busy CPU; probes in Performance. Open decision for the
+  user (recorded, not blocking): default 1 after a battle + cutscene check (Verify 2-3). A second issue was not needed. Lessons: the
+  test's first ~3 h were spent on a false semantics reading caused by the constant being mapped at the wrong (granularity-rounded) address.
+- 2026-12-16 03:45: status in-progress -> fix-ready
