@@ -142,3 +142,10 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-16 01:49: new
 - 2026-12-16 01:50: status new -> triaged
 - 2026-12-16 01:50: status triaged -> in-progress; branch  -> feature/rec-inline
+- 2026-12-16 03:10: **Resume here** (if this leg stops): code, unit test, loopback equality (perf_rotate, 0073 cutscene) and validation are done
+  and committed (Regression check 1-3). Left: guard 4, inline vs dev on `perf_rotate` (`xc1de.fps=120, nvn.replay_stats=600, nvn.rec_hash=600`,
+  `-DebugMode`, one run each, quiet machine): dev = detached worktree `.claude/worktrees/rec-inline-base` at dev@224a9e5, DLL in its
+  `build\rt` (run with `-Build <that>\build\rt -Topic rec-inline`); compare `vk calls/frame` (rec_hash 10 s lines inside PERF_MEASURE..PERF_END,
+  want within 0.1 %) and rstats us/draw (within +-0.05); `@shot` pair inline (`end`, `loaded`) vs loopback run 020649. Then Verify steps,
+  status fix-ready, and remove the base worktree (`git worktree remove`, after `git status` in it).
+
