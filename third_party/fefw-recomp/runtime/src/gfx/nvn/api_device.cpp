@@ -243,6 +243,8 @@ NVNseparateSamplerHandle nvnDeviceGetSeparateSamplerHandle(const NVNdevice* devi
 NVNboolean nvnDeviceIsExternalDebuggerAttached(const NVNdevice*) { return 0; }
 
 // ---- queue --------------------------------------------------------------------------------------------------------------
+namespace { void drain_pending(); }   // [nvn] submit_at_flush, below
+
 NVNboolean nvnQueueInitialize(NVNqueue* queue, const NVNqueueBuilder* builder) {
     if (!queue) return 0;
     const QueueBuilderInfo info = builder ? decode(builder) : QueueBuilderInfo{};
