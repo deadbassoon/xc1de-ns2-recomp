@@ -666,6 +666,9 @@ struct Mirror {
     std::unique_ptr<std::atomic<uint64_t>[]> gpu_new, cpu_read;
     std::vector<uint32_t> cpu_wr_at;    // present count when a CPU write to the page was last seen (0: never): dynamic data, snapshot it
     std::vector<uint64_t> gpu_wr;       // serial of the submission that last wrote the page on the GPU (0: never): CPU snapshots wait for it
+    std::vector<uint64_t> snap_ser;     // serial of the submission that served the page from a CPU snapshot (resolve_read; 0: never)
+    struct NowbPage { uint64_t ser = 0; uint16_t lo = 0, hi = 0, hash = 0; };
+    std::vector<NowbPage> nowb;         // [nvn] trace_vb_clobber only: the last graphics storage write that stays in the copy (CopyOnly), per page
     uint64_t cap_id = 0;                // [nvn] mirror_capture: unique id (a game-thread capture names its mirror by pointer and id)
     // [nvn] mirror_gfx_subpage: render-thread index of live vertex buffer ranges (bucketed by 1 MiB) so graphics-stage
     // written SSBOs that overlap a VB (e.g. XC1DE facial morph vertex buffers) write back their unaligned < 4 KiB head/tail
@@ -754,6 +757,68 @@ bool gpu_wr_done(const Mirror& m, uint64_t first, uint64_t last) {   // no page 
     for (uint64_t p = first; p <= last; ++p)
         if (m.gpu_wr[static_cast<size_t>(p)] > done) return false;
     return true;
+}
+
+// [nvn] trace_vb_clobber (debug key, issue 0073): counts and logs (first 50 per kind, then every 1024th) each time bytes the GPU wrote
+// are replaced by a copy of the pool's host bytes:
+//  0 snapshot over in-flight GPU write: resolve_read serves a CPU snapshot (block / exact, cache or MRU hit) over pages whose last GPU
+//    write has not completed (written earlier in this submission, after the snapshot was taken);
+//  1 GPU write over a served snapshot: a GPU write lands on pages this submission already served from a CPU snapshot (a binding that
+//    is not resolved again keeps the snapshot);
+//  2 / 3 capture over GPU-only bytes ([nvn] mirror_capture): a capture of CPU-written pages copies the pool's bytes over bytes a
+//    graphics storage write left only in the copy (CopyOnly), on a page that is (2) or is not (3) part of a live vertex buffer;
+//  4 first-use copy over GPU-only bytes: a page's first use (again) copies the pool's bytes over such bytes.
+uint32_t presents_now();
+bool vb_clobber_trace_on() {
+    static const bool on = config_get_bool("nvn", "trace_vb_clobber", false);
+    return on;
+}
+bool snap_track_on() { return vb_clobber_trace_on(); }
+constexpr int kClobKinds = 5;
+const char* const kClobName[kClobKinds] = {"snapshot over in-flight GPU write", "GPU write over a served snapshot",
+                                            "capture over GPU-only bytes (vertex buffer)", "capture over GPU-only bytes (other)",
+                                            "first-use copy over GPU-only bytes"};
+std::atomic<int64_t> g_clob_n[kClobKinds];
+std::atomic<int64_t> g_clob_bytes[kClobKinds];
+std::mutex g_clob_hash_mu;
+std::vector<std::string> g_clob_hashes{"?"};   // index 0: unknown; the shader hashes of CopyOnly writes (up to 4096)
+uint16_t g_clob_last_hash = 0;                // render thread: the hash of the graphics storage write mirror_gfx_write_probe saw last
+// True when the line should be logged (first 50, then every 1024th of the kind).
+bool clob_note(int kind, uint64_t bytes) {
+    g_clob_bytes[kind].fetch_add(static_cast<int64_t>(bytes), std::memory_order_relaxed);
+    const int64_t n = g_clob_n[kind].fetch_add(1, std::memory_order_relaxed) + 1;
+    return n <= 50 || (n & 1023) == 0;
+}
+const char* clob_hash(uint16_t i) {
+    std::lock_guard<std::mutex> lk(g_clob_hash_mu);
+    return i < g_clob_hashes.size() ? g_clob_hashes[i].c_str() : "?";
+}
+void clob_log() {   // every 10 s while the key is on
+    if (!vb_clobber_trace_on()) return;
+    static auto last = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last < std::chrono::seconds(10)) return;
+    last = now;
+    NXLOG_I(kTag, "trace_vb_clobber, total: [0] %lld (%lld KiB) [1] %lld (%lld KiB) [2] %lld (%lld KiB) [3] %lld (%lld KiB) [4] %lld (%lld KiB)",
+            (long long)g_clob_n[0].load(), (long long)(g_clob_bytes[0].load() >> 10), (long long)g_clob_n[1].load(), (long long)(g_clob_bytes[1].load() >> 10),
+            (long long)g_clob_n[2].load(), (long long)(g_clob_bytes[2].load() >> 10), (long long)g_clob_n[3].load(), (long long)(g_clob_bytes[3].load() >> 10),
+            (long long)g_clob_n[4].load(), (long long)(g_clob_bytes[4].load() >> 10));
+}
+// Kind 0: [first, last] of m (read at poff, size bytes, use) is served from a snapshot while a page's GPU write is in flight.
+void clob_snap_hit(const Mirror& m, uint64_t poff, uint64_t size, int use, const char* where) {
+    if (!vb_clobber_trace_on() || gpu_wr_done(m, poff / kPageBytes, (poff + size - 1) / kPageBytes)) return;
+    uint64_t wr = 0;
+    for (uint64_t p = poff / kPageBytes; p <= (poff + size - 1) / kPageBytes; ++p) wr = std::max(wr, m.gpu_wr[static_cast<size_t>(p)]);
+    if (clob_note(0, size))
+        NXLOG_I(kTag, "trace_vb_clobber [0] %s: pool %p +0x%llx %llu B use %d from the %s; page GPU write serial %llu, done %llu, recording %llu, present %u (#%lld)",
+                kClobName[0], static_cast<void*>(m.pg->base), static_cast<unsigned long long>(poff), static_cast<unsigned long long>(size), use, where,
+                static_cast<unsigned long long>(wr), static_cast<unsigned long long>(completed_serial()), static_cast<unsigned long long>(current_serial()),
+                presents_now(), (long long)g_clob_n[0].load(std::memory_order_relaxed));
+}
+void snap_mark(Mirror& m, uint64_t first, uint64_t last) {   // pages served from a snapshot in this submission
+    if (m.snap_ser.empty()) return;
+    const uint64_t ser = current_serial();
+    for (uint64_t p = first; p <= last && p < m.npages; ++p) m.snap_ser[static_cast<size_t>(p)] = ser;
 }
 
 // [nvn] mirror_hot_used (default on): a page the CPU rewrites within kHotWindow presents of its copy, kHotHits times in a row, goes hot even
@@ -932,6 +997,8 @@ Mirror* mirror_for(PoolGpu* pg, MemoryPool* mp) {
     m->hot_until.assign(static_cast<size_t>(m->npages), 0);
     m->pool_bytes = pg->size;
     m->gpu_wr.assign(static_cast<size_t>(m->npages), 0);
+    if (snap_track_on()) m->snap_ser.assign(static_cast<size_t>(m->npages), 0);
+    if (vb_clobber_trace_on()) m->nowb.assign(static_cast<size_t>(m->npages), Mirror::NowbPage{});
     m->cpu_wr_at.assign(static_cast<size_t>(m->npages), 0);
     m->gpu_new.reset(new std::atomic<uint64_t>[words]);
     m->cpu_read.reset(new std::atomic<uint64_t>[words]);
@@ -1309,6 +1376,50 @@ void cap_log() {
     for (int64_t& e : g_cap_esc) e = 0;
 }
 
+// [nvn] trace_vb_clobber: pool offsets [lo, hi) of m written by a graphics storage write that stays in the copy (CopyOnly).
+void clob_nowb(Mirror& m, uint64_t lo, uint64_t hi) {
+    const uint64_t ser = current_serial();
+    for (uint64_t p = lo / kPageBytes; p * kPageBytes < hi && p < m.npages; ++p) {
+        const uint64_t pl = std::max(lo, p * kPageBytes) - p * kPageBytes, ph = std::min(hi, (p + 1) * kPageBytes) - p * kPageBytes;
+        m.nowb[static_cast<size_t>(p)] = {ser, static_cast<uint16_t>(pl), static_cast<uint16_t>(ph), g_clob_last_hash};
+    }
+}
+bool vb_overlaps(Mirror& m, uint64_t sub_lo, uint64_t sub_hi, uint64_t ser);
+// Kinds 2 / 3: a capture copies the pool's bytes [spans] over GPU-only bytes of m.
+void clob_capture(Mirror& m, const std::vector<capord::Span>& spans) {
+    const uint64_t ser = current_serial();
+    for (const capord::Span& sp : spans) {
+        for (uint64_t p = sp.first / kPageBytes; p * kPageBytes < sp.second && p < m.npages; ++p) {
+            Mirror::NowbPage& w = m.nowb[static_cast<size_t>(p)];
+            if (!w.ser) continue;
+            const uint64_t glo = p * kPageBytes + w.lo, ghi = p * kPageBytes + w.hi;
+            const uint64_t olo = std::max(glo, sp.first), ohi = std::min(ghi, sp.second);
+            if (olo >= ohi) continue;
+            const bool vb = vb_overlaps(m, olo, ohi, ser);
+            const int kind = vb ? 2 : 3;
+            if (clob_note(kind, ohi - olo))
+                NXLOG_I(kTag, "trace_vb_clobber [%d] %s: pool %p (flags 0x%x) +0x%llx..0x%llx (%llu B) written by shader %s in serial %llu (%llu submissions ago), present %u (#%lld)",
+                        kind, kClobName[kind], static_cast<void*>(m.pg->base), m.pool_flags, static_cast<unsigned long long>(olo), static_cast<unsigned long long>(ohi),
+                        static_cast<unsigned long long>(ohi - olo), clob_hash(w.hash), static_cast<unsigned long long>(w.ser),
+                        static_cast<unsigned long long>(ser - w.ser), presents_now(), (long long)g_clob_n[kind].load(std::memory_order_relaxed));
+            w.ser = 0;   // the copy holds the pool's bytes there now
+        }
+    }
+}
+// Kind 4: the first-use copy of pages [p, q) of m.
+void clob_first_use(Mirror& m, uint64_t p, uint64_t q) {
+    const uint64_t ser = current_serial();
+    for (uint64_t i = p; i < q && i < m.npages; ++i) {
+        Mirror::NowbPage& w = m.nowb[static_cast<size_t>(i)];
+        if (!w.ser) continue;
+        if (clob_note(4, static_cast<uint64_t>(w.hi - w.lo)))
+            NXLOG_I(kTag, "trace_vb_clobber [4] %s: pool %p (flags 0x%x) page +0x%llx bytes 0x%x..0x%x written by shader %s in serial %llu (%llu submissions ago), present %u (#%lld)",
+                    kClobName[4], static_cast<void*>(m.pg->base), m.pool_flags, static_cast<unsigned long long>(i * kPageBytes), w.lo, w.hi, clob_hash(w.hash),
+                    static_cast<unsigned long long>(w.ser), static_cast<unsigned long long>(ser - w.ser), presents_now(), (long long)g_clob_n[4].load(std::memory_order_relaxed));
+        w.ser = 0;
+    }
+}
+
 // Render thread: pages [first, last] of m current in the copy. Pages not tracked yet are armed first (a CPU write from then on is seen by
 // the next poll), then read now and copied in the part's prologue, which runs before every command of the part.
 bool cap_ensure_slow(Mirror& m, uint64_t first, uint64_t last);
@@ -1335,6 +1446,7 @@ bool cap_ensure_slow(Mirror& m, uint64_t first, uint64_t last) {
         VkCommandBuffer pc = u ? g_cur_frame->prologue() : VK_NULL_HANDLE;
         if (!pc) { mem::ww::invalidate(m.ww, p, q - p); g_cap_esc[kEscUpload]++; return false; }
         std::memcpy(u.ptr, m.pg->base + p * kPageBytes, static_cast<size_t>(len));
+        if (!m.nowb.empty()) clob_first_use(m, p, q);
         if (pc != g_cap_pc) { memory_barrier(pc); g_cap_pc = pc; }   // earlier work on the copy (previous parts) first
         const uint64_t copy_lo = p * kPageBytes, copy_hi = q * kPageBytes;
         for (size_t ci = 0; ci < m.chunks.size(); ++ci) {
@@ -1532,6 +1644,7 @@ BufRef mirror_capture_bind(uint64_t gpu_address, uint64_t size, bool write, bool
     if (!cap_ensure(*m, plan.first_page, plan.last_page)) return resolve_in_pool(gpu_address, req_size, nullptr, nullptr, nullptr, true);
     ++g_cap_binds;
     const uint64_t end_off = std::min<uint64_t>(poff + plan.size, m->npages * kPageBytes);
+    if (gfx_no_wb && !m->nowb.empty()) clob_nowb(*m, poff, end_off);
     if (write) { ++g_cap_wbinds; cap_note_write(m, poff, end_off); }
     else if (gfx_no_wb && gfx_subpage_enabled()) { cap_note_gfx_vb_subpage(m, poff, end_off); }
     else if (is_vertex && gfx_subpage_enabled()) { cap_note_vb(m, poff, end_off); }
@@ -1593,6 +1706,14 @@ void gate_watch_forget(const uint8_t* base, uint64_t size) {
 }  // namespace
 
 void mirror_gfx_write_probe(uint64_t gpu_address, uint64_t size, const char* hash, bool written_back, const uint8_t* host) {
+    if (vb_clobber_trace_on() && !written_back) {   // the shader of the CopyOnly write mirror_capture_bind records next
+        std::lock_guard<std::mutex> lk(g_clob_hash_mu);
+        uint16_t i = 0;
+        for (size_t k = 1; k < g_clob_hashes.size(); ++k)
+            if (g_clob_hashes[k] == hash) { i = static_cast<uint16_t>(k); break; }
+        if (!i && g_clob_hashes.size() < 4096) { i = static_cast<uint16_t>(g_clob_hashes.size()); g_clob_hashes.emplace_back(hash); }
+        g_clob_last_hash = i;
+    }
     if (!gfx_wb_trace_on()) return;
     static std::unordered_set<std::string> seen;   // render thread
     if (size <= 4096 && seen.size() < 512 && seen.insert(std::string(hash) + "/" + std::to_string(size) + (written_back ? "/wb" : "")).second)
@@ -1758,6 +1879,7 @@ void cap_put(VkCommandBuffer cb, bool& barrier, Mirror& m, VkBuffer buf, uint64_
     static std::vector<VkBufferCopy> copies;
     g_cap_excl += static_cast<int64_t>(capord::copy_spans(lo, hi, excl, spans));
     if (spans.empty()) return;
+    if (!m.nowb.empty()) clob_capture(m, spans);
     for (size_t ci = 0; ci < m.chunks.size(); ++ci) {
         if (!m.chunks[ci].buffer) continue;
         uint64_t c_lo = 0, c_hi = 0;
@@ -1961,6 +2083,7 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
                               : &g_snap_mru[(bkey >> 19) & (kSnapVbMruSlots - 1)];
             if (mru_slot->gen == bgen && mru_slot->bkey == bkey) {
                 if (mru_slot->val.ok) {
+                    clob_snap_hit(*m, poff, size, use, "block MRU");
                     g_st_snap_bind++;
                     const uint64_t d = poff - blk;
                     return BufRef{mru_slot->val.buffer, mru_slot->val.offset + d, mru_slot->val.avail - d, true, true};
@@ -1970,6 +2093,7 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
             if (const BufRef* bt = blk_map.find(bkey)) {
                 *mru_slot = {bkey, *bt, bgen};
                 if (bt->ok) {
+                    clob_snap_hit(*m, poff, size, use, "block map");
                     g_st_snap_bind++;
                     const uint64_t d = poff - blk;
                     return BufRef{bt->buffer, bt->offset + d, bt->avail - d, true, true};
@@ -1979,7 +2103,7 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
         }
         snap_blk_failed:
         const uint64_t key = gpu_address ^ (size << 40);
-        if (const BufRef* it = g_snap_cache.find(key)) { g_st_snap_bind++; return *it; }
+        if (const BufRef* it = g_snap_cache.find(key)) { clob_snap_hit(*m, poff, size, use, "exact cache"); g_st_snap_bind++; return *it; }
         bool dynamic = false;   // only data the CPU rewrites can race; static data (not copied yet) is read in place
         const uint32_t now = presents_now();
         for (uint64_t p = first; p <= last && !dynamic; ++p)
@@ -1999,6 +2123,7 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
                     if (is_ubo) g_st_snap_ubo_blocks++;
                     else g_st_snap_blocks++;
                     bref = BufRef{u.buffer, u.offset, blen, true, true};
+                    snap_mark(*m, bf, bl);
                 }
             }
             const BufRef& stored = blk_map.put(bkey, bref);   // a failed block (GPU writes in flight, budget) is not tried again this submission
@@ -2017,6 +2142,7 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
         g_snap_used += size;
         g_st_snap_bind++;
         BufRef sb{u.buffer, u.offset, size, true, true};
+        snap_mark(*m, first, last);
         g_snap_cache.put(key, sb);
         return sb;
     }
@@ -2175,6 +2301,14 @@ bool note_gpu_write(uint64_t gpu_address, uint64_t size, int use) {
     {
         const uint64_t ser = current_serial();
         for (uint64_t p = first; p <= last; ++p) m.gpu_wr[static_cast<size_t>(p)] = ser;
+        if (!m.snap_ser.empty() && vb_clobber_trace_on()) {
+            uint64_t n = 0;
+            for (uint64_t p = first; p <= last; ++p) n += m.snap_ser[static_cast<size_t>(p)] == ser;
+            if (n && clob_note(1, n * kPageBytes))
+                NXLOG_I(kTag, "trace_vb_clobber [1] %s: pool %p +0x%llx %llu B (write use %d), %llu of its pages served from a snapshot in serial %llu, present %u (#%lld)",
+                        kClobName[1], static_cast<void*>(pg->base), static_cast<unsigned long long>(off), static_cast<unsigned long long>(size), use,
+                        static_cast<unsigned long long>(n), static_cast<unsigned long long>(ser), presents_now(), (long long)g_clob_n[1].load(std::memory_order_relaxed));
+        }
     }
     for (uint64_t p = first; p <= last;) {
         const uint64_t lo = p & 63, hi = std::min<uint64_t>(64, lo + (last + 1 - p));
@@ -2200,6 +2334,7 @@ void mirror_begin_submit(Frame& f, bool on) {
     g_mirror_on = on && mirror_mode() != MirrorMode::Off;
     out_retire();
     out_log();
+    clob_log();
     if (!g_mirror_on) {
         if (out_any()) out_flush(f.cmd(), 0, UINT64_MAX, kOutMirrorOff);   // draws of this submission read the pools: results go back first
         return;
