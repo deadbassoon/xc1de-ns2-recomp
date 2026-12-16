@@ -123,6 +123,10 @@ golden compare), with both run results; or why it cannot be automated + its entr
      with dev; `-Set nvn.replay_backend=loopback, nvn.rec_hash=600` over the install's ini): PASS, errors 0; place checked (2
      `mpfmap/ma0301` loads; shots c40/c60 show the field and the cut to Juju and the old man, nothing broken); **15353 submissions,
      0 mismatches, 0 unsynced**.
+3. **Validation layer, loopback**: `perf_rotate.tt`, run `...\runs\20261216-022918` (DLL eab7221; `xc1de.fps=120,
+   nvn.replay_backend=loopback, gfx.validation=1`, reference ini): PASS, place checked (2 `mpfmap/ma0101` loads, PERF_END reached at ~37 fps);
+   the only VUID is the known geometry-shader `VUID-RuntimeSpirv-maxCombinedClipAndCullDistances-00710` (8x, pipeline creation, issue 0063):
+   **no new VUIDs** (no layout, render-pass or order complaint from the recorded commands).
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
