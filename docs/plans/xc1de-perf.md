@@ -145,7 +145,8 @@ variance, not stalls; the hitch logger does not break those frames down.
 
 1. User: launcher "Finish upgrade" with the updated `app\engine\xc1de_setup.py` -> exe rebuilt at `-O2 znver4` through the
    real setup path (flags stamp in `build\obj-zig\flags.txt`); confirm the manifest check is clean afterwards.
-2. Try `-O3` (`XC1DE_ZIG_OPT=O3`) the same way; keep it only if the lows improve again.
+2. ~~Try `-O3`~~ Measured in issue 0079 (2026-12-16): zig maps `-O3` to clang `-O2`, so `XC1DE_ZIG_OPT=O3` is a no-op; real `-O3`
+   (`-Xclang -O3`) is no faster. Keep `-O2`. `-fomit-frame-pointer` (`XC1DE_ZIG_LEAN`) is -2..3 % lifted CPU, at the noise floor.
 3. **Done (code, not yet measured in game)**: import fast path. `host_import` keeps the lifted function per import id with the
    dispatch epoch (`fn_epoch()`; `fn_register` over a function, `fn_clear`, module registration bump it) and calls it directly;
    the import counter counts only after something read it. Profile before: `import_resolve_named` 4.5 %, `TlCounts::add` 4.4 %,
