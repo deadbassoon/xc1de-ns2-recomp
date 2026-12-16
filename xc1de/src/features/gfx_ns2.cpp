@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// RE notes for this area (addresses, layouts, what is known and open): docs/re/grass.md
 // XC1 DE NS2 graphics options beyond the console's.
 //
 // 1. lib_nx.ini overrides. romfs/monolib/shader/lib_nx.ini is the engine's own render tuning file (post effects, transparency

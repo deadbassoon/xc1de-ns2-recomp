@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// RE notes for this area (addresses, layouts, what is known and open): docs/re/framerate.md
 // The frame rate of XC1 DE NS2 above 60 fps ([xc1de] fps), the cutscene cap and the 120 fps load guard. Every address is checked
 // against the binary before anything is armed.
 #include "features/framerate.h"

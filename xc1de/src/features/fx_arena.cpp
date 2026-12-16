@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// RE notes for this area (addresses, layouts, what is known and open): docs/re/renderer-fx-arena.md
 // The effect renderer's per-frame render-list arena, XC1 DE NS2.
 //
 // The billboard / effect renderer keeps its render lists (list heads, item arrays, list nodes) in a bump arena of a render

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// RE notes for this area (addresses, layouts, what is known and open): docs/re/film-media.md
 // ---- the film picture's slot, XC1 DE NS2 2.0.0 ---------------------------------------------------------------------
 // A pre-rendered film (AV1 through nn::codec) is drawn by a layout node (vtable main+0xbbc998, draw virtual main+0x7ac890 ->
 // main+0x7ac570). Its picture lives in a ring of 4K NV12 storage buffers, one descriptor per UI ring slot at node+0x910 + i*0x28

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// RE notes for this area (addresses, layouts, what is known and open): docs/re/framerate.md
 // The main thread's busy waits, made real waits (issue 0053; found by the surveys of issues 0047 and 0054).
 //
 // XC1 DE NS2's main thread never blocks while it waits. Two loops burn its core (read in the lifted code, build BB7B2F62...):

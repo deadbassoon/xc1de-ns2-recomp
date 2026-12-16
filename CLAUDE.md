@@ -62,6 +62,12 @@ Runtime unit tests: `third_party/fefw-recomp/runtime/README.md`.
 - One tool per job (frame trace, screenshot, scripted input, perf): see the doc before adding another.
 - A probe added for an issue is listed in its "Diagnostics added" and removed or promoted before it is resolved.
 
+## Reverse engineering ([docs/re](docs/re/README.md))
+
+What we have worked out about the game's code (addresses, struct layouts, behaviour) is recorded per subsystem in `docs/re/` and, as names for
+dumps and profiles, in `xc1de/re/symbols.tsv` (merged into the names sidecar by `tools/build/guest-symbols.ps1`). Look there before the lift;
+add to it in the same branch as the work that confirms a fact (docs/ISSUES.md, definition of done 8). No game bytes.
+
 ## Token economy ([issue 0019](docs/issues/0019-token-efficient-context-sharing-for-agents.md); `py -3 tools\dev\agent-cost.py`)
 
 Cost is ~97% context re-read per turn, so it scales with turns x context size, not with files read.

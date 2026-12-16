@@ -1,0 +1,52 @@
+# Grass and foliage
+
+Built from: issues 0032, 0037 (both rounds), 0039, 0057 (c83c5b2), 0060, 0064, headers of `xc1de/src/features/{gfx_ns2,grass_draw,fx_arena}.cpp`. Conventions: [README.md](README.md).
+Pool and stream memory: [renderer-fx-arena.md](renderer-fx-arena.md). Open: Gaur Plain's grid of the largest radii was measured only for instance counts (0064); a list split to pass the u16 count is not built.
+
+## Map data: the foliage chunk (xc3_lib layouts, checked on every map with `work/gfx/maps_survey.py`)
+
+- A map's `.wismda` foliage chunk (`/seamwork/mpfmap/<map>/bin`) reaches the game through one chunk reader: the xbc1 header is read, then `main+0x982c40` (zlib) or `0x982de0` (the other codec) decompresses it
+  into its buffer (x3 = xbc1 header, name at +0x14, decompressed size at +8; x4 = buffer; w0 = 0 on success). Both are direct-call-only: entry-hook sites in `sites-main.txt`. [read] (0032)
+- The game never copies the chunk: every frame `0x69f7c0` reads each layer's fade distance and `0x69fc60` each group's radius straight from the buffer (`[grid+8] = T + G[4]`, pointer into the chunk;
+  radius `ldr s8,[rec,#8]` at `0x69fdf0`), so a live write applies the next time the camera enters another cell. Also set by `0x6a0a80 / 0x69e940`. [read] (0032)
+- Chunk header: u32 offsets at +0 / +4 / +0xc / +0x10 to four sub-tables; +8 = T (the grid setup); +4 = the grass **material table** MT. [read] (0037)
+- Grid group record (8 bytes at the grid): level, kind, cell select (+5), ... and f32 radius at +8 (e.g. Colony 9 group 0 = `07 03 02 00 00 00 00 00`, radius 10; groups 1-3 radius 30, level 4). Group radii run 10..300. [read] (0037, 0032)
+- Layers: a table of 0x18-byte entries, each model's fade distance at +0xc; it is a BVH cull distance (`0x6a6d80`: node sphere vs (r+dist)^2), not the ring. Per-area counts (0032): ma0000 2 radii / 5 distances, ma0101 4 / 8, ma0201 5 / 12. [read]
+- Material table MT = buffer + [buffer+4]: records at MT + [MT+0x10], count `[MT+0x14]`, 0x34 bytes each; fade start f32 at +0x18, **end at +0x1c** (defaults 7000 / 8000 when both are 0); other fields: rec+0 (2 f32), +8, +0xc, u16 +0x24 << 4, +0x10 (2 f32), +0x20. [read]
+  Data: every map's materials are (start, end) = (2, 20 / 40 / 50 / 80), a few (1,50), (10,80), (0,0). [measured on chunk dumps] (0037)
+- Load path of the chunk: map streaming object M (vtable `0xbbaef8`; made in `0x6c43e0` from `0x67ced0`); per-frame update = vtable slot 2 `0x6c5a00` -> `0x6c6200` -> `blr x8` at `0x6c62cc` through the member-function table `0xbf5580`
+  (16 bytes per entry, GOT `0xbe3b90`), entry 3 = `0x6d0e50` = foliage load-complete callback (x0 = M, x1 = request, F = `[x1+8]`, w2 bit 0 = success, buffer = `[[F+0x18]+0x18]`) -> `0x742660(F, [M+0x38], .., buffer)` (stores the buffer at `[F+0x30]`) and `0x6d0e50`
+  passes MT to `0x69e080` (allocates `[M+0x38]`, stores x1 at `[[M+0x38]+0x10]`; `0x6ced60` copies `[F+0x70]` back). [read] (0032, 0037)
+- F = one foliage model of M (pooled: free list `[M+0x1058/0x1060]`, loaded `[M+0x1068/0x1070]`); B = F's block in M's stream pool (coalescing free list `[pool+0x18]`, block size +0x20, used flag +0x24). Unload of one F: `0x6ce890(M,F)` clears F's bit in
+  `[M+0x18c8]`, `[M+0x1984] -= [F+0xe8]`, `0x6cea00(M,[F+0x70])`, `0x742a40(F,M)` (grass teardown), `[M+0x193e]--`, then tail call `0x72fb40(M+0x1418, B)` frees B into the pool (not unmapped). Callers: `0x6c60c0`, `0x6ceba0`, `0x6c44c0` (unload all, from dtor
+  `0x6c4450` slot 0, deleting dtor `0x6c45e0` slot 1, thunk `0x6c47e0` slot 8). Slot 3 `0x6c6520` can also stream out. Area change: M's teardown unloads every F, M's pool goes back to the allocator (VAMM) and its pages may be unmapped (measured: buffer 0x23a2588000 faulted after a map move, run 20261213-135647). [read, unmap [measured]] (0032 6b)
+- Per-frame grass chain: `0x6c5a00` -> `0x6ced60` -> `0x742de0(F,..)` (returns `[F+0x48]`, cleared at entry `0x742dfc`, set when any layer of F is visible, `0x742f14..0x742f1c`) -> `0x69fc60([F+0xc8],..,[F+0xc0],[F+0x20])`; `0x6ced60` calls the material builder `0x69f8e0`
+  (at `0x6cee54`) whenever `0x742de0` is nonzero: 12 floats per material, copied (`0x76c5a0`) into the parameter block `[[[M+0x38]+0x90]] + i*0x38`: the shader's fade (start, 1/(end - start + 1e-6)). [read] (0037)
+- Grass level object: `0x675bb0` returns `[main+0xc0fd10]` (= the renderer); `0x69fc60` adds its `[+0x3b18]` to each group's level. [read] (0032)
+
+## Grid, cell walks, the dense ring (0037 round 2)
+
+- One group is walked per frame: `0x69fc60` round-robin on `[grid+0x80]` (`0x69fde0..0x69fdec`) unless the first-frame flag `[grid+0x78]`; a walk returns at once while the camera stays in its cell (`0x6a3c98..0x6a3cc4`). Group kind 3 -> `0x6a3ba0`
+  (`0x69fe28..0x69fe60`: level + bias capped at 60 in w3, +5 in w5); a walk places at most 26 cells (`cmp w22,#0x19` at `0x6a45c8 / 0x6a4628`). Kind 2 -> `0x6a2fc0` (`0x6a3000..0x6a3090`). The cell test is |cell - camera| <= radius on X and Z separately (a square). [read]
+- Cell size by cell select (+5) in `0x6a3ba0`: 1 -> 10-unit cells, 2 -> 20-unit, **anything else -> 5-unit cells with the radius replaced by 50.0** (`0x6a3c6c`: `mov w13,#0x42480000; mov w12,#5; fmov s8,w13`). The dense group (group 0 on Colony 9, ma0102, ma0201, ma0301, ma0401, ma0801, ma1001, ma1101, ma1601, ...) is level 7, kind 3, select 0: **the console's dense ring is a hard-coded radius 50**. [read, then poked live and seen in shots] (0037)
+- Samples per cell side^2 (loop `0x6a3fcc..0x6a3fe0`, spacing cell / side, jitter by `0x99ab00`): kind 3: side = level (7) on 5-unit cells = one sample per 0.71 units; kind 2: level <= 2 -> 40-unit cells, side level+1; 3..5 -> 20-unit cells, side 2*level-4; >= 6 -> 10-unit, side level-2. Groups 1-3 (level 4) = 20-unit, 4x4: 1/49 of group 0's density = the "sparse far tufts". [read]
+  Instances are binned per cell by height (<= 5 bins, `0x6a2d54..`) and flushed into pool nodes of count*32 + 0x60 bytes. The cell bitmap (0x2000 bytes at X0+0) holds fn `0x6a46e0`'s grid below radius 570; fine path jitter 5/10/30 (`0x6a4818..`); coordinate offset 15000. [read]
+- Some groups switch cell routine when their radius crosses 40 (held at the line on a live change; 0032).
+- Per-frame cost: the dense draw `0x6aa520` is ~1.0 ms at radius 50, ~2.3 ms at 75, 4.2-5 ms at 100 lifted [measured] (0037 ev. 5, 0057, 0060); 0.58 ms native at x2.5 (0064). Other per-frame lists: `0x6a00c0 -> 0x6a79a0 -> 0x6a87e0`, `0x742de0 -> 0x6a6d80 -> 0x6a6ec0 -> 0x6a6f60 -> 0x6a73c0` (per-instance append of the layer path, `0x6a70a0`); cell walks `0x6a3ba0 / 0x6a2fc0` take 2-7 samples in a 42 s walk (0037 ev. 16) [measured].
+
+## The dense group draw `main+0x6aa520` (0060, `grass_draw.cpp`)
+
+- Function `0x6aa520..0x6ac5a4` (pacibsp .. retab, 2088 instructions, FNV-1a 64 of its code 0x2524972a7a2edb03, which the host replacement checks); direct calls only (`bl` at `0x6a0170`, tail `b` at `0x6a04ac`, both in `0x6a00c0`, itself from `0x69f75c`) -> entry hook `71006aa520`.
+- Arguments: x0 grid, x1 the group's list L, x2 camera object, x3 stream writer W, x4 list 1 (nodes {s32 n; cells*; next +0x10}), x5 list 2 (same, next +0x18), s0 scale term. u16 `[L+0x22]` bit 2 = the stream region is split (0x80-byte header + 16 buckets chosen by a hash of the instance address).
+- Cell: u16 count +0, f32 radius +0x10, f32 alpha +0x20, instances at +0x58; instance 0x20 bytes {pos xyz, u32 tag, normal xyz, f32 fade}. Output record 0x38 bytes: 3x3 rotation (ground normal against the global axis `[main+0xbce538]` -> 4 floats; then a turn by an angle hashed from the instance address, 256 values) times a hashed scale, plus position.
+- Four loops (list 1, list 2, each unsplit or split). In practice every call is split and **all instances are in list 2** (8395 of 8395 calls in Colony 9): list 2 is every visible cell, not only fading ones (0060 corrects 0057's wording). List 2's loop is the fade state machine: fade in while the camera distance is inside the cell radius, out otherwise; a fully faded-in instance of an opaque cell goes to the front of its bucket, a fading one to the back with alpha in the tag. Step = `[G+0x38f4]` x 0.1 with G = renderer; u8 `[G+0x3b1c]` is a switch. Records' 12 floats at `0x6abd30..0x6ac2e0` (copy `0x6abddc..0x6ac4dc`); pass 1 `0x6abc38..0x6abdd8`, head `0x6aa564..0x6aa7ac`, pass 2 `0x6abb58..0x6ac4f8`.
+- Imports it calls: `sinf` `0x9d1360`, `cosf` `0x9d1370` (import stubs). Cost lifted: 0.77-1.06 ms for 5100-6900 instances at the console ring, ~150 ns an instance (float ops through the guest register file, guest sinf/cosf). Cost follows the grass in view: 0.06 ms in town, 1.0 ms in a grass field (0060 step 1).
+- Siblings: `0x6a87e0`, `0x6a9240`, `0x6ac5c0` (other grass draws) and `0x6a88c8 / 0x6aa620` (the u16 count stores).
+
+## Distance options, what the port does (gfx_ns2.cpp section 3)
+
+- [xc1de] grass_distance scales (sparse groups' radii and layer fade distances at most x4 `kGrassSparseMax`, material fade ends at the full factor up to x8, grid radii capped 300 < bitmap 570). The dense group is converted at chunk load when d = min(f, grass_dense_max) > 1:
+  10-unit cells (+5 = 1), level doubled (same 0.71 spacing), radius 50 x d; live, only the radius changes (a live cell-size change would leave 5-unit cells outside the bitmap). Limits: lifted draw time (before 0060), cell pool 0x380000 (fixed by fx_arena sets), the 3 MiB instance stream, the u16 count. [read, measured] (0037, 0057, 0064)
+- Draw / LOD distance (prop `.te` tables) was removed in 0032: far props 6060..90060 / 2060..5060 are never reached; only 91 small props have usable distances; the far scenery is terrain and map models they do not touch. [measured on layouts]
+- Conflicts: 0037's first round said the material fade end (+0x1c) was the dense ring (poke at ma0101 materials, run 20261213-215656, softened the edge); the reopened round (user: ring unchanged at x8) found the ring is the hard-coded 50 (`0x6a3c6c`), the material ends only soften
+  what lies inside and beyond. Both observations hold; the second is the cause of the ring. 0057 described list 2 as "the fading cells"; 0060 measured all instances sit in list 2.

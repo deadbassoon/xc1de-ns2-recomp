@@ -9,6 +9,9 @@
   4. Issue files parse and carry valid statuses; docs/issues/README.md is current.
   -RunUnitTests also runs tools/ci/unit-tests.ps1 (build + ctest against tools/ci/known-unit-failures.txt, issue 0040); slow.
 
+  7. xc1de/re/symbols.tsv (issue 0069): six tab-separated columns, kind fn|global|vtable, sorted by address, one line per address,
+     each address inside main (0x7100000000..0x7101400000); every docs/re page is linked from docs/re/README.md.
+
   5. tools/ci/config_table.py --check: config/keys.tsv matches the code and config/key-docs.tsv, every key read has a
      description, every kDebugKeys entry is read, and config/nxrt.ini.in names only keys the code reads.
 
@@ -158,6 +161,33 @@ if ($cppAll.Count -eq 0) { $fails.Add('gfx options: kGfxVerified not found in gf
 elseif ((($cppVerified | Sort-Object) -join ',') -ne (($jsVerified | Sort-Object) -join ',')) {
     $fails.Add("gfx options: F1 page lists [$($cppVerified -join ', ')] but the launcher lists [$($jsVerified -join ', ')]: keep kGfxVerified and UNVERIFIED in step")
 }
+
+# ---- 7. RE knowledge base (issue 0069) ----
+$symFile = Join-Path $root 'xc1de\re\symbols.tsv'
+if (-not (Test-Path -LiteralPath $symFile)) { $fails.Add('xc1de/re/symbols.tsv is missing (issue 0069)') }
+else {
+    $prev = [uint64]0; $lineNo = 0
+    foreach ($l in [System.IO.File]::ReadAllLines($symFile)) {
+        $lineNo++
+        if (-not $l.Trim() -or $l.StartsWith('#')) { continue }
+        $c = $l.Split([char]9)
+        if ($c.Count -ne 6 -or $c[0] -notmatch '^0x[0-9a-f]{10}$' -or $c[1] -ne 'main' -or @('fn', 'global', 'vtable') -notcontains $c[2] -or
+            $c[3] -notmatch '^[A-Za-z_][A-Za-z0-9_:~<>]*$' -or -not $c[4] -or $c[5] -notmatch '^\d{4}(,\d{4})*$') {
+            $fails.Add("symbols.tsv:${lineNo}: malformed (address, main, kind, name, note, issue)"); continue
+        }
+        $a = [Convert]::ToUInt64($c[0].Substring(2), 16)
+        if ($a -lt 0x7100000000 -or $a -ge 0x7101400000) { $fails.Add("symbols.tsv:${lineNo}: $($c[0]) is outside main") }
+        elseif ($a -le $prev) { $fails.Add("symbols.tsv:${lineNo}: $($c[0]) is not above the line before (sorted, one line per address)") }
+        $prev = $a
+    }
+}
+$reDir = Join-Path $root 'docs\re'
+if (Test-Path -LiteralPath (Join-Path $reDir 'README.md')) {
+    $reReadme = [System.IO.File]::ReadAllText((Join-Path $reDir 'README.md'))
+    foreach ($f in Get-ChildItem -LiteralPath $reDir -Filter '*.md' | Where-Object { $_.Name -ne 'README.md' }) {
+        if (-not $reReadme.Contains("($($f.Name))")) { $fails.Add("docs/re/$($f.Name) is not linked from docs/re/README.md") }
+    }
+} else { $fails.Add('docs/re/README.md is missing (issue 0069)') }
 
 foreach ($n in $notes) { Write-Host "note: $n" }
 if ($UpdateAllowlists) { Write-Host 'check: allowlists rewritten'; exit 0 }
