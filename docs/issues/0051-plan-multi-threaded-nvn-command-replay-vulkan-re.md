@@ -33,7 +33,7 @@ render thread -2.5 to -3.2 ms (-40 to -50 %) with 2-3 recorders at +10-15 % tota
 
 ## Expected / Actual
 - Expected: `docs/plans/mt-replay.md`.
-- Actual: written 2026-12-14 ([docs/plans/mt-replay.md](../plans/mt-replay.md)), waiting for review.
+- Actual: written 2026-12-14 ([docs/plans/mt-replay.md](../plans/mt-replay.md)), reviewed by the user 2026-12-14; gate G0 run 2026-12-16: GO.
 
 ## Evidence
 Read `docs/issues/0047-performance-survey-ranked-speed-ups-for-weaker-h.md` (leg 2, ranked list, diagnostics wanted) and `third_party/fefw-recomp/runtime/src/gfx/nvn/nvn_replay.cpp`,
@@ -56,6 +56,25 @@ of run `20261214-134812`, and `nvn_replay.cpp`, `nvn_gpu.cpp`, `nvn_gpu_pool.cpp
   same order): -1.3 to -1.9 ms, output provably identical call for call, no global touched. B: parallel front ends over
   equal chunks, built on A's command stream (layouts patched at stitch): down to ~2.0-2.4 ms. The frame builder (6.0 ms) is
   the co-limiter, so B buys no frame rate until the builder is below ~4 ms; nothing helps below 6 hardware threads.
+
+### Gate G0 (xc1de-investigator, 2026-12-16; table and method in the plan, "Gate G0 result")
+Looked at: 7 `perf_rotate` runs of the installed DLL dev@75edcb6 (clean; dev@70869d4 differs in docs only), fixture film-0027,
+sandbox `F:\Games\XB\work\sandbox\mt-replay-plan\runs\` 20261215-234750, -235111, 20261216-000003, -000458, -000822,
+-001544, -002500 (all PASS, errors 0; 20261215-235835 is an empty folder from a first fff attempt, no game started).
+`settings` off default besides the reference ini (all -Set): `debug.enabled=1`, `xc1de.fps=120`, `nvn.replay_stats=600`,
+`prof.sample_hz=500`, `prof.sample_window_s=10`, `prof.sample_out`; the P variants also `nvn.push_uniforms=1`,
+`nvn.ubo_only_rebind=1`, `memory.ww_hot_cold=1`, `memory.vamm_run_reserve=1`; pinned ones `sched.host_cpus=<mask>` + process
+affinity (watcher). Sampler folded files beside the runs (`g0*.folded`).
+- [measured] replay us/draw: 2.15-2.3 on the V-cache CCD (unpinned with nvn-render placed, `fff`, `55`), 3.0-3.35 on the
+  frequency CCD (`fff000`, `ff000`); R2 was 3.7.
+- [measured] Driver share of the replay 35-38 % in every configuration = 1.3-2.1 ms/frame (the part Stage A moves).
+- [measured] Builder chain (guest-83: frame - present) minus render thread: +2.8 ms unpinned on dev defaults, +1.6-2.1
+  unpinned with P, +0.25-0.55 on `fff000` (the 6-core stand-in), 0-0.4 on `ff000`, -0.4-0 on `55` (render thread limits).
+- [measured] fps and 1% low contaminated (10-32 frames over 2x per 10 s in all runs except `55`; OBS/GSM attached, displays
+  off: SDR 1080p swapchain, hitch median 8.6 ms so not 60 Hz-capped). Gate based on CPU-side numbers only.
+- [measured] Run 234750's console cores went to the frequency CCD because "other nxrt processes" held slot mask 3ffc
+  (none identified); rerun 002500 got the normal placement.
+- **Gate decision: GO for Stage A.** A0 brief: `docs/issues/NEW-rec-hash.md`.
 
 ## Root cause
 Not a defect: design work. Proposed order: prerequisites (0049, the 0047 counters, items 4 and 7, 0050) -> gate G0 (re-measure)
@@ -93,3 +112,4 @@ None: a plan. Each step it proposes names its own.
 - 2026-12-14 14:19: status triaged -> in-progress; branch  -> feature/mt-replay-plan
 - 2026-12-14 (xc1de-investigator): plan written, `docs/plans/mt-replay.md` (two stages: back-end thread, then parallel front ends behind gates; step list with guards). No code, no game run. Next: user review, then issues for the 0047 counters (P2) and items 4/7 (P3).
 - 2026-12-14 (main session): the user's answers: (1) A before B, B only past gate G1; (2) target 120 fps on 6-core CPUs. 0049 and 0050 finish first, then G0. 4-core / Steam Deck (4c/8t Zen 2, 90 Hz) is a separate, later track: chain-shortening work (0049, 0050, 0047 items 4, 6, 7, the frame builder) rather than more threads; the Deck's 8 hardware threads may still let Stage A help there. Not testable here (no Deck, Linux/Proton untested): stand-in = 4 pinned cores of the non-V-cache CCD.
+- 2026-12-16 (xc1de-investigator): gate G0 run (7 perf_rotate runs, unpinned dev/P, `fff`, `fff000`, `ff000`, `55`): GO for Stage A; numbers in the plan; A0 brief `docs/issues/NEW-rec-hash.md`. Next: number NEW-rec-hash on dev, xc1de-feature for A0. Open for the user: default flip of the P keys before A2/G1 measurements.
