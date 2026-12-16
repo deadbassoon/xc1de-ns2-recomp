@@ -60,6 +60,7 @@ nxrt::GaugeCounter g_gauge_barriers_img("nvn.cnt.barriers_img");   // image layo
 
 struct Slot {
     VkCommandPool pool = VK_NULL_HANDLE;
+    VkCommandPool pro_pool = VK_NULL_HANDLE;   // [nvn] tex_prologue's buffers (Frame::prologue)
     VkCommandBuffer cb = VK_NULL_HANDLE;
     std::vector<VkDescriptorPool> dpools;
     size_t dpool_cur = 0;
@@ -74,7 +75,7 @@ struct Slot {
     uint64_t sets_live = 0;               // descriptor sets allocated from this slot's pools since the last reset (vk.descriptor_sets)
     uint32_t gp_n = 0;                    // GPU pass profiler: timestamps written by the submission
     std::vector<std::pair<std::string, uint32_t>> gp_labels;   // label and argument of each interval (stamp i closes interval i)
-    // [nvn] tex_prologue (Frame::prologue): command buffers allocated from `pool` and reused after its reset; the open one, and the ended one
+    // [nvn] tex_prologue (Frame::prologue): command buffers allocated from `pro_pool` and reused after its reset; the open one, and the ended one
     // that goes right before `cb` in the batch
     std::vector<VkCommandBuffer> pros;
     size_t pro_next = 0;
@@ -201,6 +202,7 @@ void retire(int64_t budget_ns = 0) {
     // destroying child objects of the lost device remains valid. Without draining here, defer_destroy closures (such as
     // mirror_capture CapArenas, textures, and pools) leak unboundedly after device loss (#81).
     const uint64_t done = lost ? UINT64_MAX : read_completed();
+    if (lost) rec_sync_active();   // [nvn] replay_backend = thread: everything runs now, also what the submission being recorded names
     const auto t0 = budget_ns > 0 ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     size_t ran = 0;
     while (!g->deferred.empty() && g->deferred.front().serial <= done) {
@@ -247,6 +249,14 @@ void test_throw(std::atomic<uint64_t>& n) {
     if (every > 0 && (n.fetch_add(1) + 1) % static_cast<uint64_t>(every) == 0) throw std::bad_alloc();
 }
 std::atomic<uint64_t> g_test_records{0}, g_test_presents{0};
+// [nvn] test_device_lost = N (tests only, issue 0081): the Nth batch submit idles the queue and then reports VK_ERROR_DEVICE_LOST, so the
+// device-lost path (report with checkpoints, every later submission skipped, deferred destroys run at once) runs without a real GPU fault.
+// The device is not lost: the report's checkpoints come from a healthy queue.
+bool test_device_lost_due() {
+    static const int64_t n = nxrt::config_get_int("nvn", "test_device_lost", 0);
+    static uint64_t k = 0;
+    return n > 0 && ++k == static_cast<uint64_t>(n);
+}
 template <class Fn> struct OnExit { Fn fn; ~OnExit() { fn(); } };
 template <class Fn> OnExit<Fn> on_exit(Fn fn) { return OnExit<Fn>{std::move(fn)}; }
 std::atomic<int> g_render_throw_reports{0};
@@ -316,6 +326,10 @@ bool create_slot(Slot& s) {
     ci.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
     ci.queueFamilyIndex = d.queue_family();
     if (vkCreateCommandPool(d.device(), &ci, nullptr, &s.pool) != VK_SUCCESS) return false;
+    vk_gauge_command_pools().add(1);
+    // The prologue's own pool: the front records it while [nvn] replay_backend = thread's back end records `cb` (a pool is externally
+    // synchronised with every buffer allocated from it).
+    if (vkCreateCommandPool(d.device(), &ci, nullptr, &s.pro_pool) != VK_SUCCESS) return false;
     vk_gauge_command_pools().add(1);
     VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     ai.commandPool = s.pool;
@@ -403,6 +417,11 @@ void flush_batch() {
         std::lock_guard<std::mutex> lk(g->dev->queue_mutex());
         nxrt::hitch_phase_add(nxrt::kHpRenderLockWait, nxrt::hitch_ticks() - tl);
         r = vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE);
+        if (r == VK_SUCCESS && test_device_lost_due()) {
+            vkQueueWaitIdle(g->dev->queue());
+            NXLOG_W(kTag, "[nvn] test_device_lost: this batch submit reports VK_ERROR_DEVICE_LOST (simulated: the queue was idled, the device is fine)");
+            r = VK_ERROR_DEVICE_LOST;
+        }
     }
     if (r != VK_SUCCESS) {
         g->dev->note_device_lost(r, "nvn flush_batch(vkQueueSubmit2)");
@@ -521,6 +540,7 @@ Slot& acquire_slot() {
     s.gp_labels.clear();
     retire(1500000);   // 1.5 ms per-frame teardown budget: spreads scene-switch resource frees smoothly across frames
     vkResetCommandPool(g->dev->device(), s.pool, 0);
+    vkResetCommandPool(g->dev->device(), s.pro_pool, 0);
     s.pro_next = 0;
     s.pro_cur = s.pro_final = VK_NULL_HANDLE;
     for (VkDescriptorPool p : s.dpools) vkResetDescriptorPool(g->dev->device(), p, 0);
@@ -549,7 +569,7 @@ VkCommandBuffer Frame::prologue() {
     if (s.pro_cur) return s.pro_cur;
     if (s.pro_next >= s.pros.size()) {
         VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-        ai.commandPool = s.pool;
+        ai.commandPool = s.pro_pool;
         ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         ai.commandBufferCount = 1;
         VkCommandBuffer c = VK_NULL_HANDLE;
@@ -723,6 +743,7 @@ void defer_destroy(std::function<void()> fn) {
 
 void flush_deferred_destroys() {
     if (!g || !on_render_thread()) return;
+    rec_sync_active();   // [nvn] replay_backend = thread: no queued record may name what is destroyed below
     flush_batch();
     if (!g->dev->device_lost()) g->dev->wait_idle();
     read_completed();
@@ -960,7 +981,7 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
     }
     g->recording = serial;
     Frame f;
-    f.rec.reset(s.cb, rec_loopback());
+    f.rec.reset(s.cb, rec_mode());
     f.serial = serial;
     f.slot = &s;
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -984,17 +1005,19 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
     try {
         test_throw(g_test_records);
         record(f);
-        f.rec.sync();   // [nvn] replay_backend = loopback: what the draw path left in Rec reaches the buffer before its tail
+        f.rec.sync();   // [nvn] replay_backend = loopback / thread: what the draw path left in Rec reaches the buffer before its tail
     } catch (const std::exception& e) {
         // An empty command buffer still signals the serial, so every wait for it (fences, the game's syncs, slot reuse) returns.
         NXLOG_E(kTag, "submission %llu: recording threw (%s): its commands are dropped, an empty submission signals it",
                 static_cast<unsigned long long>(serial), e.what());
+        f.rec.drop();   // thread: the back end has finished with s.cb before its pool is reset
         replay_abort_submit();
         vkResetCommandPool(g->dev->device(), s.pool, 0);
+        vkResetCommandPool(g->dev->device(), s.pro_pool, 0);
         s.pro_next = 0;
         s.pro_cur = s.pro_final = VK_NULL_HANDLE;
         vkBeginCommandBuffer(s.cb, &bi);
-        f.rec.reset(s.cb, rec_loopback());   // records of the dropped commands go with them
+        f.rec.reset(s.cb, rec_mode());   // records of the dropped commands go with them
         rechash::sub_begin(s.cb, serial);
         s.timed = false;
         s.gp_n = 0;
@@ -1003,6 +1026,7 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
     }
     if (g->gpool && !aborted) gpass_stamp(f, "tail", 0);
     if (g->qpool && !aborted) vkCmdWriteTimestamp(s.cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g->qpool, qi + 1);
+    f.rec.end();   // thread: everything played (the tail above is direct, after the last sync); the back end may sleep
     rechash::sub_end(counters().presents.load(std::memory_order_relaxed));
     vkEndCommandBuffer(s.cb);
     s.pro_final = end_prologue(s);
@@ -1702,6 +1726,10 @@ void tear_down() {
             vkDestroyCommandPool(d.device(), s.pool, nullptr);
             vk_gauge_command_pools().sub(1);
             if (s.cb) vk_gauge_command_buffers().sub(1);
+        }
+        if (s.pro_pool) {
+            vkDestroyCommandPool(d.device(), s.pro_pool, nullptr);
+            vk_gauge_command_pools().sub(1);
         }
     }
     for (auto& b : gp->upload_pool) d.destroy_buffer(b);

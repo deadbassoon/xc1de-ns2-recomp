@@ -999,7 +999,9 @@ void move_layout(Frame& f, TexGpu& g, VkImageLayout to) {
     if (g.layout == to) return;
     // A 3D image created with 2D_ARRAY_COMPATIBLE: without maintenance9 the layer range of a barrier means all depth slices.
     const uint32_t layer_count = g.type == VK_IMAGE_TYPE_3D ? VK_REMAINING_ARRAY_LAYERS : g.layers;
-    image_barrier(f.cmd(), g.img.image, g.layout, to, g.aspect, 0, g.levels, 0, layer_count);
+    // Through the Rec (issue 0081): a layout change is the most frequent direct site (~110 a frame), and a direct one makes the front wait
+    // for the back end. Order is kept: any later direct command syncs first.
+    image_barrier(f.rec, g.img.image, g.layout, to, g.aspect, 0, g.levels, 0, layer_count);
     g.layout = to;
 }
 

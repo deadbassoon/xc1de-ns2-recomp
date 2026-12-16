@@ -848,13 +848,14 @@ void rs_report() {
     using clk = std::chrono::steady_clock;
     static uint64_t last_p = 0, last_tsc = 0, last_gpu_ns = 0;
     static clk::time_point last_t{};
+    static RecStats last_rec{};   // [nvn] replay_backend = thread: cumulative counters at the last line
     const int64_t every = rs_every();
     if (every <= 0) { g_rs_active = false; return; }
     const uint64_t p = counters().presents.load(std::memory_order_relaxed);
     const bool was_active = g_rs_active;
     if (was_active) ++g_rs_sampled_frames;
     g_rs_active = ((p & 15u) == 0);
-    if (!last_tsc) { last_p = p; last_tsc = __rdtsc(); last_gpu_ns = counters().gpu_busy_ns.load(std::memory_order_relaxed); last_t = clk::now(); g_rs = RStats(); g_rs_sampled_frames = 0; return; }
+    if (!last_tsc) { last_p = p; last_tsc = __rdtsc(); last_gpu_ns = counters().gpu_busy_ns.load(std::memory_order_relaxed); last_t = clk::now(); g_rs = RStats(); g_rs_sampled_frames = 0; last_rec = rec_stats(); return; }
     if (p < last_p + static_cast<uint64_t>(every)) return;
     const uint64_t tsc = __rdtsc();
     const uint64_t gpu_ns = counters().gpu_busy_ns.load(std::memory_order_relaxed);
@@ -884,6 +885,18 @@ void rs_report() {
             s.set_writes * pf, s.res_tex * pf, s.res_img * pf, s.res_memo * pf, s.binds * pf,
             s.binds ? 100.0 * static_cast<double>(s.binds_same) / static_cast<double>(s.binds) : 0.0, s.miss_first * pf, s.miss_uboofs * pf,
             s.miss_ubo * pf, s.miss_tex * pf, s.miss_other * pf, static_cast<unsigned long long>(g_chk_n), static_cast<unsigned long long>(g_chk_bad));
+    // [nvn] replay_backend = thread (issue 0081): how often the front waited for the back end, and how busy the back end was. The replay
+    // ms above is the front's, waits included.
+    if (rec_mode() == RecMode::Thread) {
+        const RecStats rc = rec_stats();
+        auto cms = [&](uint64_t a, uint64_t b) { return static_cast<double>(a - b) * us_per_cyc / 1000.0 / all_frames; };
+        NXLOG_I("nvn.rstats", "backend thread: syncs/frame %.1f (%.1f waited, %.3f ms/frame waiting), records/frame %.0f, publishes/frame %.1f, back end busy %.2f ms/frame",
+                static_cast<double>(rc.syncs - last_rec.syncs) * pf, static_cast<double>(rc.sync_waits - last_rec.sync_waits) * pf,
+                cms(rc.sync_wait_cyc, last_rec.sync_wait_cyc), static_cast<double>(rc.records - last_rec.records) * pf,
+                static_cast<double>(rc.publishes - last_rec.publishes) * pf, cms(rc.busy_cyc, last_rec.busy_cyc));
+        NXLOG_I("nvn.rstats", "backend thread: syncs/frame by direct site: %s", rec_sync_sites(all_frames, 12).c_str());
+        last_rec = rc;
+    }
     // [nvn] push_uniforms: what the set 0 pushes cost (writes pushed a frame, and how many of them changed the set)
     NXLOG_I("nvn.rstats", "set 0 pushes/frame: full %.0f delta %.0f none %.0f, writes %.0f (lean_draws %s, push_uniforms %s, ubo_only_rebind %s)",
             static_cast<double>(g_lean_push_full) * pf, static_cast<double>(g_lean_push_delta) * pf, static_cast<double>(g_lean_push_none) * pf,

@@ -359,3 +359,13 @@ hash on every submission of perf_rotate and the 0073 cutscene, 0 unsynced direct
 per frame, A3 converts the hot ones: `tex_transition`/`move_layout`, mirror capture, `do_dispatch`, `flush_pending_reports`, copies).
 Format note for A2: a record's id is its player function pointer (header = player + size in words); payloads hold absolute pointers into their own
 chunk (chunks never move until played), which also holds for a single-producer / single-consumer queue of such chunks.
+
+2026-12-16: **A2 implemented** (issue 0081, branch feature/rec-thread): `[nvn] replay_backend = thread` (debug key): back-end thread `nvn-vk`
+plays the records from an SPSC chunk queue (publish at pass ends and every `[nvn] rec_publish` = 32 records; `sync()` waits); prologue has its own
+pool; abort / device-lost / `flush_deferred_destroys` sync first (lifetime audit in the issue). Guards: rec_hash front == played on all five
+scripts (0 mismatches, 0 unsynced), no new VUID, device-lost report names a pass. `move_layout` now records through Rec (138 -> 23.5 syncs/frame;
+the rest is listed per site on the `backend thread` rstats line). **Measured (perf_rotate, A B A B, same DLL): -0.08 us/draw = -0.15 ms front
+unpinned**, back end busy 2.2 ms; far below the -1.0 ms expected. **On one CCD it is met: `fff000` -1.13 ms front (2.755 -> 2.137 us/draw,
+back end 1.5 ms), `ff000` -1.14 ms** (final DLL, 23.5 syncs). Working hypothesis: encoding ~16k records costs about what the driver calls did, mostly cache-line
+transfers between the CCDs (nvn-vk is placed by Windows): issue 0082 places nvn-vk in the render thread's L3 domain and re-measures. Decide A3
+after 0082.

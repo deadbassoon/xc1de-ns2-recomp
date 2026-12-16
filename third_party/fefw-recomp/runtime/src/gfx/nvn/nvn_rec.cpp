@@ -2,28 +2,42 @@
 // Rec: see nvn_rec.h (issue 0078, mt-replay step A1).
 #include "nvn_rec.h"
 
+#include <intrin.h>
+#include <windows.h>
+
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
+#include <deque>
+#include <stdexcept>
 #include <string>
+#include <thread>
 
 #include "nvn_rec_hash.h"
 #include "nxrt/config.h"
+#include "nxrt/diag.h"
 #include "nxrt/log.h"
 
 namespace nxrt::nvn {
 
-bool rec_loopback() {
-    static const bool v = [] {
+RecMode rec_mode() {
+    static const RecMode v = [] {
         std::string s = nxrt::config_get_str("nvn", "replay_backend", "inline");
         for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (s == "loopback") {
             NXLOG_I("nvn.rec", "replay_backend = loopback: the draw path's commands are encoded into records and played at each sync (with [nvn] rec_hash on, "
                                "the records are hashed at the API and compared with what was played, per submission)");
-            return true;
+            return RecMode::Loopback;
         }
-        if (!s.empty() && s != "inline") NXLOG_W("nvn.rec", "replay_backend = %s is not inline or loopback (thread is step A2): inline", s.c_str());
-        return false;
+        if (s == "thread") {
+            NXLOG_I("nvn.rec", "replay_backend = thread: the draw path's commands are encoded into records that the back-end thread nvn-vk plays into "
+                               "the command buffer (with [nvn] rec_hash on, compared per submission with the records at the API)");
+            return RecMode::Thread;
+        }
+        if (!s.empty() && s != "inline") NXLOG_W("nvn.rec", "replay_backend = %s is not inline, loopback or thread: inline", s.c_str());
+        return RecMode::Inline;
     }();
     return v;
 }
@@ -33,6 +47,272 @@ bool front_hashable(const void* fn) { return rechash::on() && rechash::is_shim(f
 VkCommandBuffer front_cb() { return rechash::front_cb(); }
 void note_template(const VkDescriptorBufferInfo* p, uint32_t n) { rechash::note_template_buffers(p, n); }
 }  // namespace rec_detail
+
+// ---- [nvn] replay_backend = thread: the back end (issue 0081) ----------------------------------------------------------------
+// A single-producer / single-consumer stream of records in chunks. The producer (the render thread, through the Rec that owns the back
+// end) writes records into its chunk and publishes: chunk->pub = words of that chunk the consumer may read, then published_ = records
+// queued so far (release). When a record does not fit, the producer publishes the chunk's final size, links a free chunk behind it
+// (chunk->next, release) and goes on there. The consumer (nvn-vk) plays records until it has played `published_`, following `next`
+// when it reaches a chunk's end, and counts the chunks it has left (chunks_done_): the producer recycles them in order. played_ (release)
+// is what sync() waits for; once played_ == records queued, the consumer touches no command buffer until the next publish, so the front
+// may record directly, end, submit or reset the buffer. The target buffer (cb_) changes only then.
+namespace {
+uint32_t publish_every() {
+    static const uint32_t n = static_cast<uint32_t>(std::clamp<int64_t>(nxrt::config_get_int("nvn", "rec_publish", 32), 1, 1 << 20));
+    return n;
+}
+uint32_t spin_count() {   // [nvn] rec_spin: pause iterations before a waiting thread yields its processor (0: yield at once)
+    static const uint32_t n = static_cast<uint32_t>(std::clamp<int64_t>(nxrt::config_get_int("nvn", "rec_spin", 4000), 0, 1 << 30));
+    return n;
+}
+
+struct TChunk {
+    std::unique_ptr<uint64_t[]> w;
+    size_t cap = 0;
+    size_t used = 0;                        // producer
+    std::atomic<size_t> pub{0};             // words the consumer may read
+    std::atomic<TChunk*> next{nullptr};     // set once the producer has moved on (after the final pub)
+};
+
+class Backend {
+public:
+    Backend() {
+        wr_ = new_chunk(Rec::kChunkWords);
+        inflight_.push_back(wr_);
+        rd_ = wr_;
+        std::thread([this] { run(); }).detach();   // lives as long as the process (blocked in wait() between submissions)
+    }
+
+    // ---- producer (render thread) ----
+    Rec* owner = nullptr;
+    // The start of a record of `words` words (header included), stable until played.
+    uint64_t* alloc(size_t words) {
+        if (since_pub_ >= publish_every()) publish();   // every record before this one is complete
+        if (wr_->used + words > wr_->cap) next_chunk(words);
+        uint64_t* p = wr_->w.get() + wr_->used;
+        wr_->used += words;
+        ++queued_;
+        ++since_pub_;
+        ++st_records_;
+        return p;
+    }
+    void publish() {
+        if (!since_pub_) return;
+        wr_->pub.store(wr_->used, std::memory_order_release);
+        published_.store(queued_, std::memory_order_release);
+        since_pub_ = 0;
+        ++st_publishes_;
+        if (!active_.load(std::memory_order_relaxed)) activate(true);
+    }
+    // Publishes, then waits until the back end has played everything. Counts one sync. A record that threw while it played (the back
+    // end skips the rest up to here) throws on the front, where the submission's catch drops it (`rethrow`), or is logged (end / drop).
+    void wait(bool rethrow = true) {
+        publish();
+        wait_played();
+        if (fault_.load(std::memory_order_acquire)) {
+            fault_.store(false, std::memory_order_relaxed);
+            if (rethrow) throw std::runtime_error("nvn-vk: a record threw while it played");
+            NXLOG_E("nvn.rec", "nvn-vk: a record threw while it played; the records after it up to this sync were skipped");
+        }
+    }
+    // The abort path: the queued records that have not played yet are skipped (they may name objects the unwind destroyed), then waits.
+    void discard() {
+        discard_to_.store(queued_, std::memory_order_release);
+        wait(false);
+    }
+
+private:
+    void wait_played() {
+        ++st_syncs_;
+        if (played_.load(std::memory_order_acquire) >= queued_) return;
+        ++st_waits_;
+        const uint64_t t0 = __rdtsc();
+        const uint32_t spin = spin_count();
+        for (uint32_t i = 0; played_.load(std::memory_order_acquire) < queued_; ++i) {
+            if (i < spin) _mm_pause();
+            else SwitchToThread();
+        }
+        st_wait_cyc_ += __rdtsc() - t0;
+    }
+
+public:
+    // Only while the back end has played everything: the buffer the following records go into.
+    void set_target(VkCommandBuffer cb) { cb_.store(cb, std::memory_order_release); }
+    void activate(bool on) {
+        active_.store(on ? 1u : 0u, std::memory_order_release);
+        if (on) active_.notify_one();
+    }
+    RecStats stats() const {
+        RecStats s;
+        s.syncs = st_syncs_;
+        s.sync_waits = st_waits_;
+        s.sync_wait_cyc = st_wait_cyc_;
+        s.records = st_records_;
+        s.publishes = st_publishes_;
+        s.busy_cyc = busy_cyc_.load(std::memory_order_relaxed);
+        return s;
+    }
+
+private:
+    TChunk* new_chunk(size_t words) {
+        all_.push_back(std::make_unique<TChunk>());
+        TChunk* c = all_.back().get();
+        c->cap = std::max(Rec::kChunkWords, words);
+        c->w = std::make_unique<uint64_t[]>(c->cap);
+        return c;
+    }
+    void next_chunk(size_t words) {
+        const uint64_t done = chunks_done_.load(std::memory_order_acquire);
+        while (retired_ < done) {
+            free_.push_back(inflight_.front());
+            inflight_.pop_front();
+            ++retired_;
+        }
+        TChunk* c = nullptr;
+        for (size_t i = 0; i < free_.size(); ++i) {
+            if (free_[i]->cap >= words) {
+                c = free_[i];
+                free_.erase(free_.begin() + static_cast<std::ptrdiff_t>(i));
+                break;
+            }
+        }
+        if (!c) c = new_chunk(words);
+        c->used = 0;
+        c->pub.store(0, std::memory_order_relaxed);
+        c->next.store(nullptr, std::memory_order_relaxed);
+        wr_->pub.store(wr_->used, std::memory_order_release);
+        wr_->next.store(c, std::memory_order_release);   // publishes c's reset too
+        inflight_.push_back(c);
+        wr_ = c;
+    }
+
+    // ---- consumer (nvn-vk) ----
+    void run() {
+        log_set_thread_name("nvn-vk");
+        diag_register_thread("nvn-vk", nullptr);
+        rechash::set_playing(true);   // [nvn] rec_hash: every call this thread makes is a played record
+        uint64_t played = 0;
+        const uint32_t spin = spin_count();
+        uint32_t idle_n = 0;
+        for (;;) {
+            const uint64_t pub = published_.load(std::memory_order_acquire);
+            if (played == pub) {
+                if (!active_.load(std::memory_order_acquire)) {
+                    active_.wait(0u, std::memory_order_acquire);   // between submissions: sleep until the next one starts
+                    idle_n = 0;
+                } else if (idle_n++ < spin) {
+                    _mm_pause();
+                } else {
+                    SwitchToThread();
+                }
+                continue;
+            }
+            idle_n = 0;
+            const uint64_t t0 = __rdtsc();
+            const VkCommandBuffer cb = cb_.load(std::memory_order_acquire);
+            while (played < pub) {
+                const size_t end = rd_->pub.load(std::memory_order_acquire);
+                if (rpos_ < end) {
+                    const uint64_t* p = rd_->w.get() + rpos_;
+                    const auto* h = reinterpret_cast<const rec_detail::Hdr*>(p);
+                    if (played >= discard_to_.load(std::memory_order_acquire) && !fault_.load(std::memory_order_relaxed)) {
+                        try {
+                            h->play(cb, p + 2);
+                        } catch (...) {   // reported by the front's next wait; this thread must not end the process
+                            fault_.store(true, std::memory_order_release);
+                        }
+                    }
+                    rpos_ += h->words;
+                    ++played;
+                    continue;
+                }
+                TChunk* n = rd_->next.load(std::memory_order_acquire);
+                if (!n) {   // cannot happen: a published record past this chunk's end means the producer linked the next one first
+                    _mm_pause();
+                    continue;
+                }
+                rd_ = n;
+                rpos_ = 0;
+                chunks_done_.fetch_add(1, std::memory_order_release);
+            }
+            played_.store(played, std::memory_order_release);
+            busy_cyc_.fetch_add(__rdtsc() - t0, std::memory_order_relaxed);
+        }
+    }
+
+    // producer only
+    TChunk* wr_ = nullptr;
+    std::deque<TChunk*> inflight_;          // chunks the consumer may still read, oldest first (wr_ last)
+    std::vector<TChunk*> free_;
+    std::vector<std::unique_ptr<TChunk>> all_;
+    uint64_t retired_ = 0, queued_ = 0;
+    uint32_t since_pub_ = 0;
+    uint64_t st_syncs_ = 0, st_waits_ = 0, st_wait_cyc_ = 0, st_records_ = 0, st_publishes_ = 0;
+    // consumer only
+    TChunk* rd_ = nullptr;
+    size_t rpos_ = 0;
+    // shared, each on its own cache line
+    alignas(64) std::atomic<uint64_t> published_{0};
+    alignas(64) std::atomic<uint64_t> played_{0};
+    alignas(64) std::atomic<uint64_t> chunks_done_{0};
+    std::atomic<uint64_t> busy_cyc_{0};
+    alignas(64) std::atomic<VkCommandBuffer> cb_{VK_NULL_HANDLE};
+    std::atomic<uint32_t> active_{0};
+    std::atomic<uint64_t> discard_to_{0};   // records before this index are skipped (drop)
+    std::atomic<bool> fault_{false};        // a record threw: skip until the front's wait reports it
+};
+
+Backend* g_backend = nullptr;   // render thread creates it at the first thread-mode reset
+Backend& backend() {
+    if (!g_backend) g_backend = new Backend();   // never destroyed: its thread runs until the process ends
+    return *g_backend;
+}
+}  // namespace
+
+RecStats rec_stats() { return g_backend ? g_backend->stats() : RecStats{}; }
+
+namespace {
+struct SyncSite { const char* file = nullptr; uint32_t line = 0; uint64_t n = 0; };
+SyncSite g_sites[128];
+uint64_t g_sites_other = 0;   // the table was full
+}  // namespace
+
+void rec_note_sync(const char* file, uint32_t line) {
+    size_t h = (reinterpret_cast<uintptr_t>(file) >> 3) * 31u + line;
+    for (size_t k = 0; k < 128; ++k) {
+        SyncSite& s = g_sites[(h + k) & 127];
+        if (s.file == file && s.line == line) { ++s.n; return; }
+        if (!s.file) { s.file = file; s.line = line; s.n = 1; return; }
+    }
+    ++g_sites_other;
+}
+
+std::string rec_sync_sites(double frames, int top) {
+    std::vector<const SyncSite*> v;
+    for (const SyncSite& s : g_sites)
+        if (s.file && s.n) v.push_back(&s);
+    std::sort(v.begin(), v.end(), [](const SyncSite* a, const SyncSite* b) { return a->n > b->n; });
+    std::string out;
+    char b[160];
+    for (int i = 0; i < top && i < static_cast<int>(v.size()); ++i) {
+        const char* f = v[i]->file;
+        for (const char* p = f; *p; ++p)
+            if (*p == '/' || *p == '\\') f = p + 1;
+        std::snprintf(b, sizeof b, "%s%s:%u %.1f", out.empty() ? "" : ", ", f, v[i]->line, static_cast<double>(v[i]->n) / frames);
+        out += b;
+    }
+    if (g_sites_other) {
+        std::snprintf(b, sizeof b, ", (table full) %.1f", static_cast<double>(g_sites_other) / frames);
+        out += b;
+    }
+    for (SyncSite& s : g_sites) s.n = 0;
+    g_sites_other = 0;
+    return out;
+}
+
+void rec_sync_active() {
+    if (g_backend && g_backend->owner) g_backend->owner->sync();
+}
 
 namespace {
 constexpr size_t words_of(size_t bytes) { return (bytes + 7) / 8; }
@@ -56,19 +336,83 @@ template <class T> const T& of(const void* payload) { return *static_cast<const 
     } while (0)
 }  // namespace
 
-void Rec::reset(VkCommandBuffer cb, bool loopback) {
+Rec::~Rec() {
+    if (thr_) end();
+    if (g_backend && g_backend->owner == this) g_backend->owner = nullptr;
+}
+
+void Rec::reset(VkCommandBuffer cb, RecMode mode) {
+    if (thr_) drop();   // the back end is done with the old buffer
+    if (mode != RecMode::Thread && g_backend && g_backend->owner == this) {
+        g_backend->activate(false);
+        g_backend->owner = nullptr;
+    }
+    if (mode == RecMode::Thread) {
+        Backend& b = backend();
+        if (b.owner && b.owner != this) {   // one Rec at a time records through the back end
+            NXLOG_W("nvn.rec", "replay_backend = thread: a second Rec took the back end over (the first is synced)");
+            b.owner->sync();
+            b.owner->thr_ = false;
+            b.owner->loop_ = false;
+        }
+        b.owner = this;
+        b.set_target(cb);
+        b.activate(true);
+    }
     cb_ = cb;
-    loop_ = loopback;
-    hash_ = loopback && rechash::on();
-    note_ = !loopback && rechash::on();
+    thr_ = mode == RecMode::Thread;
+    loop_ = mode != RecMode::Inline;
+    hash_ = loop_ && rechash::on();
+    note_ = !loop_ && rechash::on();
     for (size_t i = 0; i <= chunk_ && i < chunks_.size(); ++i) chunks_[i].used = 0;
     chunk_ = 0;
     pending_ = 0;
     if (loop_) rechash::set_pending(false);
 }
 
+void Rec::drop() {
+    if (thr_) {   // what has not played is skipped; returns once the back end no longer uses the buffer the caller discards
+        backend().discard();
+        played_ += pending_;
+    }
+    for (size_t i = 0; i <= chunk_ && i < chunks_.size(); ++i) chunks_[i].used = 0;
+    chunk_ = 0;
+    pending_ = 0;
+    if (loop_) rechash::set_pending(false);
+}
+
+void Rec::end() {
+    if (!thr_) return;
+    backend().wait(false);   // after the last sync in the submission's try: a fault here is logged, not thrown
+    rechash::set_pending(false);
+    played_ += pending_;
+    pending_ = 0;
+    backend().activate(false);
+}
+
+void Rec::retarget(VkCommandBuffer cb) {
+    if (thr_) {
+        sync();
+        backend().set_target(cb);
+    }
+    cb_ = cb;
+}
+
+void Rec::publish() {
+    if (thr_) backend().publish();
+}
+
 void* Rec::alloc(size_t bytes, rec_detail::PlayFn play) {
     const size_t words = 2 + words_of(bytes);
+    if (thr_) {
+        uint64_t* p = backend().alloc(words);
+        auto* h = reinterpret_cast<rec_detail::Hdr*>(p);
+        h->play = play;
+        h->words = static_cast<uint32_t>(words);
+        h->pad = 0;
+        if (!pending_++) rechash::set_pending(true);
+        return p + 2;
+    }
     if (chunks_.empty()) chunks_.push_back({std::make_unique<uint64_t[]>(std::max(kChunkWords, words)), std::max(kChunkWords, words), 0});
     if (chunks_[chunk_].used + words > chunks_[chunk_].cap) {
         if (chunks_[chunk_].used) ++chunk_;
@@ -92,6 +436,13 @@ void* Rec::alloc(size_t bytes, rec_detail::PlayFn play) {
 }
 
 void Rec::play() {
+    if (thr_) {
+        backend().wait();
+        rechash::set_pending(false);
+        played_ += pending_;
+        pending_ = 0;
+        return;
+    }
     rechash::set_playing(true);
     for (size_t i = 0; i <= chunk_ && i < chunks_.size(); ++i) {
         Chunk& c = chunks_[i];

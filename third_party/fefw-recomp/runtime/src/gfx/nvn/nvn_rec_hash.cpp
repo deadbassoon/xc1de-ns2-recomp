@@ -2,7 +2,10 @@
 // [nvn] rec_hash: see nvn_rec_hash.h.
 #include "nvn_rec_hash.h"
 
+#include <intrin.h>
+
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -178,8 +181,15 @@ void ser_bytes(Rec& r, const void* p, size_t n) {
 // ---- state --------------------------------------------------------------------------------------------------------------
 namespace {
 struct Tgt { VkCommandBuffer cb = VK_NULL_HANDLE; uint64_t serial = 0; Rec rec; };
-thread_local Tgt t_main, t_pro;
-thread_local Rec t_front, t_played;     // [nvn] replay_backend = loopback: records hashed at Rec's API / as Rec played them
+// The submission's buffer and the played stream are shared: with [nvn] replay_backend = thread the front's direct calls and the back end's
+// played records both go into the submission's buffer (Rec::sync orders them; g_main_lock covers a site that missed its sync, which is
+// counted). The prologue and the front stream are the front's own.
+Tgt t_main;
+std::atomic<VkCommandBuffer> g_main_cb{VK_NULL_HANDLE};
+std::atomic_flag g_main_lock = ATOMIC_FLAG_INIT;
+thread_local Tgt t_pro;
+thread_local Rec t_front;               // [nvn] replay_backend = loopback / thread: records hashed at Rec's API
+Rec g_played;                           // ... and as Rec played them (thread: on nvn-vk)
 thread_local bool t_pending = false, t_playing = false;
 const VkCommandBuffer kFrontCb = reinterpret_cast<VkCommandBuffer>(static_cast<uintptr_t>(0x5EC0F0F0F0F0F0F1ull));
 std::vector<const void*> g_shims;       // the installed shim addresses (sorted): Rec hashes at its API only through these
@@ -196,18 +206,25 @@ uint32_t add(const char* name, void (*inst)()) { reg().push_back({name, inst}); 
 const char* fn_name(uint32_t id);
 void note_unsynced(uint32_t id);
 // The accumulators a call is hashed into (at most two: the submission's and, while Rec plays, the played one).
-inline int targets(VkCommandBuffer cb, uint32_t id, Rec** ts) {
+inline int targets(VkCommandBuffer cb, uint32_t id, Rec** ts, bool* lock) {
     if (!cb) return 0;
     if (cb == kFrontCb) { ts[0] = &t_front; return 1; }
-    if (cb == t_main.cb) {
+    if (cb == g_main_cb.load(std::memory_order_relaxed)) {
+        *lock = true;
+        while (g_main_lock.test_and_set(std::memory_order_acquire)) _mm_pause();
         ts[0] = &t_main.rec;
-        if (t_playing) { ts[1] = &t_played; return 2; }
+        if (t_playing) { ts[1] = &g_played; return 2; }
         if (t_pending) note_unsynced(id);
         return 1;
     }
     if (cb == t_pro.cb) { ts[0] = &t_pro.rec; return 1; }
     return 0;
 }
+
+struct MainLock {
+    bool held = false;
+    ~MainLock() { if (held) g_main_lock.clear(std::memory_order_release); }
+};
 
 // The 10 s summary and the log trigger (render thread only).
 struct Stats {
@@ -223,9 +240,12 @@ struct Stats {
     PFN_##NAME real_##NAME;                                                                       \
     uint32_t id_##NAME;                                                                           \
     void VKAPI_CALL shim_##NAME SIG {                                                             \
-        Rec* ts_[2];                                                                              \
-        const int nt_ = targets(cb, id_##NAME, ts_);                                              \
-        for (int k_ = 0; k_ < nt_; ++k_) { Rec* r_ = ts_[k_]; r_->begin(id_##NAME); BODY }       \
+        {                                                                                         \
+            Rec* ts_[2];                                                                          \
+            MainLock lk_;   /* released even if BODY throws */                                    \
+            const int nt_ = targets(cb, id_##NAME, ts_, &lk_.held);                               \
+            for (int k_ = 0; k_ < nt_; ++k_) { Rec* r_ = ts_[k_]; r_->begin(id_##NAME); BODY }   \
+        }                                                                                         \
         if (cb == kFrontCb) return;                                                               \
         real_##NAME CALL;                                                                         \
     }                                                                                             \
@@ -353,18 +373,20 @@ void note_template_buffers(const VkDescriptorBufferInfo* p, uint32_t n) {
 
 void retarget_main(VkCommandBuffer cb) {
     if (!g_on) return;
+    g_main_cb.store(cb, std::memory_order_relaxed);
     t_main.cb = cb;    // the hash, the serial and the front/played streams carry on: one submission across its split command buffers
 }
 
 void sub_begin(VkCommandBuffer cb, uint64_t serial) {
     if (!g_on) return;
+    g_main_cb.store(cb, std::memory_order_relaxed);
     t_main.cb = cb;
     t_main.serial = serial;
     t_main.rec.reset();
     t_pro.cb = VK_NULL_HANDLE;
     t_pro.rec.reset();
     t_front.reset();
-    t_played.reset();
+    g_played.reset();
 }
 
 VkCommandBuffer front_cb() { return kFrontCb; }
@@ -374,9 +396,9 @@ void set_playing(bool on) { t_playing = on; }
 LoopCheck loop_check() {
     LoopCheck c;
     c.front = t_front.full;
-    c.played = t_played.full;
+    c.played = g_played.full;
     c.front_calls = t_front.calls;
-    c.played_calls = t_played.calls;
+    c.played_calls = g_played.calls;
     c.subs = g_loop_subs;
     c.mismatches = g_loop_bad;
     c.unsynced = g_unsynced;
@@ -408,16 +430,16 @@ void sub_end(uint64_t frame) {
     ++st.subs;
     ++st.total;
     st.calls += t_main.rec.calls + t_pro.rec.calls;
-    if (t_front.calls || t_played.calls) {   // [nvn] replay_backend = loopback
+    if (t_front.calls || g_played.calls) {   // [nvn] replay_backend = loopback
         ++g_loop_subs;
         ++g_loop_subs_win;
-        if (t_front.full != t_played.full || t_front.calls != t_played.calls) {
+        if (t_front.full != g_played.full || t_front.calls != g_played.calls) {
             ++g_loop_bad;
             ++g_loop_bad_win;
             if (g_loop_bad <= 10)
                 NXLOG_W("nvn.rechash", "loopback: sub %llu: records at the API %u calls %016llx, played %u calls %016llx: MISMATCH",
-                        static_cast<unsigned long long>(t_main.serial), t_front.calls, static_cast<unsigned long long>(t_front.full), t_played.calls,
-                        static_cast<unsigned long long>(t_played.full));
+                        static_cast<unsigned long long>(t_main.serial), t_front.calls, static_cast<unsigned long long>(t_front.full), g_played.calls,
+                        static_cast<unsigned long long>(g_played.full));
         }
     }
     for (uint32_t i = 0; i < kMaxFn; ++i) st.fn[i] += t_main.rec.per_fn[i] + t_pro.rec.per_fn[i];
