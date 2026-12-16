@@ -88,6 +88,23 @@ if ($SymbolsFile -and (Test-Path -LiteralPath $SymbolsFile)) {
     foreach ($s in $syms) { if (-not $mine.ContainsKey(('{0:x}-{1}' -f $s.Addr, $s.Module))) { $kept.Add($s) } }
     foreach ($o in $mine.Values) { $o | Add-Member -NotePropertyName Ours -NotePropertyValue $true; $kept.Add($o) }
     $ours = $mine.Count
+    # A wrong address is caught here: every fn row must be a function entry (f_<va>) of the lift it is merged against.
+    $fnRows = @($mine.Values | Where-Object { $_.Kind -eq 'fn' -and $_.Module -eq 'main' })
+    $mainDir = Join-Path $LiftDir 'main'
+    if ($fnRows.Count -and (Test-Path -LiteralPath $mainDir)) {
+        $entries = [System.Collections.Generic.HashSet[string]]::new()
+        $fre = [regex]'\bvoid f_([0-9a-f]+)\('
+        foreach ($cf in Get-ChildItem -LiteralPath $mainDir -Filter 'c_*.cpp') {
+            foreach ($cl in [System.IO.File]::ReadLines($cf.FullName)) {
+                if ($cl.Contains('void f_')) { $fm = $fre.Match($cl); if ($fm.Success) { [void]$entries.Add($fm.Groups[1].Value) } }
+            }
+        }
+        if ($entries.Count) {
+            foreach ($r in $fnRows) {
+                if (-not $entries.Contains(('{0:x}' -f $r.Addr))) { Write-Warning ("symbols.tsv: fn {0} (0x{1:x}) is not a function entry in the lift" -f $r.Name, $r.Addr) }
+            }
+        }
+    }
     $syms = $kept
 }
 
