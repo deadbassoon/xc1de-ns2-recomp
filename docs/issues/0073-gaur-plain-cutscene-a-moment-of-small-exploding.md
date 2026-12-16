@@ -78,10 +78,26 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
 9. [read] Grass: the glitch frame's grass is right and the broken geometry is the character models; the dense grass draw
    (0060) and the pool / stream (0064) write only grass instance records. Run 2 (all grass changes off) was clean, but so were
    3 of 4 baseline runs, so it neither convicts nor clears grass by itself.
+10. [measured] 2026-12-16 loop of the repro script with `nvn.bind_snapshot=0, nvn.trace_program_rewrite=1` (old live-read
+   behaviour, user ini, -DebugMode; settings: those two keys `(-Set)` over the user ini), shots every 10 frames, scanned with a
+   dark-pixel outlier test per shot (the glitch frame had 3x its neighbours' count) plus the log. 5 runs completed (the machine's
+   run queue was busy with other agents' soaks; runs 6-8 did not start in reasonable time and were cancelled):
+   | run | glitch in shots | `program rewrite: bind` lines | SetShaders-on-bound lines (first 20 logged only) | where |
+   |---|---|---|---|---|
+   | 20261216-004122 | no | 1 (stage 0, live = null) | 20 | 103.5 s, map load |
+   | 20261216-005017 | no | 0 | 20 | |
+   | 20261216-005531 | no | 2 (stage 1, live = null) | 20 | 146.68 s, ~1.4 s after walk end = the cut to Juju |
+   | 20261216-011611 | no | 0 | 20 | |
+   | 20261216-012602 | no | 1 (stage 0, live = null) | 20 | 146.28 s, the cut window |
+   No `draw without a vertex shader` line in any. So: no glitch in 5 runs (the base rate ~1 in 4 makes that unremarkable), but
+   in 3 of 5 runs the replay read a program whose live stage was null (caught between SetShaders' null-out and fill) for a bind
+   recorded under the previous serial, two of them in the cutscene's cut window. The race of evidence 8 is real and fires at the
+   cut. What it did on screen in those runs (one dropped draw, 10-frame shot cadence) was not visible. The black-spike form
+   needs the live program to hold another program's shaders instead of null, not seen yet.
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
-Narrowed, not proven (needs the probe below). Leading hypothesis [read in code + measured correlation]: a record/replay race on
+Narrowed; the race is measured (evidence 10), its link to the black spikes is not. Leading hypothesis [read in code + measured correlation]: a record/replay race on
 program objects in the RT's NVN back end. Draws recorded before the cut bind programs by pointer; when the cut loads Juju's and
 Otharon's materials the game calls nvnProgramSetShaders (evidence 7) on program objects, possibly ones bound in frames the render
 thread has not replayed yet; the replay then reads their new or half-written `stage[]` (evidence 8): characters drawn with another
@@ -107,6 +123,7 @@ the old/new vertex shader hash and the frame; in `nvnProgramSetShaders` count ca
 a recorded command buffer). Run `tests/tt/cutscene_glitch_0073.tt` once: a mismatch count > 0 at the cut confirms the cause
 (without needing the glitch to show in the shots); 0 rejects it, and the next suspect is the pool capture of GPU-written morph
 vertex buffers (`nvn_gpu_pool.cpp:1369-1440`, `mirror_gfx_subpage`), A/B `nvn.mirror_capture=0` with the user.
+If the glitch still shows with the snapshot (bind_snapshot=1, the default): A/B `nvn.mirror_capture=0` with the user (next step, not implemented here).
 Step 2 (fix, if confirmed): snapshot the six `stage[]` pointers (ShaderInfo lives in the shader cache) into the recorded bind
 (a larger `P_BindProgram`) and replay from the snapshot, as NVN hardware does; build `stage[]` in a local array in
 `nvnProgramSetShaders` and publish it whole. Keep `linked` / `missing` consistent with the snapshot. Unit test in the RT tests:
@@ -123,7 +140,7 @@ Original triage suspects: split the suspects with A/B runs on the fixture before
 Unit test `program_and_pool_objects_are_held` (RT tests/gfx/test_nvn_cmd_state.cpp) extended: records a bind, then rewrites the
 program (stage[0] = null, serial++), and checks the recorded payload and `bind_program_stage` still give the recorded shader. It
 cannot be built against the old payload (no `stage[]` field): before the fix a replay read the live program by construction.
-ctest: 166/166 pass (tools\ci\unit-tests.ps1). Game: run 20261215-234811 (`nvn.trace_program_rewrite=1, nvn.bind_snapshot=0`, user
+ctest: 166/166 pass (tools\ci\unit-tests.ps1). Game: 5 further old-behaviour runs, evidence 10 (3 of 5 replayed a bind against a null live stage; none glitched, so outcome (c): the visible glitch was not reproduced, the cause is not confirmed). Run 20261215-234811 (`nvn.trace_program_rewrite=1, nvn.bind_snapshot=0`, user
 ini, fixture script): PASS, 0 rewritten binds replayed, no glitch in the shots (1 in 4 baseline), so the old behaviour did not
 mismatch in that run either; the race is unconfirmed in game. Snapshot on (default) + probe: run 20261216-000044 PASS, 0 errors, settings `nvn.trace_program_rewrite=1 (-Set)` over the user ini. See Root cause.
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
@@ -161,3 +178,4 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
 - 2026-12-15 23:41: status in-progress -> in-progress; branch feature/cutscene-glitch -> feature/cutscene-glitch
 - 2026-12-16 (xc1de-feature): probe + snapshot fix + unit test built and checked (check.ps1 ok, 166/166 ctest). Probe run: 0 rewritten binds, glitch did not show; cause unconfirmed, fix is NVN-correct hardening. Status fix-ready for the user's try.
 - 2026-12-16 00:18: status in-progress -> fix-ready
+- 2026-12-16 (xc1de-feature, coordinator request): 5 old-behaviour runs, no glitch, 3 with a replayed rewritten bind (evidence 10); 3 more cancelled (queue). Snapshot kept (NVN semantics). Next if it recurs: mirror_capture A/B.
