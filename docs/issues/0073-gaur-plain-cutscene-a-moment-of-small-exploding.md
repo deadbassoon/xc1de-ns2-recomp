@@ -31,6 +31,10 @@ just before the trigger: fixture `cutscene-glitch` (tests/fixtures.tsv; user slo
 `F:\Games\XB\work\logs\play-1797403508.log` (ma0301, ends 22:49).
 
 ## Repro
+0. (2026-12-16, the reliable one, upstream form) `agent-run.ps1 -Save film-0027 -Script tests\tt\event_theater_0073.tt
+   -Seconds 300 -DebugMode -UserIni -Set hdr.mode=off,nvn.mirror_capture=0`: Event Theater 未来を掴む者, the
+   "ダンバン まさか貴様!?" close-up (~3 s after the 16-56 KiB pool burst at ~237-241 s) has Dunban's hair exploded on every
+   shot. With the defaults (capture on) the sandbox has not shown the milder form yet (evidence 15).
 1. `agent-run.ps1 -Save cutscene-glitch` with the user's settings above (and without the capture), load slot 1, walk straight
    forward ~5 s (the user's direction, 2026-12-15) into the trigger, watch the cutscene start; shots around it.
 2. Scripted: `agent-run.ps1 -Save cutscene-glitch -Script tests\tt\cutscene_glitch_0073.tt -Seconds 190 -DebugMode -UserIni`
@@ -111,10 +115,77 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    `bind_snapshot` (not in 0.0.3), no 4K / shadow_scale 4 / grass x4, no OBS mentioned. So the glitch is in the upstream
    runtime, independent of push_uniforms / ubo_only_rebind and of our grass, shadow and MT-replay work, and the bind snapshot
    does not cover it. Better repro: the Event Theater (main menu > Extras) replays a named cutscene on demand.
+13. [measured] 2026-12-16 (investigator, cutscene-vertex): the four upstream #13 videos (960x540 60 fps, downloaded to the session
+   scratchpad, not kept) frame by frame: (a) Dunban close-up after the Monado scene ("Seizing The Future"): thin black
+   slivers from his hair to the screen edge on 5 of 20 consecutive frames, clean frames between; (b) the cut from a wide
+   battle shot to a Dunban close-up: one frame with a huge dark triangle; (c) Dickson / Dunban / Mumkhar two-shot: for ~1 s,
+   whole-screen dark-navy (the scene's fog colour) wedges on about half the frames, alternating with clean frames. So the
+   form is: vertices thrown to infinity (w ~ 0 or huge: triangles across the screen, filled with fog colour / black), on some
+   frames of a shot and not on the next ones, alternating. Alternating good / bad frames point at per-frame data (ring
+   buffers) read in the wrong frame, not at a broken mesh or a CPU math error (those would be steady). The upstream log
+   says `nvn.pool: mirror_capture: off` (so acquire_wait on, present_ahead 0 there): **the glitch does not need
+   mirror_capture**. Repro place: "Seizing The Future" = 未来を掴む者 = Event Theater > メインストーリー > 第一章, second entry,
+   reachable with fixture `film-0027` and the menu path of `tests/tt/film_0027.tt` (issue 0027).
+14. [read in code] Where a GPU read can see bytes of the wrong frame with mirror_capture on (RT `src/gfx/nvn/nvn_gpu_pool.cpp`):
+   pages the CPU wrote are captured on the game thread at each submit call (`mirror_capture_take`, :1695), but (a) a page's
+   **first use** is copied from the pool's live bytes on the render thread at replay time (`cap_ensure_slow`, :1325-1361,
+   `std::memcpy(u.ptr, m.pg->base + p * kPageBytes, ...)`), so with the render thread behind the game the copy can hold a
+   later frame's bytes; pages become "first use" again after `[nvn] mirror_valid_s` (60 s unused) or Map/UnmapPhysicalMemory;
+   (b) heap (non-VAMM) mirrors are skipped by the submit capture (:1712, "heap pools: the replay") and are read at replay;
+   (c) any escape (`LIVE reads (escapes)` in the 10 s `mirror_capture` log line) reads the live pool at GPU time. In the
+   user's session of evidence 11 (`play-1797452822.log`) all escape counters are 0 every 10 s, first-use copies 0.1-33 MiB
+   per 10 s (33 MiB at the map load, 1-2 MiB during the cutscene). [read] / [measured: log]
+15. [measured] Event Theater repro runs (installed DLL dev 480e7f8 = `-Build <main>\build\rt`, `-Save film-0027`, `-UserIni`,
+   `-DebugMode`, script = the menu path of `tests/tt/film_0027.tt` then `@shot` every 10 frames for 1700 shots through
+   未来を掴む者; scanned with a transient-pixel test: pixels unlike both neighbour shots while the neighbours agree, top
+   candidates looked at). summary.json `settings`: the install's ini values `(ini)` (3840x2160, DLSS K, shadow_scale 4,
+   grass_distance 4, grass_dense_max 2.5, mirror_capture / present_ahead / snapshot_instances `auto`,
+   mirror_gfx_storage_writeback 0), `xc1de.fps 120 (agent-run)`, plus the `-Set` keys below. Runs in
+   `F:\Games\XB\work\sandbox\cutscene-vertex\runs\`.
+   | run | -Set | result |
+   |---|---|---|
+   | 20261216-132747 | (none) | unusable: the display reports HDR now, `-UserIni` runs in HDR, every shot is an HDR capture that holds the present ~2.7 s |
+   | 20261216-133426 | `hdr.mode=off` | 1700 shots, 99.5 fps: **no exploded geometry** in any top candidate (motion, flashes and Dunban's breathing only) |
+   | 20261216-134240 | `hdr.mode=off`, no shots, desktop recording | unusable: the sandbox game is not on the visible desktop (the recording was deleted) |
+   | 20261216-135027 | `hdr.mode=off, nvn.mirror_capture=0` | **reproduced, heavily**: shots s0884-s0895 (the "ダンバン まさか貴様!?" close-up, ~120 frames) all show Dunban's hair shattered into black polygons over his face and black wedges to the screen edge, every shot; the upstream #13 form. Kept: `keep\s0884-s0895.png` |
+   | 20261216-135723 | `hdr.mode=off, nvn.mirror_capture_at=replay` | clean, the same close-up too (`keep\s1237-s1249.png`): taking the CPU's writes at replay instead of at submit does **not** bring it back, so it is not "the CPU wrote the next frame before the replay" |
+   | 20261216-140435 | `hdr.mode=off, nvn.mirror_capture=0, nvn.mirror_cpu_snapshot=0` | **clean**, the same close-up too (`keep\s0838-s0847.png`): with the copies off, the replay-time CPU snapshot is what breaks the hair |
+   The close-up starts right after a burst of small new pools (16-56 KiB, flags 0x64, at ~237.3 s in every run: `device-local
+   copy` lines), so the broken mesh is fresh per-scene data.
+   Note: a shot waits for the GPU to finish its frame (`vk_renderer.cpp:1013-1020`, `vkWaitForFences`), so shots drain the
+   render thread's lead every 10 frames: the sandbox shots understate anything that needs the render thread to lag.
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
-Narrowed; the race is measured (evidence 10), its link to the black spikes is not. Leading hypothesis [read in code + measured correlation]: a record/replay race on
+**2026-12-16 (cutscene-vertex), two parts.**
+
+A. The upstream #13 form (the heavy one) is found [measured, evidence 15: 1 run each way, the broken close-up on all 12
+shots vs on none]: with `mirror_capture` off (upstream 0.0.3's default, and ours on a card whose copies' budget is under
+1536 MiB) the replay-time CPU snapshot `[nvn] mirror_cpu_snapshot` breaks per-frame character geometry (Dunban's hair in
+未来を掴む者); with the snapshot off the same scene is clean. Mechanism [read, not proven by a probe]: `resolve_read`
+(RT `src/gfx/nvn/nvn_gpu_pool.cpp:1950-2020`) serves a vertex range that has a recently CPU-written page in its 512 KiB block
+from a copy of the pool's host bytes taken when the draw is recorded. Vertex data the GPU itself writes in the same
+submission (graphics-stage storage writes, XC1DE's per-frame skinned / morphed meshes, issue 0011's notes) is in host memory
+only after the GPU ran, so the copy holds stale or other bytes. `gpu_wr_done` (:752) keeps out pages whose `gpu_wr` serial is
+not complete, but `gpu_wrote` (nvn_replay.cpp:475, :3513) marks them only when the writing draw is recorded, and a block
+already snapshotted earlier in the submission is served again from `blk_map` / the MRU (:1958-1976) without that check.
+Which of the two applies here is [guess]; the probe below tells.
+
+B. Our build (mirror_capture on, the user's) still shows a milder form (evidence 11) that the sandbox has not reproduced:
+4 capture-on runs of the same cutscene were clean (default; `mirror_capture_at=replay`; `mirror_gfx_subpage=0`; plus
+the 0073 Gaur runs, 1 in ~9). Shots drain the render lead (evidence 15 note), the user's play does not. In capture mode the
+same class of fault has two openings [read, not measured]: (1) a capture of a page the CPU wrote also copies the pool's
+stale bytes over GPU-written vertices that live only in the copy (`mirror_gfx_storage_writeback = 0`, XC1DE's default,
+xc1de/src/boot.cpp:146); `mirror_gfx_subpage` (nvn_gpu_pool.cpp:1369-1507) protects only head/tail sub-pages of ranges
+already seen as a vertex buffer, in the same submission, without recent CPU writes inside: the first frames of a new
+mesh (a cut, a new LOD) are not covered; (2) first-use copies at replay (`cap_ensure_slow`, :1325) of new pools (bursts of
+16-56 KiB pools at scene changes, evidence 15) read the pool's live bytes at replay time, after the game moved on.
+Not the cause in capture mode: CPU writes landing between submit and replay in general (`mirror_capture_at=replay` clean).
+
+Earlier hypothesis (program rewrite race, below) stays as hardening; it does not explain A (bind_snapshot is not in 0.0.3
+either way, and the snapshot toggle alone flips A).
+
+Narrowed (2026-12-15); the race is measured (evidence 10), its link to the black spikes is not. Leading hypothesis [read in code + measured correlation]: a record/replay race on
 program objects in the RT's NVN back end. Draws recorded before the cut bind programs by pointer; when the cut loads Juju's and
 Otharon's materials the game calls nvnProgramSetShaders (evidence 7) on program objects, possibly ones bound in frames the render
 thread has not replayed yet; the replay then reads their new or half-written `stage[]` (evidence 8): characters drawn with another
@@ -127,6 +198,26 @@ a new `Program`, which is safe: the command list holds the old one), and "new to
 cutscene on the recomp; the gaur-plain fixture is after meeting Juju, so ask).
 
 ## Fix
+**Proposed 2026-12-16 (for xc1de-feature; nothing changed yet):**
+1. Probe first (debug key `[nvn] trace_vb_clobber` in `kDebugKeys`, `nvn_gpu_pool.cpp`): count and log (first 50, then
+   every 1024th; pool, range, frame, the writer's shader hash from `mirror_gfx_write_probe`) every time a copy of the pool's
+   host bytes is served over a range a graphics storage write produced: (A) `resolve_read` block / exact snapshots and
+   `blk_map` / MRU hits whose pages have `gpu_wr` == the current serial or a not-complete one; (B) in capture mode,
+   `cap_put` runs (CPU-write captures) and `cap_ensure_slow` first-use copies that overlap a CopyOnly (`gfx_no_wb`) range
+   written in the last N submissions. Run `tests/tt/event_theater_0073.tt` with `nvn.mirror_capture=0` (A must count at
+   ~237-243 s) and with defaults (B: any count at all is the residual's opening).
+2. Fix A (deterministic, small): a range written on the GPU in the current submission is never served from a CPU snapshot:
+   when `gpu_wrote` marks pages, drop the overlapping `blk_map` / MRU / `g_snap_cache` entries (bump `blk_map.gen`), and check
+   `gpu_wr_done` on cache hits too. Also hardens our low-VRAM fallback (capture off under 1536 MiB of copies), and is the fix
+   for upstream #13 (offer it upstream).
+3. Fix B, by what the probe shows: a capture of a CPU-written page keeps the copy's bytes in byte ranges a CopyOnly GPU write
+   produced (exclusion like the in-flight `excl_for` ranges, but until the CPU writes inside the range) instead of the
+   sub-page heuristic; first-use copies of new pools taken at submit (a pre-scan of the submitted lists' vertex / index /
+   uniform ranges in `mirror_capture_take`) rather than at replay.
+Regression check: `tests/tt/event_theater_0073.tt` with `-Set hdr.mode=off,nvn.mirror_capture=0`: before, the
+"ダンバン まさか貴様!?" close-up is broken on every shot (run 20261216-135027); after fix 2, clean. For B: the probe count 0
+over the same script with defaults, and the user's Gaur Plain verify (below).
+
 Done (feature/cutscene-glitch): `P_BindProgram` now carries the program's six `stage[]` pointers and `serial` as of record time
 (`api_cmd_state.cpp` nvnCommandBufferBindProgram); the replay (`apply_bind_program`, `bind_is_same`, the run_list BindProgram) reads
 them through `bind_program_stage` (`api_program.cpp`), as NVN hardware's bind copies state. `[nvn] bind_snapshot` (default 1; 0 =
@@ -178,6 +269,10 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
 2. If it still glitches: set `[debug] enabled 1`, `[nvn] trace_program_rewrite 1`, reproduce, and send the log (a `program rewrite: bind`
    line means the race was real and something else remains; none means the cause is elsewhere, next suspect `mirror_capture`
    A/B in Fix step 1).
+3. (2026-12-16, optional, helps part B of the Root cause before the probe lands) Gaur Plain save, walk into the trigger 3 times
+   each with: (a) the defaults; (b) `[nvn] mirror_gfx_storage_writeback = 1` (the waterfall mist blink of issue 0011 may come
+   back: that is expected); (c) `[nvn] present_ahead = 0`. Note per setting whether Sharla / Reyn / the cliffs still break, and
+   send the three logs. (b) clean = the CPU captures over GPU-written vertices; (c) clean = it needs the render thread's lead.
 
 ## History
 - 2026-12-15 22:56: new
@@ -199,3 +294,8 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
 - 2026-12-16: reopened: user still sees exploding vertices in the cutscene on dev @ 480e7f8 (evidence 11)
 - 2026-12-16 12:34: status fix-ready -> reopened; found_in dev@75edcb6 -> dev@480e7f8
 - 2026-12-16 13:20: status reopened -> in-progress; branch feature/cutscene-glitch -> feature/cutscene-vertex
+- 2026-12-16 (xc1de-investigator, cutscene-vertex): reliable repro of the upstream #13 form: Event Theater 未来を掴む者
+  (`tests/tt/event_theater_0073.tt`, fixture film-0027) with `nvn.mirror_capture=0` breaks Dunban's hair on every shot of one close-up;
+  `nvn.mirror_cpu_snapshot=0` makes it clean (cause A, nvn_gpu_pool.cpp resolve_read snapshot). Capture-on (our default) clean in 4
+  runs, the user's milder form not reproduced (cause B narrowed to host-byte copies over GPU-written vertices). Next: xc1de-feature,
+  probe `[nvn] trace_vb_clobber` + fix A (Fix 1-2); optional user A/B (Verify 3).
