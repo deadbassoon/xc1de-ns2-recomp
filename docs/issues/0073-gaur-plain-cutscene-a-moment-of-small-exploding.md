@@ -139,3 +139,4 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
 - 2026-12-15 (main session): user: tonight was the first time they watched this cutscene on the recomp, so "new tonight" is
   not a regression signal (not tied to 0060/0064). Next (fresh session): xc1de-feature, Fix step 1 (the
   `[nvn] trace_program_rewrite` probe), then step 2 if confirmed.
+- 2026-12-15 23:41: status in-progress -> in-progress; branch feature/cutscene-glitch -> feature/cutscene-glitch
