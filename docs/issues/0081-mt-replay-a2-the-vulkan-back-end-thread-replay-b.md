@@ -105,6 +105,31 @@ Not a defect: step A2 of the MT replay plan (the Vulkan back-end thread).
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+Runs are under `F:\Games\XB\work\sandbox\rec-thread\runs\<stamp>`; all `-DebugMode`, reference ini unless `-UserIni`; `settings` off default
+quoted per run (besides the agent-run/launch.env ones every run has).
+1. **Unit test** `RT/tests/gfx/test_nvn_rec.cpp` (group `gfx_nvn_rec`, 10 tests; 4 new): every value and pointer record through the thread back
+   end (played hash == API hash, one call each); 40 rounds of 3000+ records with pass-end publishes, uneven syncs and 64 KiB records (chunks are
+   recycled; every record played once, in order: count and hash); `drop()` waits for the back end; a direct call while records are queued is counted
+   as unsynced. **Before**: the thread tests do not build without `RecMode::Thread`; sensitivity: a mutation that makes `sync()` return without
+   waiting fails them (`g_calls == before + 1`, `front == played`, ...); **after**: 10/10, 30 repetitions 30/30. Whole suite
+   (`tools\ci\unit-tests.ps1`): 169/170, the failure is `gfx_pacing.offscreen_loop_holds_240fps`, which fails the same way with the main
+   checkout's older build (environment: timing), not this change.
+2. **In-run equality, thread** (`nvn.replay_backend=thread, nvn.rec_hash=600, nvn.replay_stats=600`): records hashed at the API == calls the
+   back end played, per submission, and 0 direct calls while records were queued:
+   | script | run | settings | result |
+   |---|---|---|---|
+   | perf_rotate.tt (`-Save film-0027`) | `20261216-051627` (DLL db9b604+retire sync) | + `xc1de.fps=120` | PASS; 2 `mpfmap/ma0101` loads, shot `end` = commercial district in combat, intact; **17909 submissions, 0 mismatches, 0 unsynced** |
+   | cutscene_glitch_0073.tt (`-Save cutscene-glitch -UserIni`) | `20261216-052058` (4dd074e) | over the install ini | PASS; `ma0301` loaded; shot c60 = the cut to Juju and the old man, nothing broken; **14940 / 0 / 0** |
+   | film_0027.tt | `20261216-052330` (4dd074e) | + `xc1de.fps=120` | PASS (script verdict); **37006 / 0 / 0** |
+   | event_theater_0026.tt | `20261216-053216` (8b222db) | + `xc1de.fps=120` | PASS (`@pass`); **38102 / 0 / 0** |
+   | save_pictures_0011.tt + `save_pictures_0011_check.py` | `20261216-052946` (4dd074e) | (none else) | PASS; check PASS (corr 0.959 / 0.906 / 0.844); **8481 / 0 / 0** |
+3. **Validation layer, thread**: perf_rotate, run `20261216-053827` (8b222db; `xc1de.fps=120, nvn.replay_backend=thread, gfx.validation=1`): PASS,
+   PERF_MEASURE..PERF_END reached (~37 fps); the only VUID is the known geometry-shader `VUID-RuntimeSpirv-maxCombinedClipAndCullDistances-00710`
+   (8x, pipeline creation, issue 0063): **no new VUID** (no threading, command-pool, layout or order complaint).
+4. **Device-lost path, thread**: run `20261216-054257` (8b222db; `xc1de.fps=120, nvn.replay_backend=thread, nvn.test_device_lost=4000`, 75 s,
+   film-0027): the 4000th batch submit reported `VK_ERROR_DEVICE_LOST` (simulated) at 43.2 s; the report `xc1de_boot_devicelost.txt` and the log
+   name a pass (`checkpoints: stage 0x1: pass 3840x2160 c1:37 d:129`); the game ran on for 22 s (guest frames logged), no hang, no crash.
+   Verdict FAIL by design (a device-lost report).
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
