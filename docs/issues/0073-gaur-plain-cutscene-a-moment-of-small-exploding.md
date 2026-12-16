@@ -2,7 +2,7 @@
 id: 0073
 title: Gaur Plain cutscene: a moment of small exploding vertices and random black texture flickers at the trigger
 type: bug
-status: in-progress
+status: fix-ready
 severity: S2
 area: gfx
 found_in: dev@75edcb6
@@ -125,7 +125,7 @@ program (stage[0] = null, serial++), and checks the recorded payload and `bind_p
 cannot be built against the old payload (no `stage[]` field): before the fix a replay read the live program by construction.
 ctest: 166/166 pass (tools\ci\unit-tests.ps1). Game: run 20261215-234811 (`nvn.trace_program_rewrite=1, nvn.bind_snapshot=0`, user
 ini, fixture script): PASS, 0 rewritten binds replayed, no glitch in the shots (1 in 4 baseline), so the old behaviour did not
-mismatch in that run either; the race is unconfirmed in game. See Root cause.
+mismatch in that run either; the race is unconfirmed in game. Snapshot on (default) + probe: run 20261216-000044 PASS, 0 errors, settings `nvn.trace_program_rewrite=1 (-Set)` over the user ini. See Root cause.
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
 The RT unit test of step 2 (deterministic), plus `tests/tt/cutscene_glitch_0073.tt` with the step-1 probe on: rewritten-bind
@@ -160,3 +160,4 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
   `[nvn] trace_program_rewrite` probe), then step 2 if confirmed.
 - 2026-12-15 23:41: status in-progress -> in-progress; branch feature/cutscene-glitch -> feature/cutscene-glitch
 - 2026-12-16 (xc1de-feature): probe + snapshot fix + unit test built and checked (check.ps1 ok, 166/166 ctest). Probe run: 0 rewritten binds, glitch did not show; cause unconfirmed, fix is NVN-correct hardening. Status fix-ready for the user's try.
+- 2026-12-16 00:18: status in-progress -> fix-ready
