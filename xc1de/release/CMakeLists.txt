@@ -67,6 +67,7 @@ add_library(xc1de_rt SHARED
     "${XC1DE_ROOT}/xc1de/src/features/main_spin.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/framerate.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/fx_arena.cpp"
+    "${XC1DE_ROOT}/xc1de/src/features/mem_partitions.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/gfx_ns2.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/grass_draw.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/input.cpp"
@@ -133,3 +134,9 @@ add_test(NAME xc1de_grass_draw_rules COMMAND xc1de_grass_draw_rules_test)
 add_executable(xc1de_pad_select_test EXCLUDE_FROM_ALL "${XC1DE_ROOT}/xc1de/tests/pad_select_test.cpp")
 target_include_directories(xc1de_pad_select_test PRIVATE "${XC1DE_ROOT}/xc1de/src")
 add_test(NAME xc1de_pad_select COMMAND xc1de_pad_select_test)
+
+# No-game test of the heap probe's table decoding and peak bookkeeping (features/mem_partitions_rules.h, header-only; issue 0066):
+#   cmake --build <build> --target xc1de_mem_partitions_test && ctest --test-dir <build> -R xc1de_mem_partitions
+add_executable(xc1de_mem_partitions_test EXCLUDE_FROM_ALL "${XC1DE_ROOT}/xc1de/tests/mem_partitions_test.cpp")
+target_include_directories(xc1de_mem_partitions_test PRIVATE "${XC1DE_ROOT}/xc1de/src")
+add_test(NAME xc1de_mem_partitions COMMAND xc1de_mem_partitions_test)
