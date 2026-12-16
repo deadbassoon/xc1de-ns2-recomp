@@ -2,11 +2,11 @@
 id: 0063
 title: Set cache: ~1,430 descriptor set misses a frame (cache emptied per submission, uniform offsets in the key)
 type: feature
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@477f590
-branch:
+branch: feature/set-cache
 plan:
 reports: []
 soak:
@@ -66,3 +66,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-15 (main session): moved from feature/set-skip (filed there as 0060, a number dev had taken).
 - 2026-12-15 07:42: status new -> triaged
 - 2026-12-15 (main session): 0059 closed wontfix; its replay_stats counter of why texture sets are built lives on feature/set-skip (nvn_replay.cpp, nvn_set_skip.h) for reuse here.
+- 2026-12-15 23:41: status triaged -> in-progress; branch  -> feature/set-cache
