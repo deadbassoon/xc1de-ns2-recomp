@@ -2,11 +2,11 @@
 id: 0082
 title: MT replay: place nvn-vk in the render thread's L3 domain (cross-CCD record traffic)
 type: feature
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@75edcb6
-branch:
+branch: feature/vk-place
 plan: docs/plans/mt-replay.md
 reports: []
 soak:
@@ -75,3 +75,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-16 06:24: new
 - 2026-12-16 07:10: triaged (main session): S3 fps, next: fix (xc1de-feature); pointers added
+- 2026-12-16 06:59: status triaged -> in-progress; branch  -> feature/vk-place
