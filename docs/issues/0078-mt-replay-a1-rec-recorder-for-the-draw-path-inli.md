@@ -107,9 +107,28 @@ make), `copy_regions_to_image`, `sparse_update`, `fill_zero`, `swap_image`, `gpu
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+1. **Unit test** `RT/tests/gfx/test_nvn_rec.cpp`, group `gfx_nvn_rec` (6 tests: inline forwards at once; loopback plays at sync in
+   order and the abort reset drops; 12 value records and 21 pointer records (every encoder, both clear kinds, null xfb arrays) with their
+   sources poisoned by volatile stores before the play: played hash == API hash, 1 call each; 10001 records over several chunks plus a
+   64 KiB UpdateBuffer in its own chunk; a direct call while records are pending is counted). No device: counting stubs under the
+   rec_hash shims. **Before**: it does not build without `Rec`; as a sensitivity check, a mutation that makes the viewport encoder
+   shallow (`r->p = p`) fails it (`c.front == c.played viewports`, 5 passed 1 failed); **after**: 6/6. Whole suite
+   `tools/ci/unit-tests.ps1`: 170/170 groups pass (`test_nvn_texgpu.cpp` moved to `f.cmd()`).
+2. **In-run equality, loopback** (`nvn.replay_backend=loopback, nvn.rec_hash=600`):
+   - `perf_rotate.tt`, run `F:\Games\XB\work\sandbox\rec-inline\runs\20261216-020649` (DLL of the clears commit, built before it was
+     committed: build-info c0a8db1 + the clears diff; settings off default: `xc1de.fps=120, nvn.replay_backend=loopback, nvn.rec_hash=600`,
+     reference ini): PASS, errors 0; place checked (2 `mpfmap/ma0101` loads, shot `end` shows Colony 9's commercial district);
+     **18130 submissions compared, 0 mismatches, 0 unsynced direct calls**.
+   - `cutscene_glitch_0073.tt` (fixture cutscene-glitch, `-UserIni`), run `...\runs\20261216-022242` (DLL eab7221 = this branch merged
+     with dev; `-Set nvn.replay_backend=loopback, nvn.rec_hash=600` over the install's ini): PASS, errors 0; place checked (2
+     `mpfmap/ma0301` loads; shots c40/c60 show the field and the cut to Juju and the old man, nothing broken); **15353 submissions,
+     0 mismatches, 0 unsynced**.
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+- `[nvn] replay_backend` (debug key, `kDebugKeys`, `config/keys.tsv`): stays a debug key until A2 adds `thread` (then promoted with it).
+- `nvn_rec_hash`: loopback front/played targets, per-submission compare, unsynced-call counter, 10 s `loopback:` line, `vkCmdSetCheckpointNV`
+  shim; documented in `docs/DIAGNOSTICS.md` (row "Recorder equality"). Part of the A0 probe (debug key `[nvn] rec_hash`); kept for A2/A3.
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
