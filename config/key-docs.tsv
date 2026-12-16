@@ -302,7 +302,7 @@ nvn	present_interval_hz			Default: the title's (`game::Info::present_interval_hz
 nvn	prewarm			`false` turns the pipeline prewarm (recording and building ahead) off. The pipeline cache file is still used.
 nvn	prewarm_boot			Prewarmed pipeline keys are built at start. `false`: a key waits until the game sets one of its shaders.
 nvn	prewarm_threads			Default: `max(1, min(4, cpus / 6))`. Worker threads that build recorded pipelines.
-nvn	push_uniforms			Uniform buffers are pushed (vkCmdPushDescriptorSetKHR) instead of written into descriptor sets (measured neutral, HANDOVER 71). Read once.
+nvn	push_uniforms			Uniform buffers are pushed (vkCmdPushDescriptorSetKHR) instead of written into descriptor sets Default on since 0063 (measured -0.15 us/draw alloc+update). Read once.
 nvn	quad_split			Debugging (HANDOVER 90): splits qualifying quads into N pieces; 0 only counts them.
 nvn	replay_stats			Every N frames, a line of replay statistics (0 = off).
 nvn	resolve_memo			A draw's binding resolution is memoised across its setup steps.
@@ -384,7 +384,7 @@ nvn	trace_ubo_bytes			Frame trace: leading bytes of each uniform block printed (
 nvn	trace_ubo_dir			Frame trace: a folder; whole uniform blocks are written there, one file per stage, slot and shader.
 nvn	trace_vb_dir			Frame trace: a folder; vertex and index data of traced draws are written there.
 nvn	trace_vb_fs			`[nvn] trace_vb_dir`: only draws with this fragment shader hash.
-nvn	ubo_only_rebind			A draw whose only binding change is a uniform buffer pushes set 0 again and keeps the other sets.
+nvn	ubo_only_rebind			A draw whose only binding change is a uniform buffer pushes set 0 again and keeps the other sets. Default on since 0063 (measured -0.15 us/draw).
 nvn	ui_probe_from			`[fs] tag_textures`: the first frame logged.
 nvn	uint_tex_patch			Default-on runtime rewrite for issues #15/#39/#44/#54: fragment float samplers bound to unsigned integer colour textures (`R8_UINT` etc.) or the stencil plane of depth-stencil textures (`DEPTH32F_STENCIL8` / `DEPTH24_STENCIL8` in stencil mode) are rewritten to `usampler` with `OpBitcast` back to float and nearest filtering so `floatBitsToInt(...)` reads the exact bits legally on both NVIDIA and AMD without offline cache patching.
 nvn	unknown			Answer to an NVN name that is not in the table: `stub` hands out a logging stub (logged as UNKNOWN NVN PROC), `null` returns null.
