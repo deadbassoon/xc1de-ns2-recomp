@@ -155,6 +155,41 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    Note: a shot waits for the GPU to finish its frame (`vk_renderer.cpp:1013-1020`, `vkWaitForFences`), so shots drain the
    render thread's lead every 10 frames: the sandbox shots understate anything that needs the render thread to lag.
 
+16. [measured] 2026-12-16 (xc1de-feature, cutscene-vertex, Fix 1-2 attempt). All runs: `-Save film-0027 -Script
+   tests\tt\event_theater_0073.tt -Seconds 270-420 -DebugMode -UserIni`, branch DLL; summary.json `settings`: the install's ini
+   (`(ini)`: mirror_capture / present_ahead / snapshot_instances `auto`, mirror_gfx_storage_writeback 0), `hdr.mode off (-Set)`,
+   `nvn.mirror_capture 0 (-Set)`, plus the keys below. The script never reaches `@pass` in 300 s (shots are slow), so agent-run says
+   FAIL "no testtools result.json"; frames, errors 0 and the shots are fine. Scan: shots whose subtitle matches the close-up, share of
+   near-black pixels in the left half (clean ~0.02-0.03, broken 0.1-0.8), the worst ones looked at. Run 143033 had the user's OBS
+   capture attached (closed ~14:50); the rest ran without it. Runs in `F:\Games\XB\work\sandbox\cutscene-vertex\runs\`, close-up
+   frames in each `keep\`.
+   | run | build | extra -Set | close-up |
+   |---|---|---|---|
+   | 143033 | bd9ce04 probe only | trace_vb_clobber=1 | **broken** (s0898-0902, dark up to 0.68) |
+   | 144448 | 457843f Fix 2 (refuse snapshot over in-flight GPU writes; rebind after a GPU write over a served snapshot) | trace_vb_clobber=1 | **broken** (s0887-0890) |
+   | 145404 | 517e266 + compute copy-backs mark gpu_wr, held results (gpu_new) refuse snapshots | trace_vb_clobber=1 | **broken** (s0835, smaller wedge) |
+   | 150526 | 6ae77be | snap_paths=2 (only the uniform-block snapshots) | **broken** (s0903-0908): the UBO snapshot path alone breaks it |
+   | 151550 | ca3cb86 | snap_paths=2, trace_vb_clobber=1 | did not reach the close-up (probe slowed it); kind 5 = 0 over ~1M UBO block snapshots |
+   | 152139 | 25cc1cf | same, -Seconds 420 | close-up not matched by the scan; kind 6 fires constantly (millions): not discriminating |
+   | 153104 | 38757ef | submit_at_flush=1 | **broken** (s0890-0896: hair shards over the face) |
+   | 153903 | 6b8a2b3 uniform blocks resolved with the 64 B slack | (none) | **broken** (s0893-0897) |
+   Probe findings (trace_vb_clobber, capture off): [0] ~10k "snapshot over in-flight GPU write" in 300 s, all uniform reads (use 2) of
+   pool 0x2144F80000 +0x1c00 64 B (the issue-0011 draw-once gate page, written by a graphics storage write earlier in the same
+   submission) and of pool 0x2145182000 +0x31e2xx/+0x3900 16 B; [1] ~5k "GPU write over a served snapshot", the gate (storage) and
+   transform-feedback writes at 0x2145182000 +0x31e400 256 B (xfb buffer 0x2145185a00 region). Neither is a vertex read, neither
+   bursts at the close-up (steady ~10/s from the title on), and fixing both (457843f) did not change the close-up: they are real
+   ordering errors of the snapshot path but not this glitch. [5] = 0: the bytes a uniform snapshot served never changed before its
+   submission's recording ended (no concurrent CPU write during the replay). [2]-[4] are capture-mode kinds (0 here; capture-on runs
+   not made, see History).
+   So [measured]: the culprit is the uniform-block CPU snapshot (`resolve_read` with kReadUniform, 4 KiB page blocks + exact
+   snapshots, nvn_gpu_pool.cpp); not the VB/IB snapshot, not concurrency during the recording, not "game writes after submit, before
+   flush" (submit_at_flush did not help), not the 64 B over-read clip of an exact snapshot. [read, not tested] candidates left:
+   (a) the pool's GPU import and its host view `m->pg->base` differ for these pages (VAMM alias window: a snapshot reads the alias view,
+   the GPU reads the pool import); (b) the shader reads more than 64 B past the declared block size (the pool binding then still has
+   real bytes behind it within `br.avail`, a snapshot has the upload ring's next allocation or the page end); a probe: for UBO binds served from a snapshot,
+   log shaders whose reflected block size exceeds bind.size + 64; A/B: resolve uniform blocks with the shader's reflected size (or the
+   full 64 KiB like the pool); (c) uniform data the GPU itself writes with a path that sets neither gpu_wr nor gpu_new.
+
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
 **2026-12-16 (cutscene-vertex), two parts.**
@@ -257,6 +292,10 @@ The RT unit test of step 2 (deterministic), plus `tests/tt/cutscene_glitch_0073.
 count 0 after the fix. The shots alone are not a check: the glitch showed in 1 of 4 runs before any fix.
 
 ## Diagnostics added
+- `[nvn] trace_vb_clobber` (debug key, kDebugKeys, key-docs): kinds [0]-[6] (nvn_gpu_pool.cpp, see its comment). Kinds 5/6 slow
+  the replay a lot (6 hashes every uniform read): diagnosis only. To be removed or reduced before resolve.
+- `[nvn] snap_paths` (debug key): bisection of the snapshot paths (1 VB/IB, 2 UBO, 4 mirror_fill, 8 begin_submit). Remove at resolve.
+- `[nvn] submit_at_flush` (debug key, api_device.cpp): submitted lists held until the queue flush. Did not help; remove.
 - `[nvn] trace_program_rewrite` (debug key, kDebugKeys, config/key-docs.tsv): logs the first 20 replayed binds whose program was
   rewritten since recording and differs in a stage, and the first 20 (then every 1024th) SetShaders calls on programs bound in
   recorded commands. Kept as a debug key (cheap; static-bool gated).
@@ -299,3 +338,10 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
   `nvn.mirror_cpu_snapshot=0` makes it clean (cause A, nvn_gpu_pool.cpp resolve_read snapshot). Capture-on (our default) clean in 4
   runs, the user's milder form not reproduced (cause B narrowed to host-byte copies over GPU-written vertices). Next: xc1de-feature,
   probe `[nvn] trace_vb_clobber` + fix A (Fix 1-2); optional user A/B (Verify 3).
+- 2026-12-16 15:45 (xc1de-feature, cutscene-vertex): Fix 1 (probe) and Fix 2 built and run; Fix 2 does NOT clear the close-up
+  (evidence 16). Bisected to the uniform-block CPU snapshot (`[nvn] snap_paths=2` alone breaks it); ruled out: in-flight GPU writes,
+  compute copy-backs / held results, CPU writes during the recording, writes between submit and flush, the 64 B over-read clip.
+  Branch commits 457843f, 517e266, 6b8a2b3 are NVN-correct hardening but unproven against this glitch; the probe and experiment keys
+  (bd9ce04, 6ae77be, ca3cb86, 25cc1cf, 4a2c852/38757ef) are diagnosis only. Unit test tests/gfx/test_nvn_snap_rules.cpp written, not
+  built yet (the runtime test build was not run). Fix 3 probe on capture-on runs not made (turn budget). Next (fresh agent): candidates
+  (a)-(c) of evidence 16, starting with (b) (reflected UBO block size vs bind.size for snapshot-served binds) and (a).
