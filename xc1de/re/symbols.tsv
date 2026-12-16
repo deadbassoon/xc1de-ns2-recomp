@@ -98,6 +98,7 @@
 0x71009b2840	main	fn	job::AddEntry	add an entry to a job: x1 function, x3 argument, x5 worker (1-based)	0077
 0x71009b31a0	main	fn	job::RunOnWorkerAndWait	one-entry job on a given worker, posted and waited for (the limiter's sync job)	0077
 0x71009b3460	main	fn	job::Create	make a job with n entries, returns its id	0077
+0x71009b3820	main	fn	frame::RegisterUpdateObject	adds an object (x0) to the update list of the worker with the fewest objects ([G+448+i*64+52] counts), sorted in by vtable +48 pass number; list nodes are 24-byte records from [slot+40] (0077)	0077
 0x71009b41e0	main	fn	frame::RenderJob	the render job (G+0x2478) on guest-83: optional start spin until G+432 bit 5, then app::Render 0x9c7e40	0077
 0x71009b42a0	main	fn	frame::WorkerPassA	worker pass A: vtable +16 of every object in the worker's update list	0077
 0x71009b4320	main	fn	frame::WorkerPassB	worker pass B: vtable +24 while vtable +48 returns 0; saves the stop point at G+832+i*8	0077

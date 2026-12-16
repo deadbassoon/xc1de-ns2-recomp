@@ -2,7 +2,7 @@
 id: 0077
 title: Main's gap: what the job main waits for at 0x9b4950 is (0.36 ms of the builder chain a frame), and whether it can start earlier
 type: feature
-status: in-progress
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@75edcb6
@@ -143,16 +143,38 @@ None in this issue (investigation). Proposals, in order:
    duration, start latency, objects per vtable. Answers: how unbalanced the lists are, which classes make guest-84's list heavy,
    and how much of the wait is wake latency.
 
+## Leg 2 result: probe B (a9c8178; `[xc1de] pass_probe`, `main_spin.cpp`)
+Runs (PASS, `perf_rotate.tt`, `-Save film-0027`, reference ini, `ma0101` loaded, PERF_MEASURE 153.4-174.8 s; settings off default:
+`xc1de.fps=120`, `xc1de.pass_probe=600`, `xc1de.main_probe=600`, `debug.enabled=1`; native_blend as named):
+`F:\Games\XB\work\sandbox\main-gap\runs\20261216-042335` (native_blend=0, 111 fps, 1% low 59.7) and `...\20261216-041718` (native_blend=1, 113 fps, 1% low 48.4 with one 37 ms worst frame).
+Full table and the registration rule: `docs/re/frame-jobs.md` "How objects get onto a worker's list".
+| pass C, ms per frame | w0 (main) | w1 | w2 | w3 | w4 | w5 | slowest/mean |
+|---|---|---|---|---|---|---|---|
+| native_blend=0 | 0.255 | 0.439 | 0.216 | 0.854 | 0.597 | 0.266 | 1.95 |
+| native_blend=1 | 0.245 | 0.254 | 0.177 | 0.314 | 0.235 | 0.252 | 1.27 |
+- Start latency after the first entry of a pass: 0.00-0.01 ms mean (max 0.03-0.08): wake latency is not part of the wait.
+- Objects per list: ~300 `0xbbce08`, ~90 `0xbaf010` and 20-40 of several others on every list (equal counts); the cost spread follows the
+  `0xb82628` (pose blend) objects: 37 on w3 (0.854 ms), 0 on w0. w3's list also lasts the longest with the native blend (0.314) but only 1.27x.
+- Registration (`0x9b3820`, read): an object goes to the worker with the fewest objects by count, sorted by pass number; never rebalanced.
+- Main's `wait@9b4ad8`: **0.61 ms (native_blend=0) -> 0.08 ms (native_blend=1)**; render gap mean 1.43 -> 0.94-1.08 ms. Remaining gap with
+  the native blend: limiter spin 0.44-0.60, main's own work 0.38, limiter job wait `0x9b33d4` 0.2-0.28.
+- **Balancing proposal** (not implemented): wrap `0x9b3820` and, during the call, add a cost bias to each slot's count `[G+448+i*64+52]`
+  (e.g. +8 per `0xb82628`/`0xb82698` object already on the list), restore after, so the scan picks by cost; the guard is that the
+  count is only read by this function and the free-pool scan (`[slot+48]` is the pool size, not this count; check `0x9b3a80` first).
+  Expected chain gain: native_blend=0: slowest 0.85 -> ~0.45 ms, ~0.3-0.4 ms off the wait; **native_blend=1: at most ~0.07 ms (slowest 0.314
+  vs mean 0.247), the wait is already 0.08 ms. Not worth doing once the native blend is on.** Recommendation: do not balance; the remaining
+  gap is the limiter (spin + job wait ~0.7 ms), which is a different question.
+- Open decision for the user: none needed; whether to default `xc1de.native_blend` on is 0075's.
+
 ## Regression check
-None (investigation, no code). For the fix that follows (0075): the `xc1de.main_probe=600` run above against the same run with the
+None (investigation; probe B is a diagnostic). For the fix that follows (0075): the `xc1de.main_probe=600` run above against the same run with the
 native blend: `wait@9b4ad8` and the render gap.
 
 ## Diagnostics added
-None (existing `[xc1de] main_probe` and the sampler). Probe B above is a proposal, not written.
+`[xc1de] pass_probe = <frames>` (debug key, `main_spin.cpp`, registered in keys.tsv / key-docs.tsv / kDebugKeys): kept as a promoted diagnostic (like `main_probe`); hooks the three pass functions with `fn_register`, logs one `xc1de.spin: pass A/B/C` line per N frames.
 
 ## Verify steps
-<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Nothing to verify in game (investigation + debug key).
 
 ## History
 - 2026-12-16 01:03: new
@@ -161,3 +183,5 @@ None (existing `[xc1de] main_probe` and the sampler). Probe B above is a proposa
 - 2026-12-16 01:55: investigated (xc1de-investigator): the 0x9b4ad8 wait is worker update pass C (0x9b4400: animation, renderer, fx objects on pinned per-worker lists), 0.76 ms on 75edcb6; no safe reorder; lever = 0075 native pose blend (63 % of pass C); RE in docs/re/frame-jobs.md + symbols.tsv
 - 2026-12-16 01:55: status in-progress -> triaged
 - 2026-12-16 04:14: status triaged -> in-progress
+- 2026-12-16 04:40: leg 2 done: probe B written (a9c8178), two runs (blend 0/1), registration rule read (0x9b3820), balancing not worth it with the native blend
+- 2026-12-16 04:30: status in-progress -> fix-ready
