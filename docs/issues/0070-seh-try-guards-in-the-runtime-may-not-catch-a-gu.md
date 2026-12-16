@@ -2,11 +2,11 @@
 id: 0070
 title: SEH __try guards in the runtime may not catch: a guarded read of unmapped memory crashed the game (0066); check cheats safe_read, tt_game guarded_copy, stackwalk, nvn_tex_edit, nvn_texprep
 type: bug
-status: triaged
+status: in-progress
 severity: S3
 area: runtime
 found_in: dev@34e3e61
-branch:
+branch: feature/seh-guards
 plan:
 reports: []
 soak:
@@ -64,3 +64,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-15 21:08: new
 - 2026-12-15 21:08: status new -> triaged
+- 2026-12-15 23:41: status triaged -> in-progress; branch  -> feature/seh-guards
