@@ -2,11 +2,11 @@
 id: 0073
 title: Gaur Plain cutscene: a moment of small exploding vertices and random black texture flickers at the trigger
 type: bug
-status: triaged
+status: in-progress
 severity: S2
 area: gfx
 found_in: dev@75edcb6
-branch:
+branch: feature/cutscene-glitch
 plan:
 reports: []
 soak:
@@ -67,3 +67,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-15 (main session): user: walk straight forward ~5 s from the save; never seen before tonight (before the 0060/0064
   re-lift); happens every time. Next: xc1de-investigator.
 - 2026-12-15 23:00: status new -> triaged
+- 2026-12-15 23:00: status triaged -> in-progress; branch  -> feature/cutscene-glitch
