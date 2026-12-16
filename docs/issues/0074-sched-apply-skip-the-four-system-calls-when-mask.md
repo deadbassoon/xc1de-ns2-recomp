@@ -24,7 +24,18 @@ The lifecycle and the definition of done: docs/ISSUES.md.
 -->
 
 ## Summary
-
+From the 0054 frame builder survey, ranked item 3 (0.05 ms of guest-83's chain, 0.14 ms of core time over the five job threads).
+`sched_apply` (`third_party/fefw-recomp/runtime/src/kernel/sched.cpp:402`) makes up to four host calls every time it runs
+(`SetThreadAffinityMask`, `SetThreadIdealProcessorEx`, `SetThreadPriorityBoost`, `SetThreadPriority`), and it runs on every
+`thread_set_core_mask` (`kernel/thread.cpp`, callers at :161, :204, :238, :278; `starvation_guard.cpp:242`). The game's job
+loop sets the same core mask over and over (0054: ~0.05 ms of `SetThreadCoreMask` per frame on the builder).
+Fix: keep per `KThread` the last applied (affinity mask, ideal processor, boost, host priority) plus a generation of
+`sched_info()` (bump it wherever the scheduling model changes: start-up, the starvation guard); skip each call whose value is
+unchanged. Do not change what is applied. `t.host_affinity` must stay right.
+Regression check: a runtime unit test (see `third_party/fefw-recomp/runtime/README.md`) with the host calls behind a seam (counting
+fakes): a second identical apply makes no host call; a changed mask, priority or generation makes exactly the changed calls.
+Guard run: `agent-run -Script tests/tt/perf_rotate.tt -Set xc1de.fps=120` once, placement log lines unchanged against dev.
+Out of bounds: the placement policy itself, `host_place.cpp`.
 ## Repro
 1.
 
