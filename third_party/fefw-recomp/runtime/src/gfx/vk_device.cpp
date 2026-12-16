@@ -21,6 +21,7 @@
 #include "nxrt/gauge.h"
 #include "nxrt/memguard.h"
 #include "nxrt/gfx.h"
+#include "nvn/nvn_rec_hash.h"
 #include "nxrt/gfx_tuning.h"
 #include "nxrt/log.h"
 #include "nxrt/platform.h"
@@ -1018,6 +1019,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
         vkGetDeviceProcAddr = sl_gdpa;
     }
     volkLoadDevice(device_);
+    nvn::rechash::install();   // [nvn] rec_hash (issue 0076): swaps the vkCmd* pointers when the key is on
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
     if (fg_queues) extras::ffx_fg_install(*this, fg_queues);
 

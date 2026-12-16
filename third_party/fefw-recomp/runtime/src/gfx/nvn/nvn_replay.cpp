@@ -45,6 +45,7 @@
 #include "nvn_format.h"
 #include "nvn_mask_clear.h"
 #include "nvn_gpu_internal.h"
+#include "nvn_rec_hash.h"
 #include "nvn_capture_order.h"
 #include "nvn_replay_stats.h"
 #include "nvn_tess_gen.h"
@@ -4047,6 +4048,7 @@ void push_set0(VkPipelineBindPoint bp, const ProgLayout& pl, const VkWriteDescri
         if (pl.templates[0] && count == pl.set_binding_idx[0].size() && vkCmdPushDescriptorSetWithTemplateKHR) {
             VkDescriptorBufferInfo bufs[32];
             for (uint32_t i = 0; i < count; ++i) bufs[i] = *writes[i].pBufferInfo;
+            rechash::note_template_buffers(bufs, count);   // [nvn] rec_hash: what the template's data is (no-op when off)
             vkCmdPushDescriptorSetWithTemplateKHR(F->cb, pl.templates[0], pl.layout, 0, bufs);
             return;
         }

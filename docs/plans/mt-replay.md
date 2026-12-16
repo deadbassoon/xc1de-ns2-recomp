@@ -349,3 +349,5 @@ filed as `docs/issues/NEW-rec-hash.md` (to be numbered on dev). Next: A0 (xc1de-
 (0054/0055, 0063, the 0049/0050 default flips) stay in parallel, since unpinned the builder still leads by 1.6-2.8 ms.
 Open for the user (not blocking A0): whether the P keys (`push_uniforms`, `ubo_only_rebind`, `ww_hot_cold`,
 `vamm_run_reserve`) become defaults before A2's measurements (A2/G1 must use the same key set as G0).
+
+2026-12-16: **A0 done** (issue 0076, branch feature/rec-hash): `[nvn] rec_hash` works; result: stream hashes do not match across two runs of one build even on a paused scene (call counts differ by ~4 %), so A1/A2 guard with in-run equality (front end vs back end of one process) and `vk calls/frame` (stable to 0.1 % in a steady scene). On-cost 0.25 us/draw.
