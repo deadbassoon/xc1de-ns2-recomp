@@ -48,7 +48,8 @@ inline std::vector<Heap> read_heaps(Rd &&rd, uint64_t main, std::vector<unsigned
     uint64_t table = 0;
     if (!rd64(rd, main + kTablePtr, table) || !table) return out;
     uint64_t magic = 0, ceil = 0;
-    rd64(rd, main + kMparamsMagic, magic);
+    // A magic that cannot be read, or is 0, trusts no type-1 heap this sample (a zeroed mstate would match a zero magic).
+    const bool magic_ok = rd64(rd, main + kMparamsMagic, magic) && magic != 0;
     rd64(rd, main + kSdkCeiling, ceil);   // the SDK malloc's mapped bytes (10.7 GiB on S2): no heap uses more than all of it
     const uint64_t cap = ceil && ceil < kMaxPlausible ? ceil : kMaxPlausible;
     for (uint64_t i = 0; i < kMaxHeaps; ++i) {
@@ -71,7 +72,7 @@ inline std::vector<Heap> read_heaps(Rd &&rd, uint64_t main, std::vector<unsigned
         if (vt == main + kVtType1) {
             h.type = 1;
             uint64_t top = 0, mg = 0;
-            if (f && rd64(rd, f + kMsTopsize, top) && rd64(rd, f + kMsMagic, mg) && mg == magic && top <= h.size) {
+            if (f && rd64(rd, f + kMsTopsize, top) && rd64(rd, f + kMsMagic, mg) && magic_ok && mg == magic && top <= h.size) {
                 h.used = h.size - top;
                 h.used_ok = true;
             }
@@ -83,8 +84,11 @@ inline std::vector<Heap> read_heaps(Rd &&rd, uint64_t main, std::vector<unsigned
         // Re-check after the reads: same slot still valid, same object, base and size.
         uint32_t bits2 = 0;
         uint64_t obj2 = 0, base2 = 0, size2 = 0;
-        if (rd(table + kBitmap + (i / 32) * 4, &bits2, 4) && !(bits2 >> (i % 32) & 1) && cleared) cleared->push_back(h.handle);
-        if (!rd(table + kBitmap + (i / 32) * 4, &bits2, 4) || !(bits2 >> (i % 32) & 1) || !rd64(rd, e + 0x30, obj2) || obj2 != obj ||
+        // One read of the bitmap word decides both: cleared (forgotten) or kept, never both.
+        const bool b2ok = rd(table + kBitmap + (i / 32) * 4, &bits2, 4);
+        const bool set2 = b2ok && (bits2 >> (i % 32) & 1);
+        if (b2ok && !set2 && cleared) cleared->push_back(h.handle);
+        if (!set2 || !rd64(rd, e + 0x30, obj2) || obj2 != obj ||
             !rd64(rd, e + 0x38, base2) || base2 != h.base || !rd64(rd, e + 0x40, size2) || size2 != h.size)
             continue;
         out.push_back(h);

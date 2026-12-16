@@ -170,6 +170,52 @@ void forgets_and_resets() {
     CHECK(t.get(1)->peak == 2 * MiB && t.get(1)->last.size == 60 * MiB);
 }
 
+// The bitmap word is read once in the re-check: a bit that flips between two reads cannot put a handle in `cleared` and in the result.
+struct Flip : Mem {
+    uint64_t word = 0;
+    mutable int reads = 0;
+    bool operator()(uint64_t a, void *p, size_t n) const {
+        if (a == word && n == 4) {
+            ++reads;
+            const uint32_t v = reads == 1 ? 1u : 0u;   // set at the first read, clear at every later one
+            std::memcpy(p, &v, 4);
+            return true;
+        }
+        return Mem::operator()(a, p, n);
+    }
+};
+
+void bitmap_read_once_in_recheck() {
+    Flip m;
+    static_cast<Mem &>(m) = base();
+    entry(m, 0, 3, 50 * MiB, 10 * MiB, 0);
+    m.word = T + kBitmap;
+    std::vector<unsigned> cl;
+    auto hs = read_heaps(m, M, &cl);
+    bool in_cl = false;
+    for (unsigned c : cl) in_cl = in_cl || c == 1;
+    CHECK(hs.empty() && in_cl);   // cleared, and not kept
+    CHECK(m.reads >= 2);
+}
+
+void zero_or_unreadable_magic_distrusts_type1() {
+    Mem m = base();
+    entry(m, 0, 1, 100 * MiB, 40 * MiB, 0);
+    entry(m, 1, 3, 50 * MiB, 5 * MiB, 0);
+    m.put<uint64_t>(M + kMparamsMagic, 0);
+    m.put<uint64_t>(0x6000000000ull + 0x80 + kMsMagic, 0);   // a zeroed mstate would match a zero magic
+    auto hs = read_heaps(m, M);
+    CHECK(hs.size() == 2 && !hs[0].used_ok && hs[1].used_ok);
+    Tracker t;
+    t.update(hs);
+    CHECK(t.get(1)->peak == 0);
+    Mem n = base();
+    entry(n, 0, 1, 100 * MiB, 40 * MiB, 0);
+    n.b.erase(M + kMparamsMagic);   // magic unreadable
+    hs = read_heaps(n, M);
+    CHECK(hs.size() == 1 && !hs[0].used_ok);
+}
+
 void transient_skip_keeps_peak() {
     Mem m = base();
     entry(m, 0, 3, 50 * MiB, 40 * MiB, 0);
@@ -205,6 +251,8 @@ int main() {
     torn_samples_dropped();
     forgets_and_resets();
     transient_skip_keeps_peak();
+    bitmap_read_once_in_recheck();
+    zero_or_unreadable_magic_distrusts_type1();
     decodes();
     bad_magic_and_missing_table();
     peaks();
