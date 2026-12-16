@@ -247,6 +247,8 @@ std::atomic<uint64_t> g_set_base[rules::kPoolSets] = {};
 bool g_pool_reserved = false;                // rule 7: the sets reserved, the GPU heap larger, the stream size written
 bool g_stream_bad = false;                   // a W drawn had less room than ours (rule 7), for good
 std::atomic<uint64_t> g_stream_seen{0};      // the last W checked
+std::set<uint64_t> g_w_seen;                 // distinct W's drawn (stream_check), under g_mu
+size_t g_w_high = 0;
 std::atomic<bool> g_dense_ok{false};         // dense_ring_ok(), rule 8
 std::atomic<uint64_t> g_dense_epoch{0};      // dense_epoch(): changes of g_dense_ok
 std::atomic<uint64_t> g_last_stream{0};      // last_stream()
@@ -517,8 +519,16 @@ int dtor_hook(::Ctx *c, uint64_t, void *) {
 void stream_check(uint64_t w) {
     if (!w || g_stream_seen.exchange(w, std::memory_order_relaxed) == w || !nxrt::mem::is_mapped(w, 8)) return;
     const uint32_t room = rd<uint32_t>(w + 4);
-    if (room >= kStreamSize / 2) return;
     std::lock_guard<std::mutex> g(g_mu);
+    // Tripwire (review round 6): the heap covers rules::kPool streams of kStreamSize; count the distinct W's drawn (an upper bound of
+    // those alive: a W's death is not seen). One I line per new W with the count, a W line when it passes kPool.
+    if (g_w_seen.insert(w).second) {
+        const size_t n = g_w_seen.size();
+        if (n > g_w_high) g_w_high = n;
+        pool_line(n > rules::kPool, "grass pool: instance stream 0x%llx drawn for the first time (%zu distinct so far, high-water %zu, the heap covers %u)%s",
+                  static_cast<unsigned long long>(w), n, g_w_high, rules::kPool, n > rules::kPool ? ": MORE than the heap was sized for" : "");
+    }
+    if (room >= kStreamSize / 2) return;
     if (!g_stream_bad)
         NXLOG_E(kTag, "grass pool: the instance stream 0x%llx has %u KiB a frame, not our %u: the dense ring stays at 1.5x",
                 static_cast<unsigned long long>(w), room / 1024, kStreamSize / 2048);

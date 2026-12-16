@@ -224,7 +224,7 @@ Open questions, answered in the main session (2026-12-15):
     MiB: 2 cell pool block sets ... and the GPU heap 114 -> 154 MiB for the 24576 KiB instance stream` at 7.5 s (before any X),
     radius 125 in all 100 judged lines, pool empty 0 samples, least free 7641 KiB of 10752, stream max 1979 KiB of 12288 (36196
     instances); both area changes: X torn down from main+0x67d834 clean, the set free and taken by the next X; no W line of the pool.
-    Settings (summary.json, off their defaults; ini tests/ini/reference.ini): memory.grass_extra_mb=64, xc1de.fps=120,
+    Settings (summary.json, off their defaults; ini tests/ini/reference.ini): memory.grass_extra_mb=96, xc1de.fps=120,
     xc1de.grass_distance=4, xc1de.grass_probe=1, xc1de.grass_dense_max=2.5 (-Set), debug.enabled=1.
   - **Pending (game runs held by the main session while the user plays):** (1) no-site smoke, the install's exe, default settings:
     `agent-run.ps1 -Seconds 60` (expect PASS, no `grass pool` line, error count as dev); (2) test exe, `-DebugMode -Set
@@ -283,7 +283,7 @@ Open questions, answered in the main session (2026-12-15):
 
 ## Verify steps
 Needs a re-lift with the new sites (`xc1de/sites/sites-main.txt`: 710075b2a0, 71006d8920, 71006d9470; with 0060's 71006aa520).
-Debug mode on, `[xc1de] grass_distance = 4`, `grass_dense_max = 2.5`, `[memory] grass_extra_mb = 64`:
+Debug mode on, `[xc1de] grass_distance = 4`, `grass_dense_max = 2.5`, `[memory] grass_extra_mb = 96`:
 1. Start the game: the log has `grass pool: reserved 54 MiB ... the GPU heap 114 -> 154 MiB` before the title screen.
 2. Load Colony 9 outskirts: `X ... constructed: the block set ... appended` and `dense ring cap 2.5x`; the tall grass reaches
    visibly farther than with `grass_dense_max = 1.5`, without holes while walking and turning.
