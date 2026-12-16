@@ -2,7 +2,7 @@
 id: 0066
 title: Memory partitions: survey the game's allocators (size, creation site, peak use) and one way to grow them behind [memory] settings
 type: feature
-status: in-progress
+status: fix-ready
 severity: S3
 area: runtime
 found_in: dev@19a74e9
@@ -200,15 +200,12 @@ Reading (the peak is a max over 5 s samples of the whole session incl. load, so 
    Conclusion: no heap needs growing today; the mechanism (Fix A) is only for heap 37 / 14 once a feature needs them.
 
 ## Root cause
-<!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
-(Feature, so no defect.) What limits the game's memory, in order of how hard it is [read in code, findings 1-5]:
-1. In-object fixed pools (grass cell pool, effect arena, instance stream, u16 counts): sized inside one allocation, cannot grow
-   in place; extended today from the RT kernel region (fx_arena) or by a stream re-point (0064). These are what ran full.
-2. Type-1 heaps (dlmalloc over a fixed block: R_b 1536 MiB > G0 1318 MiB > 170/1024/114/10 MiB, the 1024 MiB default heap,
-   30.25 MiB renderer block, small ones): a full one returns NULL silently. Size is fixed at its create call.
-3. Type-3 budgets: not enforced; they draw from the SDK malloc, whose only ceiling is the RT's `svc_total_memory()` (10.5 GiB on
-   S2, `[memory] app_memory_mb`). Growing "the game's heap" as a whole therefore needs no game change: the setting exists.
-
+(Feature, so no defect.) Part 1 answer, measured (Evidence, 2026-12-15 runs): nothing in the game's memory runs near full in play. What limits it, hardest first:
+1. In-object fixed pools (grass cell pool, effect arena, instance stream, u16 counts): already extended (0037/0057/0064).
+2. Type-1 heaps (dlmalloc over a fixed block; a full one returns NULL silently): the renderer block heap 37 (30.25 MiB) is 88% full from boot,
+   heap 14 (170 MiB) 62%, default heap 25 41-45%; the rest below 45% in every scene. Part 2 is split out (new issue "heap growth").
+3. Type-3 budgets: labels, not limits; the SDK malloc (~4.2 GiB of 10.5 GiB, `[memory] app_memory_mb`) has headroom.
+Heap 16 (114 MiB, a G0 child) is the GPU heap that 0064 grows by 22 MiB when `[memory] grass_extra_mb` is set: its native peak is 48 MiB (cutscene), so 0064's extra is headroom on top of ample headroom.
 
 ## Fix
 Start with part 1 (xc1de-investigator). Higher-res textures are expected to be swapped host-side (Vulkan images), which costs VRAM,
@@ -246,32 +243,16 @@ grown size for that heap and the same peak; with the key at 0 the table matches 
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
 
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
-**`[memory] heap_probe`** (debug key, seconds between samples, 0 = off; in `kDebugKeys`, documented in key-docs.tsv). Module
-`xc1de/src/features/mem_partitions.cpp` (+ `mem_partitions_rules.h`, the decoding, unit-tested), channel `xc1de.mem`. Read-only,
-no hook, no re-lift, no guest call. Sampled from the effect renderer's frame begin (fx_arena's `wrap_draw`), so it needs
-`xc1de.fx_arena_kb` > 0 (the default). Log: the whole table at the first sample (`heap N type T parent P base size count used peak`),
-`peak grew:` lines (>= 1 MiB), a `heap summary, fullest first` every 60 s with the SDK malloc live bytes (main+0xbfb248).
-Deviations from the investigator's proposal: (a) no mallinfo through vtable+0x88 (it is a guest call: the probe stays call-free);
-the type-1 peak is the max of size - topsize, an upper bound (a hole below the top counts as used, so it never under-reports);
-(b) no summary at exit (no exit hook; the 60 s summary is the last word, so a scene needs >= 60 s or read the `peak grew` lines);
-(c) the mapped-ceiling counter main+0xc1b6c0 is logged raw (units unconfirmed). Promote or remove when 0066 resolves.
-Verified on the real game in leg 2 (Evidence). Original proposal text, for reference: debug key `[memory] heap_probe` (seconds between samples,
-0 = off, in `kDebugKeys`), module `xc1de/src/features/mem_partitions.cpp`, channel `xc1de.mem`. Read-only, no hook, no re-lift:
-on the game thread's frame begin (the callback fx_arena uses), every N s: table = [main+0xc28798]; for each set bit of the
-bitmap at table+0xac000, entry = table + i*0x560: alloc obj [e+0x30], base [e+0x38], size [e+0x40], count [e+0x48], parent
-[e+0xb8], type = vtable (main+0xbcd6f0 -> 1, main+0xbcd9c8 -> 3). Type 3: used = atomic [obj+0x30]. Type 1: mstate =
-[obj+0x30], check magic [ms+0x40] == [main+0xc26d70]; topsize [ms+0x10] (min over the session = high-water: peak <= size -
-min topsize), and at most every 30 s a full mallinfo through the heap's own vtable+0x88 under the manager's busy counter
-(main+0x13287c4, as fns 0x9bc9a0 / 0x9b9d00 take it) for true used/free. Also SDK malloc live bytes [main+0xbfb248] and its
-measured ceiling [main+0xc1b6c0]. Log: one table at the first sample, then a line per heap whose peak grew by >= 1 MiB, and a
-ranked summary (peak / size) every 60 s and at exit. Grass pool, effect arena and stream already have their probes
-(`grass_probe`, fx_arena lines). `[diag] soak_csv` (existing) adds the RT's `mem.physical_bytes` gauge over time.
+`[memory] heap_probe` (debug key, seconds between samples, 0 = off), PROMOTED to a kept tool: `kDebugKeys` (RT/src/diag/config.cpp),
+`config/key-docs.tsv` + `keys.tsv`, MODIFICATIONS.md, docs/DIAGNOSTICS.md section 4 (what it logs and how to read peak/size, type 1 vs 3).
+Module `xc1de/src/features/mem_partitions.cpp` (+ `mem_partitions_rules.h`, unit-tested), channel `xc1de.mem`. Read-only, no hook, no guest call;
+sampled from fx_arena's `wrap_draw` (needs `xc1de.fx_arena_kb` > 0). Type-1 peak = max of size - topsize (an upper bound); no summary at exit.
+Nothing else was added.
 
 
 ## Verify steps
-<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Nothing to check in normal play (the probe is off unless `[debug] enabled = 1` and `[memory] heap_probe` > 0).
+2. Optional: with those two set, play a minute and read the `xc1de.mem` lines in the log: `heap table: 50 heaps`, then a ranked summary every 60 s.
 
 ## History
 - 2026-12-15 14:14: new
@@ -280,3 +261,4 @@ ranked summary (peak / size) every 60 s and at exit. Grass pool, effect arena an
 - 2026-12-15 (xc1de-investigator): part 1 survey, static only (game runs held by the coordinator). Heap manager mapped (512-entry table at [main+0xc28798]; type 1 = dlmalloc over a fixed block, type 3 = unenforced budget over SDK malloc); tree with sizes and creation sites in Evidence; SDK malloc ceiling = RT svc_total_memory (10.5 GiB S2), the 4.4 s MapPhysicalMemory warning is malloc measuring it. No scene measured. Next: xc1de-feature writes the `[memory] heap_probe` probe, then one run per scene; part 2 mechanism proposed in Fix (create-site entryhook on 0x9bb3c0 + shared kernel-region reserve).
 - 2026-12-15 (xc1de-feature, leg 1): merged dev; built the heap probe (`[memory] heap_probe`, mem_partitions.cpp/_rules.h, unit test) and wrote the per-scene plan under Evidence. Build ok, check.ps1 ok. No game run (machine time held for 0064). Next leg: the runs of the plan, then part 2.
 - 2026-12-15 (xc1de-feature, leg 2): measured title, Colony 9, Gaur Plain d1/d4, cutscene (battle skipped); decoding correct; table + ranking in Evidence. No part-2 growth is needed yet.
+- 2026-12-15 (xc1de-feature, wrap-up): merged dev (0064; fx_arena.cpp auto-merged, probe call kept at wrap_draw), probe promoted (DIAGNOSTICS.md, MODIFICATIONS.md), part 2 split into NEW-heap-growth.md, status fix-ready.
