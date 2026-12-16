@@ -2,7 +2,7 @@
 id: 0064
 title: Grass pool: link the extra cell-pool blocks from entry hooks on X's constructor and teardown (re-lift)
 type: chore
-status: in-progress
+status: fix-ready
 severity: S3
 area: gfx
 found_in: dev@0bd998f
@@ -596,3 +596,20 @@ Debug mode on, `[xc1de] grass_distance = 4`, `grass_dense_max = 2.5`, `[memory] 
      already-degraded state (every set kept).
   Run leg after the user's meeting (on f862e27 or later): pool_grass.tt x2.5 with grass_extra_mb=96 (expect `reserved 36 MiB`,
   114 -> 136 MiB, W high-water 1), the gaur-plain measurement above, grass_extra_mb=0 with debug (1.5x line), 60 s no-site smoke.
+- 2026-12-15 (xc1de-feature, run leg on bb69394 + a comment-only edit in gfx_ns2.cpp; all with `-Wait`, runs under
+  `F:\Games\XB\work\sandbox\grass-pool-hooks\runs\`):
+  1. pool_grass.tt x2.5, test exe, `-DebugMode`, memory.grass_extra_mb=96, xc1de.fps=120, xc1de.grass_distance=4, xc1de.grass_probe=1,
+     xc1de.grass_dense_max=2.5 (490 s): `20261215-200055` PASS, 0 errors, `grass_pool_check.py` PASS: `reserved 36 MiB ... GPU heap 114 -> 136
+     MiB for the 24576 KiB instance stream`, `instance stream ... (1 distinct so far, high-water 1, the heap covers 1)` and no W line past it;
+     sets appended / freed across the area changes; pool never empty (least free 7642 of 10752 KiB); stream max 1966 KiB of 12288 (35956
+     instances); hitch mean 116 fps, 1% low 101.4. **W high-water 1, X alive 1.**
+  2. gaur-plain measurement (Evidence 9): fixture gaur-plain (`-Save gaur-plain`, perf_rotate.tt, 200 s), same settings (xc1de.fps=120):
+     `20261215-200718` PASS, 0 errors; the area is ma0301 after the first load (log: `ma0301/bin ... dense ring: radius 125`, `dense ring
+     cap 2.5x`), 99 probe lines, **frame instance maximum 43939** (probe `stream max 2402 KiB of 12288`), pool never starved, hitch mean 115.8,
+     1% low 100.5. A call's list is a part of the frame's instances, so every call is under 43939 < 55k < 65535: **cap 2.5 holds on Gaur Plain,
+     no change**; recorded in the gfx_ns2.cpp comment at the cap (comment only; the later runs used the rebuilt DLL).
+  3. test exe, grass_extra_mb=0, grass_dense_max=2.5, `-DebugMode` (90 s): `20261215-201320` PASS, 0 errors; line `grass_extra_mb = 0: nothing
+     reserved, so grass_dense_max = 2.5 holds the dense grass ring at 1.5x (it needs 36 MiB ...)`.
+  4. no-site smoke, install's exe, defaults, 60 s: `20261215-201742` PASS, 0 errors, 116 fps (1% low 109.3), no `grass pool` lines.
+  Regression check: before (dev / no hooks) the ring stayed at 1.5x or the game's pool ran dry (0057); after, runs 1-2 above. fix-ready.
+- 2026-12-15 20:22: status in-progress -> fix-ready

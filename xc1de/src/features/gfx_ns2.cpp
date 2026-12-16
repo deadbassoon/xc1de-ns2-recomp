@@ -1132,8 +1132,9 @@ constexpr float kGrassSparseMax = 4.f;
 // x2.5 / x3 / x4 all held the 116 fps present rate (dense draw 0.58 / 0.66 / 0.67 ms a frame walking level, game thread 4.7 / 4.8 /
 // 5.0 ms), pool in use ~3.1 / ~3.5 / ~5.1 MiB of 10.5, frame instances 36151 / 38241 / 46644. The limit is the u16 instance count of a
 // list (0x6a88c8 / 0x6aa620), not guarded at run time: x3 adds 6 % to x2.5's instances (far grass fades out), x4 22 %. A map covered
-// with grass (Gaur Plain, not measured) could pass 65535, so the cap stays at x2.5 (36k of 65535 per call in Colony 9) and a debug key;
-// measuring a full-grass map is issue 0056's precondition for a setting (a fixed cap with margin, or a list split).
+// with grass could pass 65535. Measured on Gaur Plain (fixture gaur-plain, ma0301, x2.5, perf_rotate.tt, issue 0064 run 20261215-200718):
+// at most 43939 instances in a frame, so under 44k per call (a call's list is a part of the frame's): 21k under the u16. The cap stays at
+// x2.5 (36k in Colony 9, 44k on Gaur Plain) and a debug key; a setting for more needs its own measurement (issue 0056).
 constexpr float kGrassDenseMax = 2.5f;
 constexpr float kGrassDenseConsolePool = xc1de_fx_arena::kDenseConsolePool;   // what the game's own cell pool and stream hold
 constexpr float kGrassDenseRadius = 50.f;   // fn 0x6a3ba0's radius for 5-unit cells (0x6a3c6c: mov w13, #0x42480000)
