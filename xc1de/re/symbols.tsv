@@ -80,10 +80,10 @@
 0x7100982de0	main	fn	map::ChunkZstd	chunk decompressor, other codec (entry hook site)	0032
 0x710098ba00	main	fn	timing::PeriodVirtual	returns 1/60 (device vtable slot +0xc8)	0053
 0x710099ce50	main	fn	app::MakeOwner	owner O factory	0064
-0x71009a8c48	main	fn	app::MakeFramework	framework object maker	0064
+0x71009a8c30	main	fn	app::ParentInitSlot	parent process init slot (data 0xbccca8): makes the framework (call at 0x9a8c48, ctor 0x9a7040)	0064
 0x71009a8d20	main	fn	app::MakeParentProcess	parent process object maker	0064
 0x71009b1ba0	main	fn	job::WaitJobDone	job system wait until a job is done (busy wait)	0053
-0x71009b5118	main	fn	timing::FrameDt	writes dt each frame from GetSystemTick	0053
+0x71009b4fc0	main	fn	timing::FrameTick	function containing the per-frame dt write at 0x9b5118 (GetSystemTick since the frame's start stamp)	0053
 0x71009b6f00	main	fn	app::MakeRootProcess	root process object maker	0064
 0x71009b9d00	main	fn	heap::Free	free, finds the heap by address	0066
 0x71009ba740	main	fn	heap::ManagerInit	heap manager table made from a static bootstrap mspace	0066

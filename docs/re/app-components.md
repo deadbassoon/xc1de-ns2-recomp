@@ -10,7 +10,7 @@ slots of the app table do.
 - Root process object, 0x1b0 bytes, vtable `main+0xbcd3e0`, constructed by `main+0x9b6f00` (ctor `0x9b6bb0`), whose only caller is `0x9c6a00` in the
   engine run `0x9c6760` (only caller `0x9b69e0`, from game main `main+0x71c0` at `0x7314`), before the frame loop `0x9c6a0c..0x9c6a2c`. [read] (0064)
 - Parent process object, 0x1a8, vtable `0xbccc38`, made by `0x9a8d20` (ctor `0x9a8b40`) from the root's init handler `0x9b6da0` (vtable slot +0x70). [read] (0064)
-- Framework, 0x278, vtable `0xbccad8`, made by `0x9a8c48` (ctor `0x9a7040`), from the parent's init slot `0x9a8c30` (data `0xbccca8`). [read] (0064)
+- Framework, 0x278, vtable `0xbccad8`, made by `0x9a8c48` (a call site inside `0x9a8c30`) (ctor `0x9a7040`), from the parent's init slot `0x9a8c30` (data `0xbccca8`). [read] (0064)
 - App "title", 0x680 bytes, class vtable `0xb81830` (base ctor `0x4980`), creator `main+0x500`. Registry at `0xbf0010` = {"title", 0x500}, {"title_melia", 0x5d0}, {0};
   `0x9a7de0` copies each into a 0x70-byte entry (creator at +0x50) in `[fw+0x208]`; entries are called only from the framework's init slot `0x9a76e0`
   (entry[0] when bit 3 of `[main+0xc25c50]` is set, else the next). Only one app runs; the `-app` host-arg path (two apps) is not reachable here. [read] (0064)
@@ -48,7 +48,7 @@ re-makes the renderer afterwards. [read] (0064). Unproven: the queued job runs o
 
 ## Main loop, timing, job system
 
-- Engine run `0x9c6760` -> frame function `0x9c7ec0`. dt = `0x9b1020` = `[*(main+0xbfb4a8) + 0x2f9c]`, written by `0x9b5118` each frame from `GetSystemTick()` (timer vtable `0xbcad30`,
+- Engine run `0x9c6760` -> frame function `0x9c7ec0`. dt = `0x9b1020` = `[*(main+0xbfb4a8) + 0x2f9c]`, written by `0x9b5118` (inside `0x9b4fc0`) each frame from `GetSystemTick()` (timer vtable `0xbcad30`,
   slots +0x88 / +0x98 / +0xa0), clamped to 1/30, driving the fixed 30 Hz tick `0x9735e0`. [read] (framerate.cpp header, 0053)
 - Device vtable `0xbcae08`: slot +0xc8 = `0x98ba00` (period, constant 1/60), +0xe0 = limiter `0x979680`, +0x108 = load meter `0x9790d0`. See framerate.md.
 - Job system: "wait until this job is done" `0x9b1ba0` (from `0x9c7ec0` through `0x9b4d80`, `0x9b4950`, the limiter's `0x9b31a0`); takes the job mutex, tests the job (`0x9b10e0`), runs

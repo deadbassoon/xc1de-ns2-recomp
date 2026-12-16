@@ -82,7 +82,7 @@ if ($SymbolsFile -and (Test-Path -LiteralPath $SymbolsFile)) {
         $c = $line.Split([char]9)
         if ($c.Count -lt 4 -or $c[0] -notmatch '^0x[0-9a-fA-F]+$') { throw "bad line in ${SymbolsFile}: $line" }
         $mine[('{0:x}-{1}' -f [Convert]::ToUInt64($c[0].Substring(2), 16), $c[1])] = [pscustomobject]@{
-            Addr = [Convert]::ToUInt64($c[0].Substring(2), 16); Module = $c[1]; Name = ($c[3] -replace '[\t\r\n ]', '_') }
+            Addr = [Convert]::ToUInt64($c[0].Substring(2), 16); Module = $c[1]; Kind = $c[2]; Name = ($c[3] -replace '[\t\r\n ]', '_') }
     }
     $kept = [System.Collections.Generic.List[object]]::new()
     foreach ($s in $syms) { if (-not $mine.ContainsKey(('{0:x}-{1}' -f $s.Addr, $s.Module))) { $kept.Add($s) } }
