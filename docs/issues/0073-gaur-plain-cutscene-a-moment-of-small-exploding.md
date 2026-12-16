@@ -104,6 +104,14 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    `[nvn] push_uniforms` / `ubo_only_rebind` (the user also saw brief flashes at a warp to the Soldiers' Training Ground
    the same day, unconfirmed). Fix still on dev as an NVN-correct change.
 
+12. [read] Upstream issue MorpheusCode117/xc1de-ns2-recomp#13 "Vertex Explosions in cutscenes" (2026-12-13, open, no
+   replies): upstream release 0.0.3 (f814202), RTX 5080, 60 fps, render scale 1.5, DLSS; in the Event Theater cutscenes
+   "Seizing The Future" (ch. 1), "The Sword of Future Sight" (ch. 2) and "The Youths Set Out", four videos. Their log
+   (downloaded to the session scratchpad, not kept): `push_uniforms = false` (descriptor sets), pool mirrors in use, no
+   `bind_snapshot` (not in 0.0.3), no 4K / shadow_scale 4 / grass x4, no OBS mentioned. So the glitch is in the upstream
+   runtime, independent of push_uniforms / ubo_only_rebind and of our grass, shadow and MT-replay work, and the bind snapshot
+   does not cover it. Better repro: the Event Theater (main menu > Extras) replays a named cutscene on demand.
+
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
 Narrowed; the race is measured (evidence 10), its link to the black spikes is not. Leading hypothesis [read in code + measured correlation]: a record/replay race on
