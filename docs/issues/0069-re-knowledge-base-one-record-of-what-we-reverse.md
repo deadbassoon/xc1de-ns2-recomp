@@ -2,11 +2,11 @@
 id: 0069
 title: RE knowledge base: one record of what we reverse engineered (docs/re pages + a symbols table that names lifted functions in logs and dumps)
 type: chore
-status: triaged
+status: in-progress
 severity: S3
 area: tooling
 found_in: dev@19a74e9
-branch:
+branch: feature/re-knowledge-base
 plan:
 reports: []
 soak:
@@ -71,3 +71,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-15 20:00: new
 - 2026-12-15 20:01: status new -> triaged
+- 2026-12-15 20:37: status triaged -> in-progress; branch  -> feature/re-knowledge-base
