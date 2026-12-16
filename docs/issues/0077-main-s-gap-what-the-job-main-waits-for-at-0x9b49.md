@@ -2,11 +2,11 @@
 id: 0077
 title: Main's gap: what the job main waits for at 0x9b4950 is (0.36 ms of the builder chain a frame), and whether it can start earlier
 type: feature
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@75edcb6
-branch:
+branch: feature/main-gap
 plan:
 reports: []
 soak:
@@ -65,3 +65,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-16 01:03: new
 - 2026-12-16 01:03: status new -> triaged
+- 2026-12-16 01:04: status triaged -> in-progress; branch  -> feature/main-gap
