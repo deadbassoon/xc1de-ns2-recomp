@@ -999,14 +999,14 @@ void move_layout(Frame& f, TexGpu& g, VkImageLayout to) {
     if (g.layout == to) return;
     // A 3D image created with 2D_ARRAY_COMPATIBLE: without maintenance9 the layer range of a barrier means all depth slices.
     const uint32_t layer_count = g.type == VK_IMAGE_TYPE_3D ? VK_REMAINING_ARRAY_LAYERS : g.layers;
-    image_barrier(f.cb, g.img.image, g.layout, to, g.aspect, 0, g.levels, 0, layer_count);
+    image_barrier(f.cmd(), g.img.image, g.layout, to, g.aspect, 0, g.levels, 0, layer_count);
     g.layout = to;
 }
 
 // Copies buffer regions (already offset to the staging buffer) into every level of the image, then leaves it readable by shaders.
 void copy_regions_to_image(Frame& f, TexGpu& g, VkBuffer buf, const std::vector<VkBufferImageCopy>& regions) {
     move_layout(f, g, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    vkCmdCopyBufferToImage(f.cb, buf, g.img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, static_cast<uint32_t>(regions.size()), regions.data());
+    vkCmdCopyBufferToImage(f.cmd(), buf, g.img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, static_cast<uint32_t>(regions.size()), regions.data());
     move_layout(f, g, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
@@ -1186,7 +1186,7 @@ void sparse_update(Texture* t, TexGpu& g, Frame& f) {
     if (!sparse_flush_binds(g)) return;
     if (!ups.empty()) {
         move_layout(f, g, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        for (const Up& u : ups) vkCmdCopyBufferToImage(f.cb, u.st.buffer, g.img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &u.r);
+        for (const Up& u : ups) vkCmdCopyBufferToImage(f.cmd(), u.st.buffer, g.img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &u.r);
         move_layout(f, g, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     } else if (g.layout == VK_IMAGE_LAYOUT_UNDEFINED) {
         move_layout(f, g, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -1243,7 +1243,7 @@ void fill_zero(Frame& f, TexGpu& g) {
     move_layout(f, g, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkClearColorValue zero = {};
     const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, g.levels, 0, g.layers};
-    vkCmdClearColorImage(f.cb, g.img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
+    vkCmdClearColorImage(f.cmd(), g.img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &range);
     move_layout(f, g, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
@@ -1771,7 +1771,7 @@ static void swap_image(Texture* t, TexGpu* g, Frame& f, const Shape& s, const gf
     VkImageLayout nl = VK_IMAGE_LAYOUT_UNDEFINED;
     if (can_blit) {
         move_layout(f, *g, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        image_barrier(f.cb, ni.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, g->aspect, 0, s.levels, 0, s.layers);
+        image_barrier(f.cmd(), ni.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, g->aspect, 0, s.levels, 0, s.layers);
         std::vector<VkImageBlit> regions;
         for (uint32_t l = 0; l < s.levels; ++l) {
             const VkExtent3D a = level_extent(g->base, l), b = level_extent(s.base, l);
@@ -1785,7 +1785,7 @@ static void swap_image(Texture* t, TexGpu* g, Frame& f, const Shape& s, const gf
         const VkFilter filter = (!g->depth && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT))
                                     ? VK_FILTER_LINEAR
                                     : VK_FILTER_NEAREST;
-        vkCmdBlitImage(f.cb, g->img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, ni.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, static_cast<uint32_t>(regions.size()),
+        vkCmdBlitImage(f.cmd(), g->img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, ni.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, static_cast<uint32_t>(regions.size()),
                        regions.data(), filter);
         nl = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     }
@@ -1961,7 +1961,7 @@ bool gpu_pitch_copy(Texture* t, TexGpu& g, Frame& f, const TexLayout& L) {
     if (bytes > t->storage_size) return false;
     const BufRef br = resolve_buffer(reinterpret_cast<uint64_t>(t->mem), bytes);
     if (!br.ok || br.offset % std::max<uint32_t>(4, bpb)) return false;
-    memory_barrier(f.cb);                          // earlier GPU writes to the storage
+    memory_barrier(f.cmd());                          // earlier GPU writes to the storage
     VkBufferImageCopy r = {};
     r.bufferOffset = br.offset;
     r.bufferRowLength = static_cast<uint32_t>(L.pitch / bpb);
@@ -2041,12 +2041,12 @@ bool gpu_untile_impl(Texture* t, TexGpu& g, Frame& f, const char** why) {
     vkUpdateDescriptorSets(vkdev(), 2, w, 0, nullptr);
     const UntilePush pc = {static_cast<uint32_t>(delta / 16), static_cast<uint32_t>(row_bytes / 16), static_cast<uint32_t>(total), gobs_x, ys,
                            L.desc.gob_switch2 ? 1u : 0u};
-    memory_barrier(f.cb);                          // earlier writes to the storage, and earlier reads of the scratch
-    vkCmdBindPipeline(f.cb, VK_PIPELINE_BIND_POINT_COMPUTE, u.pipe);
-    vkCmdBindDescriptorSets(f.cb, VK_PIPELINE_BIND_POINT_COMPUTE, u.layout, 0, 1, &e.set, 0, nullptr);
-    vkCmdPushConstants(f.cb, u.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
-    vkCmdDispatch(f.cb, static_cast<uint32_t>((total + 63) / 64), 1, 1);
-    memory_barrier(f.cb);
+    memory_barrier(f.cmd());                          // earlier writes to the storage, and earlier reads of the scratch
+    vkCmdBindPipeline(f.cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, u.pipe);
+    vkCmdBindDescriptorSets(f.cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, u.layout, 0, 1, &e.set, 0, nullptr);
+    vkCmdPushConstants(f.cmd(), u.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+    vkCmdDispatch(f.cmd(), static_cast<uint32_t>((total + 63) / 64), 1, 1);
+    memory_barrier(f.cmd());
     VkBufferImageCopy r = {};
     r.bufferRowLength = lv.blocks_x * L.desc.block_w;
     r.bufferImageHeight = lv.blocks_y * L.desc.block_h;
@@ -2889,7 +2889,7 @@ int snapshot_record(Texture* t, Frame& fr) {
     VkBufferImageCopy r = {};
     r.imageSubresource = {s.aspect, 0, 0, is3d ? 1u : slices};
     r.imageExtent = {full.width, full.height, is3d ? slices : 1u};
-    vkCmdCopyImageToBuffer(fr.cb, g->img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.buf.buffer, 1, &r);
+    vkCmdCopyImageToBuffer(fr.cmd(), g->img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.buf.buffer, 1, &r);
     move_layout(fr, *g, prev);
     g_snaps.push_back(std::move(s));
     g_gauge_texture_snapshots.add(1);
@@ -2923,7 +2923,7 @@ int snapshot_record_raw(Texture* t, Frame& fr) {
     if (device().create_buffer(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, gfx::MemoryUse::Readback, &s.buf, "nvn raw snapshot") != VK_SUCCESS) return -1;
     const VkImageLayout prev = g->layout;
     move_layout(fr, *g, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    vkCmdCopyImageToBuffer(fr.cb, g->img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.buf.buffer, static_cast<uint32_t>(regions.size()), regions.data());
+    vkCmdCopyImageToBuffer(fr.cmd(), g->img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.buf.buffer, static_cast<uint32_t>(regions.size()), regions.data());
     move_layout(fr, *g, prev);
     g_snaps.push_back(std::move(s));
     g_gauge_texture_snapshots.add(1);
@@ -3043,7 +3043,7 @@ bool dump_texture(Texture* t, const std::string& path, std::string* stats) {
         VkBufferImageCopy r = {};
         r.imageSubresource = {aspect, 0, 0, 1};
         r.imageExtent = {e.width, e.height, 1};
-        vkCmdCopyImageToBuffer(fr.cb, g->img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.buffer, 1, &r);
+        vkCmdCopyImageToBuffer(fr.cmd(), g->img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.buffer, 1, &r);
         move_layout(fr, *g, prev);
     });
     if (!rb) return false;
@@ -3096,7 +3096,7 @@ bool download_texture(Texture* t) {
             r.imageExtent = {lv.width, lv.height, lv.depth};
             regions.push_back(r);
         }
-        vkCmdCopyImageToBuffer(f.cb, g->img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.buffer, static_cast<uint32_t>(regions.size()),
+        vkCmdCopyImageToBuffer(f.cmd(), g->img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.buffer, static_cast<uint32_t>(regions.size()),
                                regions.data());
         move_layout(f, *g, prev);
     });

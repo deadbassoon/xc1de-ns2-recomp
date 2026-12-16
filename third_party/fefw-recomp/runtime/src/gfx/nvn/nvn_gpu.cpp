@@ -770,7 +770,7 @@ void gpass_stamp(Frame& f, const char* label, uint32_t arg) {
     if (!g || !g->gpool || !f.slot) return;
     Slot& s = *static_cast<Slot*>(f.slot);
     if (s.gp_n >= kGpMax) return;
-    vkCmdWriteTimestamp2(f.cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, g->gpool, static_cast<uint32_t>(&s - g->slots) * kGpMax + s.gp_n);
+    vkCmdWriteTimestamp2(f.cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, g->gpool, static_cast<uint32_t>(&s - g->slots) * kGpMax + s.gp_n);
     s.gp_labels.emplace_back(label, arg);
     s.gp_n++;
 }
@@ -834,8 +834,10 @@ void layout_scope(VkImageLayout layout, bool src, VkPipelineStageFlags2* stage, 
 
 void set_narrow_barriers(bool on) { g_narrow_barriers.store(on, std::memory_order_relaxed); }
 
-void image_barrier(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkImageLayout to, VkImageAspectFlags aspect, uint32_t base_level,
-                   uint32_t level_count, uint32_t base_layer, uint32_t layer_count) {
+namespace {
+template <class Emit>
+void image_barrier_to(Emit&& emit, VkImage image, VkImageLayout from, VkImageLayout to, VkImageAspectFlags aspect, uint32_t base_level,
+                      uint32_t level_count, uint32_t base_layer, uint32_t layer_count) {
     if (g && g->present_timeline && on_render_thread() && g->recording != 0 && !g->present_img_seq.empty()) {
         auto it = g->present_img_seq.find(image);
         if (it != g->present_img_seq.end() && it->second > g->present_completed && it->second > read_present_completed()) {
@@ -860,49 +862,60 @@ void image_barrier(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkImag
     VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.imageMemoryBarrierCount = 1;
     di.pImageMemoryBarriers = &b;
-    vkCmdPipelineBarrier2(cb, &di);
+    emit(di);
 }
-
-void memory_barrier(VkCommandBuffer cb) {
+template <class Emit> void mem_barrier_to(Emit&& emit, VkPipelineStageFlags2 ss, VkAccessFlags2 sa, VkPipelineStageFlags2 ds, VkAccessFlags2 da) {
     g_gauge_barriers_mem.add(1);
     VkMemoryBarrier2 b = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-    b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
-    b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    b.srcStageMask = ss;
+    b.srcAccessMask = sa;
+    b.dstStageMask = ds;
+    b.dstAccessMask = da;
     VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.memoryBarrierCount = 1;
     di.pMemoryBarriers = &b;
-    vkCmdPipelineBarrier2(cb, &di);
+    emit(di);
 }
+struct ToCb {
+    VkCommandBuffer cb;
+    void operator()(const VkDependencyInfo& di) const { vkCmdPipelineBarrier2(cb, &di); }
+};
+struct ToRec {
+    Rec& r;
+    void operator()(const VkDependencyInfo& di) const { r.pipeline_barrier2(&di); }
+};
+constexpr VkAccessFlags2 kPostTransferDst = VK_ACCESS_2_UNIFORM_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT |
+                                            VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT |
+                                            VK_ACCESS_2_TRANSFER_WRITE_BIT;
+constexpr VkPipelineStageFlags2 kPostTransferStages = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+template <class Emit> void memory_barrier_to(Emit&& e) {
+    mem_barrier_to(e, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                   VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+}
+template <class Emit> void transfer_pre_barrier_to(Emit&& e) {
+    mem_barrier_to(e, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                   VK_ACCESS_2_TRANSFER_WRITE_BIT);
+}
+template <class Emit> void transfer_post_barrier_to(Emit&& e) {
+    mem_barrier_to(e, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, kPostTransferStages, kPostTransferDst);
+}
+}  // namespace
 
-void transfer_pre_barrier(VkCommandBuffer cb) {
-    g_gauge_barriers_mem.add(1);
-    VkMemoryBarrier2 b = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-    b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    b.srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
-    b.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-    b.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-    VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-    di.memoryBarrierCount = 1;
-    di.pMemoryBarriers = &b;
-    vkCmdPipelineBarrier2(cb, &di);
+void image_barrier(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkImageLayout to, VkImageAspectFlags aspect, uint32_t base_level,
+                   uint32_t level_count, uint32_t base_layer, uint32_t layer_count) {
+    image_barrier_to(ToCb{cb}, image, from, to, aspect, base_level, level_count, base_layer, layer_count);
 }
+void image_barrier(Rec& r, VkImage image, VkImageLayout from, VkImageLayout to, VkImageAspectFlags aspect, uint32_t base_level,
+                   uint32_t level_count, uint32_t base_layer, uint32_t layer_count) {
+    image_barrier_to(ToRec{r}, image, from, to, aspect, base_level, level_count, base_layer, layer_count);
+}
+void memory_barrier(VkCommandBuffer cb) { memory_barrier_to(ToCb{cb}); }
+void memory_barrier(Rec& r) { memory_barrier_to(ToRec{r}); }
+void transfer_pre_barrier(VkCommandBuffer cb) { transfer_pre_barrier_to(ToCb{cb}); }
+void transfer_pre_barrier(Rec& r) { transfer_pre_barrier_to(ToRec{r}); }
+void transfer_post_barrier(VkCommandBuffer cb) { transfer_post_barrier_to(ToCb{cb}); }
+void transfer_post_barrier(Rec& r) { transfer_post_barrier_to(ToRec{r}); }
 
-void transfer_post_barrier(VkCommandBuffer cb) {
-    g_gauge_barriers_mem.add(1);
-    VkMemoryBarrier2 b = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-    b.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-    b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-    b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-    b.dstAccessMask = VK_ACCESS_2_UNIFORM_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT |
-                      VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT |
-                      VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
-    VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-    di.memoryBarrierCount = 1;
-    di.pMemoryBarriers = &b;
-    vkCmdPipelineBarrier2(cb, &di);
-}
 
 // ---- submission --------------------------------------------------------------------------------------------------------
 namespace {
@@ -947,7 +960,7 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
     }
     g->recording = serial;
     Frame f;
-    f.cb = s.cb;
+    f.rec.reset(s.cb, rec_loopback());
     f.serial = serial;
     f.slot = &s;
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -971,6 +984,7 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
     try {
         test_throw(g_test_records);
         record(f);
+        f.rec.sync();   // [nvn] replay_backend = loopback: what the draw path left in Rec reaches the buffer before its tail
     } catch (const std::exception& e) {
         // An empty command buffer still signals the serial, so every wait for it (fences, the game's syncs, slot reuse) returns.
         NXLOG_E(kTag, "submission %llu: recording threw (%s): its commands are dropped, an empty submission signals it",
@@ -980,6 +994,7 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
         s.pro_next = 0;
         s.pro_cur = s.pro_final = VK_NULL_HANDLE;
         vkBeginCommandBuffer(s.cb, &bi);
+        f.rec.reset(s.cb, rec_loopback());   // records of the dropped commands go with them
         rechash::sub_begin(s.cb, serial);
         s.timed = false;
         s.gp_n = 0;
@@ -1033,11 +1048,11 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
 // recorded. The command buffer recorded so far goes to the queue on its own (no signal: the frame's serial is signalled by its last part),
 // and the recording continues in a fresh one that starts with a full memory barrier, so everything the earlier part wrote is visible to it.
 bool split_flush(Frame& f) {
-    if (!g || !f.slot || f.cb == VK_NULL_HANDLE || g->dev->device_lost()) return false;
+    if (!g || !f.slot || f.rec.handle() == VK_NULL_HANDLE || g->dev->device_lost()) return false;
     Slot* s = static_cast<Slot*>(f.slot);
     flush_batch();                          // anything queued before this goes first (one queue: submission order is the order here)
     if (g->dev->device_lost()) return false;
-    VkCommandBuffer old = f.cb;
+    VkCommandBuffer old = f.cmd();
     if (vkEndCommandBuffer(old) != VK_SUCCESS) return false;
     const VkCommandBuffer pro = end_prologue(*s);   // [nvn] tex_prologue: the uploads recorded for this part go right before it
     VkCommandBufferSubmitInfo cbis[2] = {{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO}, {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO}};
@@ -1088,7 +1103,8 @@ bool split_flush(Frame& f) {
     di.pMemoryBarriers = &mb;
     vkCmdPipelineBarrier2(cb, &di);
     s->cb = cb;
-    f.cb = cb;
+    f.rec.retarget(cb);
+    rechash::retarget_main(cb);   // after the split barrier above (a direct call, not one of the submission's records)
     counters().submits.fetch_add(1);
     return true;
 }

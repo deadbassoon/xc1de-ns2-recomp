@@ -49,10 +49,29 @@ bool on();
 
 // Render thread, around one submission's recording. begin: after vkBeginCommandBuffer (also again after the abort path's re-begin).
 void sub_begin(VkCommandBuffer cb, uint64_t serial);
+// [nvn] split_draws moved the submission's recording to a fresh command buffer: hash what is played into it as the same submission
+void retarget_main(VkCommandBuffer cb);
 void sub_end(uint64_t frame);                       // after record(), before vkEndCommandBuffer: logs when due
 void pro_begin(VkCommandBuffer pro);                // Frame::prologue opened the prologue buffer
 // The data pointer of the next vkCmdPushDescriptorSetWithTemplateKHR (an array of `n` VkDescriptorBufferInfo): the template's layout is
 // only known to the pipeline code, so the call site tells the hasher what the data is. No-op when off.
 void note_template_buffers(const VkDescriptorBufferInfo* p, uint32_t n);
+
+// ---- [nvn] replay_backend = loopback (issue 0078): in-run equality of the records and what was played ----
+// Rec hashes each record at its API by calling the same vkCmd* with front_cb() (the shim hashes into the "front" target and does not call
+// the driver); while Rec plays its records (set_playing) the shims also hash the calls into the "played" target. sub_end compares the two per
+// submission. set_pending: Rec holds records not played yet; a call into the submission's buffer that is not played by Rec meanwhile is a
+// direct site that missed its sync (counted and logged).
+VkCommandBuffer front_cb();
+bool is_shim(const void* fn);
+void set_pending(bool on);
+void set_playing(bool on);
+struct LoopCheck {
+    uint64_t front = 0, played = 0;          // this submission's full hashes so far
+    uint32_t front_calls = 0, played_calls = 0;
+    uint64_t subs = 0, mismatches = 0;       // since install: submissions compared (with records), and those that differed
+    uint64_t unsynced = 0;                   // since install: direct calls made while records were pending
+};
+LoopCheck loop_check();
 
 }  // namespace nxrt::nvn::rechash

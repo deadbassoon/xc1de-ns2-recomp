@@ -1807,7 +1807,7 @@ void mirror_capture_begin(Frame& f) {
                 r.m->copied_at[static_cast<size_t>(p)] = cpu_stamp;
                 if (track_cpu_wr) r.m->cpu_wr_at[static_cast<size_t>(p)] = cpu_stamp;
             }
-            cap_put(f.cb, barrier, *r.m, r.a->buf.buffer, r.src, r.lo, r.hi, excl);
+            cap_put(f.cmd(), barrier, *r.m, r.a->buf.buffer, r.src, r.lo, r.hi, excl);
             g_cap_poll += static_cast<int64_t>(r.hi - r.lo);
         }
         for (const auto& l : cap->lost)
@@ -1853,11 +1853,11 @@ void mirror_capture_begin(Frame& f) {
                 if (track_cpu_wr) m.cpu_wr_at[pk] = cpu_stamp;
             }
             g_cap_poll += static_cast<int64_t>(hi - lo);
-            cap_put(f.cb, barrier, m, u.buffer, u.offset, lo, hi, excl);
+            cap_put(f.cmd(), barrier, m, u.buffer, u.offset, lo, hi, excl);
             i = j;
         }
     }
-    if (barrier) memory_barrier(f.cb);
+    if (barrier) memory_barrier(f.cmd());
     g_cap_apply_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
 }
 
@@ -2201,7 +2201,7 @@ void mirror_begin_submit(Frame& f, bool on) {
     out_retire();
     out_log();
     if (!g_mirror_on) {
-        if (out_any()) out_flush(f.cb, 0, UINT64_MAX, kOutMirrorOff);   // draws of this submission read the pools: results go back first
+        if (out_any()) out_flush(f.cmd(), 0, UINT64_MAX, kOutMirrorOff);   // draws of this submission read the pools: results go back first
         return;
     }
     const uint32_t now = presents_now();
@@ -2278,7 +2278,7 @@ void mirror_begin_submit(Frame& f, bool on) {
         }
         if (g_copy_tmp.empty()) continue;
         if (!barrier_done) {
-            memory_barrier(f.cb);      // earlier GPU writes into the pools, and draws still reading the mirrors, come first
+            memory_barrier(f.cmd());      // earlier GPU writes into the pools, and draws still reading the mirrors, come first
             barrier_done = true;
         }
         // the source is the pool's own buffer: the copy reads what the CPU and earlier GPU work left in the pages. The runs are in pool
@@ -2290,18 +2290,18 @@ void mirror_begin_submit(Frame& f, bool on) {
             uint64_t src_base = 0;
             const VkBuffer src = mirror_src(m, g_copy_tmp[i].srcOffset / kPageBytes, &src_base);   // imported when the run was made
             for (size_t k = i; k < j; ++k) g_copy_tmp[k].srcOffset -= src_base;
-            if (src) vkCmdCopyBuffer(f.cb, src, m.chunks[ci].buffer, static_cast<uint32_t>(j - i), g_copy_tmp.data() + i);
+            if (src) vkCmdCopyBuffer(f.cmd(), src, m.chunks[ci].buffer, static_cast<uint32_t>(j - i), g_copy_tmp.data() + i);
             i = j;
         }
     }
     if (!staged.empty()) {   // [nvn] mirror_cpu_snapshot: the runs read at replay
         if (!barrier_done) {
-            memory_barrier(f.cb);
+            memory_barrier(f.cmd());
             barrier_done = true;
         }
         for (const Staged& st : staged) {
             const VkBufferCopy c{st.soff, st.doff, st.len};
-            vkCmdCopyBuffer(f.cb, st.src, st.dst, 1, &c);
+            vkCmdCopyBuffer(f.cmd(), st.src, st.dst, 1, &c);
         }
     }
     if (barrier_done) {
@@ -2313,7 +2313,7 @@ void mirror_begin_submit(Frame& f, bool on) {
         VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
         di.memoryBarrierCount = 1;
         di.pMemoryBarriers = &b;
-        vkCmdPipelineBarrier2(f.cb, &di);
+        vkCmdPipelineBarrier2(f.cmd(), &di);
         if (gpass_on()) gpass_stamp(f, "mirror", 0);      // GPU pass profiler: the copies of this submission
     }
 }

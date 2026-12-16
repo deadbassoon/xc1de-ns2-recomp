@@ -45,7 +45,6 @@
 #include "nvn_format.h"
 #include "nvn_mask_clear.h"
 #include "nvn_gpu_internal.h"
-#include "nvn_rec_hash.h"
 #include "nvn_capture_order.h"
 #include "nvn_replay_stats.h"
 #include "nvn_tess_gen.h"
@@ -175,7 +174,7 @@ uint64_t g_pass_verts = 0;      // vertices (indices for indexed draws) times in
 Frame* F = nullptr;
 inline void flush_write_mem_barrier() {
     if (g_pending_write_mem && F) {
-        transfer_post_barrier(F->cb);
+        transfer_post_barrier(F->rec);
         g_pending_write_mem = false;
         g_wm_last_addr = g_wm_last_size = 0;
     }
@@ -283,9 +282,9 @@ inline void invalidate_bound_state() {
     for (uint16_t& m : g_ubo_dirty_mask) m = 0xFFFF;
 }
 inline void bind_index_buffer_cached(VkBuffer buf, VkDeviceSize off, VkIndexType type) {
-    if (g_bound_ib_cb == F->cb && g_bound_ib_buf == buf && g_bound_ib_off == off && g_bound_ib_type == type) return;
-    vkCmdBindIndexBuffer(F->cb, buf, off, type);
-    g_bound_ib_cb = F->cb;
+    if (g_bound_ib_cb == F->rec.handle() && g_bound_ib_buf == buf && g_bound_ib_off == off && g_bound_ib_type == type) return;
+    F->rec.bind_index_buffer(buf, off, type);
+    g_bound_ib_cb = F->rec.handle();
     g_bound_ib_buf = buf;
     g_bound_ib_off = off;
     g_bound_ib_type = type;
@@ -407,8 +406,8 @@ void film_probe_flush(Frame& f) {
             const VkDeviceSize o = i * (film_probe::kYBytes / 64) + film_probe::kYBytes / 128;
             if (o + 8 <= r.range) cp[nc++] = VkBufferCopy{r.off + o, i * 8u, 8};
         }
-        memory_barrier(f.cb);
-        if (nc) vkCmdCopyBuffer(f.cb, r.buf, rb.buffer, nc, cp);
+        memory_barrier(f.cmd());
+        if (nc) vkCmdCopyBuffer(f.cmd(), r.buf, rb.buffer, nc, cp);
         const FilmProbeRb rr = r;
         f.defer([rb, rr, nc]() mutable {
             uint64_t h = 1469598103934665603ull;
@@ -729,13 +728,13 @@ void draw_occ_frame_begin(VkCommandBuffer cb) {
 bool draw_occ_begin(uint32_t* q) {
     if (!g_docc_on || !g_trace || !F || g_docc_pool == VK_NULL_HANDLE || g_docc_used >= kDrawOccMax) return false;
     *q = g_docc_used++;
-    vkCmdBeginQuery(F->cb, g_docc_pool, *q, device().features().occlusion_query_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+    F->rec.begin_query(g_docc_pool, *q, device().features().occlusion_query_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
     return true;
 }
 void draw_occ_end(uint32_t q) {
-    vkCmdEndQuery(F->cb, g_docc_pool, q);
+    F->rec.end_query(g_docc_pool, q);
     static bool told = false;
-    if (!told) { told = true; NXLOG_I(kTag, "draw_occ: queries recorded on command buffer %p", static_cast<void*>(F->cb)); }
+    if (!told) { told = true; NXLOG_I(kTag, "draw_occ: queries recorded on command buffer %p", static_cast<void*>(F->rec.handle())); }
     g_docc_list.push_back({g_trace_n, q});
 }
 struct DrawOccScope {
@@ -1019,7 +1018,7 @@ void xfb_end_in_pass() {
     if (!g_xfb_began) return;
     VkBuffer cbuf = g_xfb_counter.buffer;
     const VkDeviceSize off = static_cast<VkDeviceSize>(g_xfb_cur) * kXfbSlotBytes;
-    vkCmdEndTransformFeedbackEXT(F->cb, 0, 1, &cbuf, &off);
+    F->rec.end_transform_feedback(0, 1, &cbuf, &off);
     g_xfb_began = false;
     g_xfb_have_counter = true;
     g_xfb_slot_written[g_xfb_cur] = true;
@@ -1044,7 +1043,7 @@ bool end_pass(bool to_pass = false, const char* rs_fn = __builtin_FUNCTION(), un
     if (!P.open) {
         if (!to_pass) {
             if (!g_pending.empty()) {
-                memory_barrier(F->cb);
+                memory_barrier(F->rec);
                 g_pending.clear();
                 g_pending_write_mem = false;
                 g_wm_last_addr = g_wm_last_size = 0;
@@ -1056,12 +1055,12 @@ bool end_pass(bool to_pass = false, const char* rs_fn = __builtin_FUNCTION(), un
     }
     xfb_end_in_pass();
     if (g_occ_in_pass && g_occ_active >= 0) {   // [nvn] occ_in_pass: begun in this pass, so it ends in it; the report reads g_occ_last
-        vkCmdEndQuery(F->cb, g_occ_pool, static_cast<uint32_t>(g_occ_active));
+        F->rec.end_query(g_occ_pool, static_cast<uint32_t>(g_occ_active));
         g_occ_last = g_occ_active;
         g_occ_active = -1;
     }
     g_occ_in_pass = false;
-    vkCmdEndRendering(F->cb);
+    F->rec.end_rendering();
     if (rs_on()) g_rs_pass.end(rs_fn, rs_line, to_pass, g_pass_draws);
     P.open = false;
     P.targets_clean = false;
@@ -1089,7 +1088,7 @@ bool end_pass(bool to_pass = false, const char* rs_fn = __builtin_FUNCTION(), un
                                                                          : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
         if (!P.depth_ro) remember(P.depth.tex, depth_pass_layout(P.depth_ro, P.depth_general));
     } else {
-        memory_barrier(F->cb);
+        memory_barrier(F->rec);
         g_pending.clear();
         g_pending_write_mem = false;
         g_wm_last_addr = g_wm_last_size = 0;
@@ -1278,7 +1277,7 @@ void flush_rt_cpu_readback() {
             c.bufferOffset = off;
             c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
             c.imageExtent = {1, 1, 1};
-            vkCmdCopyImageToBuffer(F->cb, img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, g_rt_rb_buf.buffer, 1, &c);
+            vkCmdCopyImageToBuffer(F->cmd(), img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, g_rt_rb_buf.buffer, 1, &c);
             any = true;
             defer_destroy([ref, off, bytes]() {
                 if (!g_rt_rb_buf || !g_rt_rb_buf.mapped || !ref || ref->destroyed.load() || !ref->mem) return;
@@ -1304,7 +1303,7 @@ void flush_rt_cpu_readback() {
         c.bufferOffset = lv0.linear_offset;
         c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         c.imageExtent = {lv0.width, lv0.height, lv0.depth};
-        vkCmdCopyImageToBuffer(F->cb, img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.buffer, 1, &c);
+        vkCmdCopyImageToBuffer(F->cmd(), img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.buffer, 1, &c);
         any = true;
         defer_destroy([ref, rb, L]() mutable {
             if (rb && rb.mapped && ref && ref->mem && nxrt::mem::is_mapped(reinterpret_cast<uint64_t>(ref->mem), ref->storage_size)) {
@@ -1324,7 +1323,7 @@ void flush_rt_cpu_readback() {
         VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
         mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         mb.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-        vkCmdPipelineBarrier(F->cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+        vkCmdPipelineBarrier(F->cmd(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
     }
     g_rt_cpu_readback.clear();
 }
@@ -1375,7 +1374,7 @@ bool ensure_pass(bool depth_ro = false, bool writes = false, bool depth_general 
             VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
             di.memoryBarrierCount = 1;
             di.pMemoryBarriers = &mb;
-            vkCmdPipelineBarrier2(F->cb, &di);
+            F->rec.pipeline_barrier2(&di);
             g_pending.clear();
         }
     }
@@ -1506,12 +1505,12 @@ bool ensure_pass(bool depth_ro = false, bool writes = false, bool depth_general 
                 stable = device().intern_checkpoint(cp);
                 tags[ntags++] = {extent.width, extent.height, S.ncolor, cf, df, stable};
             } else {
-                device().cmd_checkpoint(F->cb, cp);
+                if (const char* m = device().intern_checkpoint(cp); m && vkCmdSetCheckpointNV && !device().device_lost()) F->rec.set_checkpoint(m);
             }
         }
-        if (stable) device().cmd_checkpoint_stable(F->cb, stable);
+        if (stable && vkCmdSetCheckpointNV && !device().device_lost()) F->rec.set_checkpoint(stable);   // = Device::cmd_checkpoint_stable, through Rec
     }
-    vkCmdBeginRendering(F->cb, &ri);
+    F->rec.begin_rendering(&ri);
     P.open = true;
     P.targets_clean = true;
     P.int_outputs = want_int_out;
@@ -1554,7 +1553,7 @@ bool want_ultrawide_center_ui() {
 }
 
 void set_viewports_and_scissors() {
-    VkCommandBuffer cb = F->cb;
+    const VkCommandBuffer cb = F->rec.handle();   // identity (g_bound_dyn); the commands go through F->rec
     VkViewport vp[16];
     VkRect2D sc[16];
     const GameViewportInfo gvi = game_viewport_info();
@@ -1624,7 +1623,7 @@ void set_viewports_and_scissors() {
             att.clearValue.color.float32[1] = 0.0f;
             att.clearValue.color.float32[2] = 0.0f;
             att.clearValue.color.float32[3] = 1.0f;
-            vkCmdClearAttachments(cb, 1, &att, nrects, rects);
+            F->rec.clear_attachments(1, &att, nrects, rects);
         }
         hudless_mark_pillarbox_cleared();
     }
@@ -1744,13 +1743,13 @@ void set_viewports_and_scissors() {
     }
     if (g_bound_dyn.cb != cb) g_bound_dyn.invalidate(cb);
     if (!g_bound_dyn.vp_valid || g_bound_dyn.vp_count != nvp || std::memcmp(g_bound_dyn.vp, vp, nvp * sizeof(VkViewport)) != 0) {
-        vkCmdSetViewportWithCount(cb, nvp, vp);
+        F->rec.set_viewport_with_count(nvp, vp);
         g_bound_dyn.vp_valid = true;
         g_bound_dyn.vp_count = nvp;
         std::memcpy(g_bound_dyn.vp, vp, nvp * sizeof(VkViewport));
     }
     if (!g_bound_dyn.sc_valid || g_bound_dyn.sc_count != nvp || std::memcmp(g_bound_dyn.sc, sc, nvp * sizeof(VkRect2D)) != 0) {
-        vkCmdSetScissorWithCount(cb, nvp, sc);
+        F->rec.set_scissor_with_count(nvp, sc);
         g_bound_dyn.sc_valid = true;
         g_bound_dyn.sc_count = nvp;
         std::memcpy(g_bound_dyn.sc, sc, nvp * sizeof(VkRect2D));
@@ -2214,7 +2213,7 @@ void feedback_prepare(const ProgLayout& pl) {
     FbMemoKey k;
     std::memset(&k, 0, sizeof k);
     k.pl = &pl;
-    k.cb = F->cb;
+    k.cb = F->rec.handle();
     k.gen = pl.has_handle_in_ubo ? (g_bind_gen + g_ubo_bind_gen) : g_bind_gen;
     k.ncolor = S.ncolor;
     for (uint32_t i = 0; i < S.ncolor && i < 8; ++i) k.color[i] = S.color_tex[i].get();
@@ -2343,7 +2342,7 @@ void feedback_prepare(const ProgLayout& pl) {
             rc.extent = e;
             regions.push_back(rc);
         }
-        vkCmdCopyImage(F->cb, tex_image(r.tex), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tex_image(c), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, static_cast<uint32_t>(regions.size()), regions.data());
+        vkCmdCopyImage(F->cmd(), tex_image(r.tex), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tex_image(c), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, static_cast<uint32_t>(regions.size()), regions.data());
         tex_mark_gpu_written(c);
         tex_transition(c, *F, tex_sampled_layout(c));
         g_fb_valid.insert(r.tex);
@@ -2451,7 +2450,7 @@ void vol3d_prepare(const ProgLayout& pl) {
                 rc.extent.depth = 1;
                 regions.push_back(rc);
             }
-            vkCmdCopyImage(F->cb, tex_image(r.tex), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tex_image(c.get()), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            vkCmdCopyImage(F->cmd(), tex_image(r.tex), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tex_image(c.get()), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                            static_cast<uint32_t>(regions.size()), regions.data());
             tex_mark_gpu_written(c.get());
             tex_transition(c.get(), *F, tex_sampled_layout(c.get()));
@@ -2633,8 +2632,10 @@ void prepare_textures(const ProgLayout& pl) {
             auto first_use = [](Texture* t) { return tex_layout(t) == VK_IMAGE_LAYOUT_UNDEFINED && !t->overflow; };
             if (std::any_of(need.begin(), need.end(), first_use)) {
                 if (VkCommandBuffer pc = F->prologue()) {
-                    Frame pf = *F;
-                    pf.cb = pc;
+                    Frame pf;                 // the prologue's own buffer: direct, never through F's Rec
+                    pf.serial = F->serial;
+                    pf.slot = F->slot;
+                    pf.rec.reset(pc);
                     for (Texture* t : need) {
                         if (!first_use(t)) continue;
                         out_texture_read(t);
@@ -2774,7 +2775,7 @@ bool compute_direct_on() {
 void flush_compute_out(int why) {
     if (!out_any()) return;
     end_pass();
-    if (out_flush(F->cb, 0, UINT64_MAX, why)) {
+    if (out_flush(F->cmd(), 0, UINT64_MAX, why)) {
         ++g_sh_flushes;
         gstamp("compute out");
     }
@@ -2785,7 +2786,7 @@ void flush_compute_out(int why) {
 void compute_out_guard(uint64_t addr, uint64_t size, int why) {
     if (!size || !out_overlaps(addr, size)) return;
     end_pass();
-    if (out_flush(F->cb, addr, size, why)) {
+    if (out_flush(F->cmd(), addr, size, why)) {
         ++g_sh_flushes;
         gstamp("compute out");
     }
@@ -3015,7 +3016,7 @@ void out_before_op(const RecordReader& r) {
 
 void sh_barrier_once() {
     if (g_sh_barrier) return;
-    memory_barrier(F->cb);       // earlier writes to these ranges (any command) before the copies read them
+    memory_barrier(F->cmd());       // earlier writes to these ranges (any command) before the copies read them
     g_sh_barrier = true;
 }
 
@@ -3055,7 +3056,7 @@ BufRef shadow_of(uint64_t addr, VkDeviceSize size, const BufRef& host, bool writ
         if (!ok) {
             sh_barrier_once();
             uint64_t filled = 0;
-            ok = mirror_fill(F->cb, addr, size, &filled);
+            ok = mirror_fill(F->cmd(), addr, size, &filled);
             if (filled) { g_sh_copied = true; g_sh_bytes_fill += filled; }
             if (ok) ++g_sh_direct_filled;
         }
@@ -3089,7 +3090,7 @@ BufRef shadow_of(uint64_t addr, VkDeviceSize size, const BufRef& host, bool writ
     if (!ms.buf) ++g_sh_no_span;
     if (ms.valid) { ++g_sh_from_mirror; g_sh_bytes_mirror += size; } else g_sh_bytes_pool += size;
     VkBufferCopy c = {ms.valid ? ms.offset : host.offset, 0, size};
-    vkCmdCopyBuffer(F->cb, ms.valid ? ms.buf : host.buffer, sh.buf.buffer, 1, &c);
+    vkCmdCopyBuffer(F->cmd(), ms.valid ? ms.buf : host.buffer, sh.buf.buffer, 1, &c);
     g_sh_copied = true;
     g_shadow_uses.push_back({addr, size, host, sh.buf.buffer, 0, writes, false, ms});
     BufRef r = host;
@@ -3109,13 +3110,13 @@ void shadows_after_dispatch() {
             if (out_add(u.addr, u.size, u.buf, u.off, u.host)) ++g_sh_merged;   // written again before it went back: one copy out for both
             continue;
         }
-        if (!any) { memory_barrier(F->cb); any = true; }
+        if (!any) { memory_barrier(F->cmd()); any = true; }
         VkBufferCopy c = {0, u.host.offset, u.size};
-        vkCmdCopyBuffer(F->cb, u.buf, u.host.buffer, 1, &c);
+        vkCmdCopyBuffer(F->cmd(), u.buf, u.host.buffer, 1, &c);
         g_sh_bytes_out += u.size;
         if (u.mirror.buf) {
             VkBufferCopy mc = {0, u.mirror.offset, u.size};
-            vkCmdCopyBuffer(F->cb, u.buf, u.mirror.buf, 1, &mc);
+            vkCmdCopyBuffer(F->cmd(), u.buf, u.mirror.buf, 1, &mc);
             mirror_span_written(u.addr, u.size);
         }
     }
@@ -4021,10 +4022,10 @@ void push_set0(VkPipelineBindPoint bp, const ProgLayout& pl, const VkWriteDescri
     PushedSet0& ps = g_pushed0;
     if (bp != VK_PIPELINE_BIND_POINT_GRAPHICS || !lean_on() || count > 32) {
         if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS) ps.cb = VK_NULL_HANDLE;
-        vkCmdPushDescriptorSetKHR(F->cb, bp, pl.layout, 0, count, writes);
+        F->rec.push_descriptor_set(bp, pl.layout, 0, count, writes);
         return;
     }
-    const bool same_state = ps.cb == F->cb && (ps.layout == pl.layout || ps.compatible_with(pl)) && ps.count == count;
+    const bool same_state = ps.cb == F->rec.handle() && (ps.layout == pl.layout || ps.compatible_with(pl)) && ps.count == count;
     VkWriteDescriptorSet changed[32];
     uint32_t nchg = 0;
     for (uint32_t i = 0; i < count; ++i) {
@@ -4035,7 +4036,7 @@ void push_set0(VkPipelineBindPoint bp, const ProgLayout& pl, const VkWriteDescri
             changed[nchg++] = w;
         was = now;
     }
-    ps.cb = F->cb;
+    ps.cb = F->rec.handle();
     ps.layout = pl.layout;
     ps.set0_layout = pl.sets[0];
     ps.push_bytes = pl.push_bytes;
@@ -4048,15 +4049,14 @@ void push_set0(VkPipelineBindPoint bp, const ProgLayout& pl, const VkWriteDescri
         if (pl.templates[0] && count == pl.set_binding_idx[0].size() && vkCmdPushDescriptorSetWithTemplateKHR) {
             VkDescriptorBufferInfo bufs[32];
             for (uint32_t i = 0; i < count; ++i) bufs[i] = *writes[i].pBufferInfo;
-            rechash::note_template_buffers(bufs, count);   // [nvn] rec_hash: what the template's data is (no-op when off)
-            vkCmdPushDescriptorSetWithTemplateKHR(F->cb, pl.templates[0], pl.layout, 0, bufs);
+            F->rec.push_descriptor_set_with_template(pl.templates[0], pl.layout, 0, bufs, count);   // tells [nvn] rec_hash what the data is
             return;
         }
     } else {
         ++g_lean_push_delta;
         g_lean_push_writes += nchg;
     }
-    vkCmdPushDescriptorSetKHR(F->cb, bp, pl.layout, 0, nchg, changed);
+    F->rec.push_descriptor_set(bp, pl.layout, 0, nchg, changed);
 }
 
 void bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp) {
@@ -4075,8 +4075,8 @@ void bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp) {
     }
     // consecutive sets in one call (bound sets are command buffer state: the copies build_set may record in between do not touch them)
     if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS) {
-        if (g_bound_ds_cb != F->cb) {
-            g_bound_ds_cb = F->cb;
+        if (g_bound_ds_cb != F->rec.handle()) {
+            g_bound_ds_cb = F->rec.handle();
             g_bound_ds_layout = pl.layout;
             g_bound_ds_push_bytes = pl.push_bytes;
             g_bound_ds_push_stages = pl.push_stages;
@@ -4106,7 +4106,7 @@ void bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp) {
             if (!to_bind[i]) { ++i; continue; }
             uint32_t j = i + 1;
             while (j <= kPoolSet && to_bind[j]) ++j;
-            vkCmdBindDescriptorSets(F->cb, bp, pl.layout, i, j - i, to_bind + i, 0, nullptr);
+            F->rec.bind_descriptor_sets(bp, pl.layout, i, j - i, to_bind + i, 0, nullptr);
             i = j;
         }
     } else {
@@ -4114,7 +4114,7 @@ void bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp) {
             if (!ds[i]) { ++i; continue; }
             uint32_t j = i + 1;
             while (j <= kPoolSet && ds[j]) ++j;
-            vkCmdBindDescriptorSets(F->cb, bp, pl.layout, i, j - i, ds + i, 0, nullptr);
+            F->rec.bind_descriptor_sets(bp, pl.layout, i, j - i, ds + i, 0, nullptr);
             i = j;
         }
     }
@@ -4381,7 +4381,7 @@ EffectiveDepth effective_depth(const Pass& P) {
 }
 
 void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool indexed, int index_type) {
-    VkCommandBuffer cb = F->cb;
+    const VkCommandBuffer cb = F->rec.handle();   // identity (g_bound_dyn); the commands go through F->rec
     if (g_bound_dyn.cb != cb) g_bound_dyn.invalidate(cb);
     if (dirty & kDynVp) set_viewports_and_scissors();
     const bool cull_off = cull_off_for_current_draw();
@@ -4430,32 +4430,32 @@ void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool indexed, i
         const VkBool32 rd = S.rasterizer_discard ? VK_TRUE : VK_FALSE;
         const float lw = device().features().wide_lines ? std::max(1.0f, S.line_width) : 1.0f;
         if (!g_bound_dyn.raster_valid || cm != g_bound_dyn.cull_mode) {
-            vkCmdSetCullMode(cb, cm);
+            F->rec.set_cull_mode(cm);
             g_bound_dyn.cull_mode = cm;
         }
         if (!g_bound_dyn.raster_valid || ff != g_bound_dyn.front_face) {
-            vkCmdSetFrontFace(cb, ff);
+            F->rec.set_front_face(ff);
             g_bound_dyn.front_face = ff;
         }
         if (!g_bound_dyn.raster_valid || rd != g_bound_dyn.raster_discard) {
-            vkCmdSetRasterizerDiscardEnable(cb, rd);
+            F->rec.set_rasterizer_discard_enable(rd);
             g_bound_dyn.raster_discard = rd;
         }
         if (!g_bound_dyn.raster_valid || lw != g_bound_dyn.line_width) {
-            vkCmdSetLineWidth(cb, lw);
+            F->rec.set_line_width(lw);
             g_bound_dyn.line_width = lw;
         }
         g_bound_dyn.raster_valid = true;
     }
     if (topo != g_topo) {
-        vkCmdSetPrimitiveTopology(cb, topo);
+        F->rec.set_primitive_topology(topo);
         g_topo = topo;
     }
     const bool restart = S.prim_restart && indexed &&
                          ((index_type == NVN_INDEX_TYPE_UNSIGNED_INT && S.restart_index == 0xffffffffu) || (index_type == NVN_INDEX_TYPE_UNSIGNED_SHORT && S.restart_index == 0xffffu) ||
                           (index_type == NVN_INDEX_TYPE_UNSIGNED_BYTE && S.restart_index == 0xffu));
     if (!g_restart_valid || restart != g_restart) {
-        vkCmdSetPrimitiveRestartEnable(cb, restart);
+        F->rec.set_primitive_restart_enable(restart);
         g_restart = restart;
         g_restart_valid = true;
     }
@@ -4523,24 +4523,24 @@ void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool indexed, i
                                                         : depth_func(S.ds.depth_func ? S.ds.depth_func : NVN_DEPTH_FUNC_LESS));
         const VkBool32 dbt = (have_depth && S.depth_bounds && device().features().depth_bounds) ? VK_TRUE : VK_FALSE;
         if (!g_bound_dyn.depth_valid || dt != g_bound_dyn.depth_test) {
-            vkCmdSetDepthTestEnable(cb, dt);
+            F->rec.set_depth_test_enable(dt);
             g_bound_dyn.depth_test = dt;
         }
         if (!g_bound_dyn.depth_valid || dw != g_bound_dyn.depth_write) {
-            vkCmdSetDepthWriteEnable(cb, dw);
+            F->rec.set_depth_write_enable(dw);
             g_bound_dyn.depth_write = dw;
         }
         if (!g_bound_dyn.depth_valid || dc != g_bound_dyn.depth_compare) {
-            vkCmdSetDepthCompareOp(cb, dc);
+            F->rec.set_depth_compare_op(dc);
             g_bound_dyn.depth_compare = dc;
         }
         if (!g_bound_dyn.depth_valid || dbt != g_bound_dyn.depth_bounds_test) {
-            vkCmdSetDepthBoundsTestEnable(cb, dbt);
+            F->rec.set_depth_bounds_test_enable(dbt);
             g_bound_dyn.depth_bounds_test = dbt;
         }
         g_bound_dyn.depth_valid = true;
         if (dbt && (!g_bound_dyn.depth_bounds_valid || S.db_near != g_bound_dyn.db_near || S.db_far != g_bound_dyn.db_far)) {
-            vkCmdSetDepthBounds(cb, S.db_near, S.db_far);
+            F->rec.set_depth_bounds(S.db_near, S.db_far);
             g_bound_dyn.db_near = S.db_near;
             g_bound_dyn.db_far = S.db_far;
             g_bound_dyn.depth_bounds_valid = true;
@@ -4549,7 +4549,7 @@ void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool indexed, i
     if (dirty & kDynStencil) {
         const VkBool32 st = (P.has_stencil && S.ds.stencil_test && !stencil_off) ? VK_TRUE : VK_FALSE;
         if (!g_bound_dyn.stencil_test_valid || st != g_bound_dyn.stencil_test) {
-            vkCmdSetStencilTestEnable(cb, st);
+            F->rec.set_stencil_test_enable(st);
             g_bound_dyn.stencil_test = st;
             g_bound_dyn.stencil_test_valid = true;
         }
@@ -4569,22 +4569,22 @@ void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool indexed, i
                 if (st) {
                     if (!g_bound_dyn.stencil_face_valid[f] || sfail != g_bound_dyn.s_fail[f] || spass != g_bound_dyn.s_pass[f] ||
                         sdfail != g_bound_dyn.s_dfail[f] || sfunc != g_bound_dyn.s_func[f]) {
-                        vkCmdSetStencilOp(cb, face, sfail, spass, sdfail, sfunc);
+                        F->rec.set_stencil_op(face, sfail, spass, sdfail, sfunc);
                         g_bound_dyn.s_fail[f] = sfail;
                         g_bound_dyn.s_pass[f] = spass;
                         g_bound_dyn.s_dfail[f] = sdfail;
                         g_bound_dyn.s_func[f] = sfunc;
                     }
                     if (!g_bound_dyn.stencil_face_valid[f] || S.stencil_ref[f] != g_bound_dyn.s_ref[f]) {
-                        vkCmdSetStencilReference(cb, face, S.stencil_ref[f]);
+                        F->rec.set_stencil_reference(face, S.stencil_ref[f]);
                         g_bound_dyn.s_ref[f] = S.stencil_ref[f];
                     }
                     if (!g_bound_dyn.stencil_face_valid[f] || S.stencil_vmask[f] != g_bound_dyn.s_vmask[f]) {
-                        vkCmdSetStencilCompareMask(cb, face, S.stencil_vmask[f]);
+                        F->rec.set_stencil_compare_mask(face, S.stencil_vmask[f]);
                         g_bound_dyn.s_vmask[f] = S.stencil_vmask[f];
                     }
                     if (!g_bound_dyn.stencil_face_valid[f] || swmask != g_bound_dyn.s_wmask[f]) {
-                        vkCmdSetStencilWriteMask(cb, face, swmask);
+                        F->rec.set_stencil_write_mask(face, swmask);
                         g_bound_dyn.s_wmask[f] = swmask;
                     }
                     g_bound_dyn.stencil_face_valid[f] = true;
@@ -4608,7 +4608,7 @@ void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool indexed, i
                                (mode == NVN_POLYGON_MODE_LINE && (off & NVN_POLYGON_OFFSET_ENABLE_LINE)) ||
                                (mode == NVN_POLYGON_MODE_POINT && (off & NVN_POLYGON_OFFSET_ENABLE_POINT))) ? VK_TRUE : VK_FALSE;
         if (!g_bound_dyn.bias_enable_valid || bias != g_bound_dyn.bias_enable) {
-            vkCmdSetDepthBiasEnable(cb, bias);
+            F->rec.set_depth_bias_enable(bias);
             g_bound_dyn.bias_enable = bias;
             g_bound_dyn.bias_enable_valid = true;
         }
@@ -4626,9 +4626,9 @@ void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool indexed, i
                     info.depthBiasConstantFactor = S.bias_units;
                     info.depthBiasClamp = clamp;
                     info.depthBiasSlopeFactor = S.bias_factor;
-                    vkCmdSetDepthBias2EXT(cb, &info);
+                    F->rec.set_depth_bias2(&info);
                 } else {
-                    vkCmdSetDepthBias(cb, S.bias_units, clamp, S.bias_factor);
+                    F->rec.set_depth_bias(S.bias_units, clamp, S.bias_factor);
                 }
                 g_bound_dyn.bias_units = S.bias_units;
                 g_bound_dyn.bias_clamp = clamp;
@@ -4639,7 +4639,7 @@ void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool indexed, i
     }
     if (dirty & kDynBlend) {
         if (!g_bound_dyn.blend_valid || std::memcmp(g_bound_dyn.blend_color, S.blend_color, sizeof(S.blend_color)) != 0) {
-            vkCmdSetBlendConstants(cb, S.blend_color);
+            F->rec.set_blend_constants(S.blend_color);
             std::memcpy(g_bound_dyn.blend_color, S.blend_color, sizeof(S.blend_color));
             g_bound_dyn.blend_valid = true;
         }
@@ -4705,38 +4705,36 @@ bool earlyz_wants(const ProgLayout& pl) {
 
 // The depth and stencil state of the pre-pass (prepass) and of the real draw.
 void earlyz_depth_state(bool prepass) {
-    VkCommandBuffer cb = F->cb;
     if (prepass) {   // the draw's own test, unchanged: it runs late, but the stencil operations below run after it
         const EffectiveDepth ed = effective_depth(P);
-        vkCmdSetDepthTestEnable(cb, ed.test ? VK_TRUE : VK_FALSE);
-        vkCmdSetDepthWriteEnable(cb, ed.write ? VK_TRUE : VK_FALSE);
+        F->rec.set_depth_test_enable(ed.test ? VK_TRUE : VK_FALSE);
+        F->rec.set_depth_write_enable(ed.write ? VK_TRUE : VK_FALSE);
         const int fn = effective_depth_func();
-        vkCmdSetDepthCompareOp(cb, vk_compare_op(fs_list_matches("depth_func_flip_fs") ? mirrored_depth_func(fn) : fn));
+        F->rec.set_depth_compare_op(vk_compare_op(fs_list_matches("depth_func_flip_fs") ? mirrored_depth_func(fn) : fn));
     } else {         // the decision was taken by the pre-pass: the depth test must not reject anything a second time
-        vkCmdSetDepthTestEnable(cb, VK_FALSE);
-        vkCmdSetDepthWriteEnable(cb, VK_FALSE);
-        if (S.depth_bounds && device().features().depth_bounds) vkCmdSetDepthBoundsTestEnable(cb, VK_FALSE);
+        F->rec.set_depth_test_enable(VK_FALSE);
+        F->rec.set_depth_write_enable(VK_FALSE);
+        if (S.depth_bounds && device().features().depth_bounds) F->rec.set_depth_bounds_test_enable(VK_FALSE);
     }
 }
 
 void earlyz_stencil_state(bool prepass) {
-    VkCommandBuffer cb = F->cb;
-    vkCmdSetStencilTestEnable(cb, P.has_stencil ? VK_TRUE : VK_FALSE);
+    F->rec.set_stencil_test_enable(P.has_stencil ? VK_TRUE : VK_FALSE);
     for (int f = 0; f < 2; ++f) {
         const VkStencilFaceFlags face = f == 0 ? VK_STENCIL_FACE_FRONT_BIT : VK_STENCIL_FACE_BACK_BIT;
         if (prepass) {
             // fail: KEEP (a later face of the same light volume hits a bit an earlier face cleared; the game's ZERO would clear nothing
             // there, since a failed one-bit EQUAL test means that bit is already 0). pass: INVERT sets our bit and clears the game's.
-            vkCmdSetStencilOp(cb, face, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_INVERT, VK_STENCIL_OP_ZERO,
+            F->rec.set_stencil_op(face, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_INVERT, VK_STENCIL_OP_ZERO,
                               vk_compare_op(S.ds.stencil_func[f] ? S.ds.stencil_func[f] : NVN_STENCIL_FUNC_ALWAYS));
-            vkCmdSetStencilReference(cb, face, S.stencil_ref[f]);
-            vkCmdSetStencilCompareMask(cb, face, S.stencil_vmask[f]);
-            vkCmdSetStencilWriteMask(cb, face, S.stencil_wmask[f] | g_earlyz_bit);
+            F->rec.set_stencil_reference(face, S.stencil_ref[f]);
+            F->rec.set_stencil_compare_mask(face, S.stencil_vmask[f]);
+            F->rec.set_stencil_write_mask(face, S.stencil_wmask[f] | g_earlyz_bit);
         } else {
-            vkCmdSetStencilOp(cb, face, VK_STENCIL_OP_ZERO, VK_STENCIL_OP_ZERO, VK_STENCIL_OP_ZERO, VK_COMPARE_OP_EQUAL);
-            vkCmdSetStencilReference(cb, face, g_earlyz_bit);
-            vkCmdSetStencilCompareMask(cb, face, g_earlyz_bit);
-            vkCmdSetStencilWriteMask(cb, face, g_earlyz_bit);
+            F->rec.set_stencil_op(face, VK_STENCIL_OP_ZERO, VK_STENCIL_OP_ZERO, VK_STENCIL_OP_ZERO, VK_COMPARE_OP_EQUAL);
+            F->rec.set_stencil_reference(face, g_earlyz_bit);
+            F->rec.set_stencil_compare_mask(face, g_earlyz_bit);
+            F->rec.set_stencil_write_mask(face, g_earlyz_bit);
         }
     }
 }
@@ -4757,7 +4755,7 @@ void earlyz_plan(const ProgLayout& pl) {
 
 // Before the pre-pass geometry: the masked pipeline, the draw's depth test, our stencil operations, the scratch storage images.
 void earlyz_prepass_begin(const ProgLayout& pl) {
-    vkCmdBindPipeline(F->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_earlyz_pipe);
+    F->rec.bind_pipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, g_earlyz_pipe);
     g_bound_pipeline = g_earlyz_pipe;
     earlyz_depth_state(true);
     earlyz_stencil_state(true);
@@ -4768,7 +4766,7 @@ void earlyz_prepass_begin(const ProgLayout& pl) {
 
 // After the pre-pass geometry: the real pipeline, the game's storage images, no depth test and the stencil gate.
 void earlyz_prepass_end(const ProgLayout& pl) {
-    vkCmdBindPipeline(F->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_pipe);
+    F->rec.bind_pipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, g_pipe);
     g_bound_pipeline = g_pipe;
     earlyz_depth_state(false);
     earlyz_stencil_state(false);
@@ -4920,11 +4918,11 @@ void earlyz_mask_rebuild() {
     const VkExtent3D e = tex_image_extent(list, 0);
     if (first_time_key("earlyz_mask extent"))
         NXLOG_I(kTag, "earlyz_mask: rebuild dispatch extent %ux%u", e.width, e.height);
-    vkCmdBindPipeline(F->cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_ezm.pipe);
-    vkCmdBindDescriptorSets(F->cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_ezm.layout, 0, 1, &ds, 0, nullptr);
+    F->rec.bind_pipeline(VK_PIPELINE_BIND_POINT_COMPUTE, g_ezm.pipe);
+    F->rec.bind_descriptor_sets(VK_PIPELINE_BIND_POINT_COMPUTE, g_ezm.layout, 0, 1, &ds, 0, nullptr);
     const uint32_t ext[2] = {e.width, e.height};
-    vkCmdPushConstants(F->cb, g_ezm.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof ext, ext);
-    vkCmdDispatch(F->cb, (e.width + 7) / 8, (e.height + 7) / 8, 1);
+    F->rec.push_constants(g_ezm.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof ext, ext);
+    F->rec.dispatch((e.width + 7) / 8, (e.height + 7) / 8, 1);
     tex_mark_gpu_written(mask);
     // Narrow barrier: only make the compute shader's writes to `mask` visible to the next fragment draw's storage image reads/writes
     // (instead of an ALL_COMMANDS -> ALL_COMMANDS global GPU stall).
@@ -4937,7 +4935,7 @@ void earlyz_mask_rebuild() {
         VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
         di.memoryBarrierCount = 1;
         di.pMemoryBarriers = &mb;
-        vkCmdPipelineBarrier2(F->cb, &di);
+        F->rec.pipeline_barrier2(&di);
     }
     ++g_earlyz_mask_draws;
     static uint64_t logged = 0;
@@ -5035,7 +5033,7 @@ void temporal_for_draw(const ProgLayout& pl) {
     dr.depth_aspect = true;
     VkImageView dv = tex_sampled_view(depth, dr);
     if (!src || !dv) return;
-    VkImageView out = extras::temporal_evaluate(&device(), F->cb, src, dv, tex_sampled_layout(depth), render, VkExtent2D{te.width, te.height},
+    VkImageView out = extras::temporal_evaluate(&device(), F->cmd(), src, dv, tex_sampled_layout(depth), render, VkExtent2D{te.width, te.height},
                                                 S.depth_mode == NVN_DEPTH_MODE_NEAR_IS_MINUS_W);
     g_dirty = kAllDirty;                                                  // the SDKs bind their own compute state
     if (out) {
@@ -5072,7 +5070,7 @@ void scene_upscale_for_draw(const ProgLayout& pl) {
         tex_transition(r.tex, *F, tex_sampled_layout(r.tex));
         VkImageView src = tex_sampled_view(r.tex, make_request(b, r));
         if (!src) return;
-        VkImageView up = su->upscale(F->cb, src, VkExtent2D{se.width, se.height}, VkExtent2D{se.width, se.height}, VkExtent2D{te.width, te.height}, true,
+        VkImageView up = su->upscale(F->cmd(), src, VkExtent2D{se.width, se.height}, VkExtent2D{se.width, se.height}, VkExtent2D{te.width, te.height}, true,
                                      extras::scene_upscale_prescale(), extras::upscale_sharpness());
         if (up) {
             g_su_tex = r.tex;
@@ -5221,7 +5219,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
     // buffer, another program, a feedback loop) takes the full path.
     bool ubo_fast = false;
     if (g_dirty & kDescUbo) {
-        ubo_fast = !(g_dirty & kDesc) && pl->ubo_only && pl == g_sets_pl && F->cb == g_sets_cb && !g_fb_seen && ubo_only_rebind_on();
+        ubo_fast = !(g_dirty & kDesc) && pl->ubo_only && pl == g_sets_pl && F->rec.handle() == g_sets_cb && !g_fb_seen && ubo_only_rebind_on();
         if (!ubo_fast) g_dirty |= kDesc;
     }
     if (extras::temporal_wanted()) temporal_gbuffer_note();
@@ -5579,7 +5577,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
         RsScope rs(kRsBind);
         xfb_end_in_pass();     // the pipeline cannot change while feedback is active; the byte counter carries the position over
         if (!g_bound_pipeline) { g_pushed0.cb = VK_NULL_HANDLE; invalidate_bound_state(); }   // something else bound graphics state since: what set 0 holds is not known
-        vkCmdBindPipeline(F->cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_pipe);
+        F->rec.bind_pipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, g_pipe);
         ++g_sub_pipe_binds;
         g_bound_pipeline = g_pipe;
     }
@@ -5594,11 +5592,11 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
                     g_xfb_counter = gfx::Buffer();
             }
             const VkDeviceSize size = std::min<VkDeviceSize>(S.xfb[0].size ? S.xfb[0].size : xb.avail, xb.avail) & ~static_cast<VkDeviceSize>(3);
-            vkCmdBindTransformFeedbackBuffersEXT(F->cb, 0, 1, &xb.buffer, &xb.offset, &size);
+            F->rec.bind_transform_feedback_buffers(0, 1, &xb.buffer, &xb.offset, &size);
             VkBuffer cbuf = g_xfb_counter.buffer;
             const VkDeviceSize coff = static_cast<VkDeviceSize>(g_xfb_cur) * kXfbSlotBytes;
-            if (g_xfb_have_counter && cbuf) vkCmdBeginTransformFeedbackEXT(F->cb, 0, 1, &cbuf, &coff);
-            else vkCmdBeginTransformFeedbackEXT(F->cb, 0, 0, nullptr, nullptr);
+            if (g_xfb_have_counter && cbuf) F->rec.begin_transform_feedback(0, 1, &cbuf, &coff);
+            else F->rec.begin_transform_feedback(0, 0, nullptr, nullptr);
             g_xfb_began = true;
         } else {
             note_unsupported("transform feedback into an address outside every pool");
@@ -5615,12 +5613,12 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
                                     (g_ubo_dirty_mask[3] & pl->ubo_mask[3]) |
                                     (g_ubo_dirty_mask[4] & pl->ubo_mask[4]) |
                                     (g_ubo_dirty_mask[5] & pl->ubo_mask[5]);
-        if (used_dirty != 0 || g_pushed0.cb != F->cb || (g_pushed0.layout != pl->layout && !g_pushed0.compatible_with(*pl))) {
+        if (used_dirty != 0 || g_pushed0.cb != F->rec.handle() || (g_pushed0.layout != pl->layout && !g_pushed0.compatible_with(*pl))) {
             ++g_rs.draws_ubo;
-            const VkCommandBuffer cb0 = F->cb;
+            const VkCommandBuffer cb0 = F->rec.handle();
             PushSet0 push0;
             build_set(*pl, 0, &push0);            // leaves set 0's writes in push0 (push_set0)
-            if (F->cb == cb0) {
+            if (F->rec.handle() == cb0) {
                 if (push0.ready && push0.count) push_set0(VK_PIPELINE_BIND_POINT_GRAPHICS, *pl, push0.writes, push0.count);
                 for (int st = 0; st < 6; ++st) g_ubo_dirty_mask[st] &= ~pl->ubo_mask[st];
             } else {                              // building it started another command buffer: it has none of the sets, bind them all
@@ -5634,7 +5632,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
         support_for_draw(*pl, false);
         bind_sets(*pl, VK_PIPELINE_BIND_POINT_GRAPHICS);
         g_sets_pl = pl;
-        g_sets_cb = F->cb;
+        g_sets_cb = F->rec.handle();
         for (uint16_t& m : g_ubo_dirty_mask) m = 0;
     }
     rs_mark(kRsSets);
@@ -5648,7 +5646,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
         tessgen::TessPush push = {};
         std::memcpy(push.outer, S.tess_outer, sizeof push.outer);
         std::memcpy(push.inner, S.tess_inner, sizeof push.inner);
-        vkCmdPushConstants(F->cb, pl->layout, pl->push_stages, 0, std::min<uint32_t>(pl->push_bytes, sizeof push), &push);
+        F->rec.push_constants(pl->layout, pl->push_stages, 0, std::min<uint32_t>(pl->push_bytes, sizeof push), &push);
         static std::set<const ShaderInfo*> logged;
         if (logged.insert(g_gen_tcs).second)
             NXLOG_I(kTag, "tessellation draw: evaluation shader %s drawn with pass-through control shader %s, patch size %u, levels %g %g %g %g / %g %g",
@@ -5657,8 +5655,8 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
     }
     if (g_dirty & (kVb | kPipe)) {
         // each binding's buffer, then consecutive changed bindings in one call
-        if (g_bound_vb_cb != F->cb) {
-            g_bound_vb_cb = F->cb;
+        if (g_bound_vb_cb != F->rec.handle()) {
+            g_bound_vb_cb = F->rec.handle();
             for (BoundVbSlot& v : g_bound_vb) v.valid = false;
             g_vb_safe_mask = 0;
             g_vb_dirty_mask = 0xFFFF;
@@ -5709,7 +5707,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
                 if (!((vchg_mask >> b) & 1u)) { ++b; continue; }
                 uint32_t e = b + 1;
                 while (e < 16 && ((vchg_mask >> e) & 1u)) ++e;
-                vkCmdBindVertexBuffers2(F->cb, b, e - b, vbuf + b, voff + b, vsize + b, vstride + b);
+                F->rec.bind_vertex_buffers2(b, e - b, vbuf + b, voff + b, vsize + b, vstride + b);
                 g_vb_bound_in_cb = true;
                 b = e;
             }
@@ -5718,7 +5716,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
             // the pipeline's vertex binding strides are dynamic: a command buffer that never bound a vertex buffer must still bind one
             VkBuffer dummy = dummy_buffer();
             VkDeviceSize off = 0, size = 65536, stride = 0;
-            vkCmdBindVertexBuffers2(F->cb, 0, 1, &dummy, &off, &size, &stride);
+            F->rec.bind_vertex_buffers2(0, 1, &dummy, &off, &size, &stride);
             g_bound_vb[0] = {dummy, off, size, stride, 0, 0, true};
             g_vb_bound_in_cb = true;
         }
@@ -5735,7 +5733,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
     ++g_rs.draws;
     ++g_split_since;          // [nvn] split_draws
     if (g_occ_lazy >= 0) {    // [nvn] occ_in_pass: the one draw of an occlusion-counter window; its pass is open and nothing ends it before the draw
-        vkCmdBeginQuery(F->cb, g_occ_pool, static_cast<uint32_t>(g_occ_lazy), device().features().occlusion_query_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+        F->rec.begin_query(g_occ_pool, static_cast<uint32_t>(g_occ_lazy), device().features().occlusion_query_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
         g_occ_active = g_occ_lazy;
         g_occ_lazy = -1;
         g_occ_in_pass = true;
@@ -5984,10 +5982,10 @@ bool quad_split_draw(uint32_t quads, const std::vector<uint32_t>& corner, uint32
     std::memcpy(vbuf.ptr, grid.verts.data(), grid.verts.size());
     std::memcpy(ibuf.ptr, grid.idx.data(), grid.idx.size() * 4);
     const VkDeviceSize off = vbuf.offset;
-    vkCmdBindVertexBuffers(F->cb, static_cast<uint32_t>(at.stream), 1, &vbuf.buffer, &off);
+    F->rec.bind_vertex_buffers(static_cast<uint32_t>(at.stream), 1, &vbuf.buffer, &off);
     if (at.stream < 16) { g_bound_vb[at.stream].valid = false; g_vb_dirty_mask |= static_cast<uint16_t>(1u << at.stream); }
     bind_index_buffer_cached(ibuf.buffer, ibuf.offset, VK_INDEX_TYPE_UINT32);
-    vkCmdDrawIndexed(F->cb, ni, 1, 0, 0, base_instance);
+    F->rec.draw_indexed(ni, 1, 0, 0, base_instance);
     g_dirty |= kVb;   // the next draw binds the game's own vertex buffers again
     static int told = 0;
     if (told < 8) { ++told; NXLOG_I(kTag, "quad_split: %u quads into %u triangles (n = %d)", quads, ni / 3, split); }
@@ -6200,7 +6198,7 @@ void snapshot_instances(uint32_t first_instance, uint32_t instances) {
         if (!u) continue;
         std::memcpy(u.ptr, host, static_cast<size_t>(bytes));
         const VkDeviceSize off = u.offset, size = bytes, vstride = stride;
-        vkCmdBindVertexBuffers2(F->cb, b, 1, &u.buffer, &off, &size, &vstride);
+        F->rec.bind_vertex_buffers2(b, 1, &u.buffer, &off, &size, &vstride);
         g_bound_vb[b].valid = false;
         g_vb_dirty_mask |= static_cast<uint16_t>(1u << b);
         g_snap_bytes += bytes;
@@ -6230,7 +6228,7 @@ void do_draw_arrays(const P_DrawArrays& p) {
     if (conv == PrimConversion::None) {
         TRACE("    vertices %u instances %u first %u", p.count, p.instance_count, p.first);
         if (g_trace) trace_dump_geometry(p.mode, p.count, false, 0, 0, static_cast<int32_t>(p.first), p.base_instance);
-        auto geo = [&] { vkCmdDraw(F->cb, p.count, inst, p.first, p.base_instance); };
+        auto geo = [&] { F->rec.draw(p.count, inst, p.first, p.base_instance); };
         if (g_earlyz_pending) { earlyz_prepass_begin(*g_pl); geo(); earlyz_prepass_end(*g_pl); }   // [nvn] earlyz: the depth pre-pass first
         {
             DrawOccScope docc_scope;   // [nvn] draw_occ: samples this draw passes (reported after the frame)
@@ -6247,7 +6245,7 @@ void do_draw_arrays(const P_DrawArrays& p) {
         if (idx.empty()) return;
         if (!bind_u32_indices(idx)) return;
         const uint32_t n = static_cast<uint32_t>(idx.size());
-        auto geo = [&] { vkCmdDrawIndexed(F->cb, n, inst, 0, 0, p.base_instance); };
+        auto geo = [&] { F->rec.draw_indexed(n, inst, 0, 0, p.base_instance); };
         if (g_earlyz_pending) { earlyz_prepass_begin(*g_pl); geo(); earlyz_prepass_end(*g_pl); }   // [nvn] earlyz: the depth pre-pass first
         {
             DrawOccScope docc_scope;   // [nvn] draw_occ: samples this draw passes (reported after the frame)
@@ -6474,7 +6472,7 @@ void do_draw_elements(const P_DrawElements& p) {
         if (!bind_u32_indices(idx)) return;
         const uint32_t n = static_cast<uint32_t>(idx.size());
         const uint32_t inst = std::max<uint32_t>(1, p.instance_count);
-        auto geo = [&] { vkCmdDrawIndexed(F->cb, n, inst, 0, p.base_vertex, p.base_instance); };
+        auto geo = [&] { F->rec.draw_indexed(n, inst, 0, p.base_vertex, p.base_instance); };
         if (g_earlyz_pending) { earlyz_prepass_begin(*g_pl); geo(); earlyz_prepass_end(*g_pl); }   // [nvn] earlyz: the depth pre-pass first
         {
             DrawOccScope docc_scope;   // [nvn] draw_occ: samples this draw passes (reported after the frame)
@@ -6485,7 +6483,7 @@ void do_draw_elements(const P_DrawElements& p) {
         BufRef br = resolve_read(p.index_address, static_cast<uint64_t>(p.count) * isz, kReadIndex);
         bind_index_buffer_cached(br.buffer, br.offset, vk_index_type(static_cast<int>(p.type)));
         const uint32_t inst = std::max<uint32_t>(1, p.instance_count);
-        auto geo = [&] { vkCmdDrawIndexed(F->cb, p.count, inst, 0, p.base_vertex, p.base_instance); };
+        auto geo = [&] { F->rec.draw_indexed(p.count, inst, 0, p.base_vertex, p.base_instance); };
         if (g_earlyz_pending) { earlyz_prepass_begin(*g_pl); geo(); earlyz_prepass_end(*g_pl); }   // [nvn] earlyz: the depth pre-pass first
         {
             DrawOccScope docc_scope;   // [nvn] draw_occ: samples this draw passes (reported after the frame)
@@ -6567,7 +6565,7 @@ void draw_indirect_cpu(const P_DrawIndirect& p, PrimConversion conv, uint32_t is
         const std::vector<uint32_t>& idx = convert_prim_indices(conv, in);
         if (idx.empty() || !bind_u32_indices(idx)) continue;
         DrawOccScope docc_scope;   // [nvn] draw_occ: samples this draw passes (reported after the frame)
-        vkCmdDrawIndexed(F->cb, static_cast<uint32_t>(idx.size()), instances, 0, base_vertex, base_instance);
+        F->rec.draw_indexed(static_cast<uint32_t>(idx.size()), instances, 0, base_vertex, base_instance);
         drew = true;
     }
     if (drew) {
@@ -6606,14 +6604,14 @@ void do_draw_indirect(const P_DrawIndirect& p) {
         BufRef cb = held_or_pool(p.count_address, 4, kOutIndirect, false);
         const uint32_t stride = static_cast<uint32_t>(p.stride ? p.stride : cmd_size);
         DrawOccScope docc_scope;   // one query covers the whole multi-draw
-        if (indexed) vkCmdDrawIndexedIndirectCount(F->cb, ib.buffer, ib.offset, cb.buffer, cb.offset, p.max_count, stride);
-        else vkCmdDrawIndirectCount(F->cb, ib.buffer, ib.offset, cb.buffer, cb.offset, p.max_count, stride);
+        if (indexed) F->rec.draw_indexed_indirect_count(ib.buffer, ib.offset, cb.buffer, cb.offset, p.max_count, stride);
+        else F->rec.draw_indirect_count(ib.buffer, ib.offset, cb.buffer, cb.offset, p.max_count, stride);
     } else if (indexed) {
         DrawOccScope docc_scope;   // [nvn] draw_occ: samples this draw passes (reported after the frame)
-        vkCmdDrawIndexedIndirect(F->cb, ib.buffer, ib.offset, 1, 20);
+        F->rec.draw_indexed_indirect(ib.buffer, ib.offset, 1, 20);
     } else {
         DrawOccScope docc_scope;   // [nvn] draw_occ: samples this draw passes (reported after the frame)
-        vkCmdDrawIndirect(F->cb, ib.buffer, ib.offset, 1, 16);
+        F->rec.draw_indirect(ib.buffer, ib.offset, 1, 16);
     }
     rs_mark(kRsCall);
     counters().draws.fetch_add(1, std::memory_order_relaxed);
@@ -6638,14 +6636,14 @@ void do_draw_xfb(const P_DrawXfb& p) {
     if (prim_conversion(static_cast<int>(p.mode)) != PrimConversion::None) { note_unsupported("DrawTransformFeedback of a quad/polygon/line-loop primitive"); return; }
     const uint32_t slot = it->second;
     end_pass();
-    memory_barrier(F->cb);   // the section's writes (feedback buffer, counter) before the vertex fetch and the indirect read
+    memory_barrier(F->rec);   // the section's writes (feedback buffer, counter) before the vertex fetch and the indirect read
     VkPrimitiveTopology topo;
     if (!begin_draw(static_cast<int>(p.mode), false, 0, &topo)) { counters().draws_skipped.fetch_add(1); return; }
     earlyz_refuse_indirect("DrawTransformFeedback");   // [nvn] earlyz: only the direct paths issue the pre-pass geometry
     uint32_t stride = g_key_attr_count ? S.stream[g_key_binding[0]].stride : 0;
     for (uint32_t b = 0; !stride && b < 16; ++b) stride = S.stream[b].stride;
     if (!stride) { note_unsupported("DrawTransformFeedback with no vertex stream stride"); counters().draws_skipped.fetch_add(1); return; }
-    vkCmdDrawIndirectByteCountEXT(F->cb, 1, 0, g_xfb_counter.buffer, static_cast<VkDeviceSize>(slot) * kXfbSlotBytes, 0, stride);
+    F->rec.draw_indirect_byte_count(1, 0, g_xfb_counter.buffer, static_cast<VkDeviceSize>(slot) * kXfbSlotBytes, 0, stride);
     rs_mark(kRsCall);
     counters().draws.fetch_add(1, std::memory_order_relaxed);
     g_pass_draws++;
@@ -6742,7 +6740,7 @@ bool try_bypass_upscaled_output_compute(const ShaderInfo& cs, const ProgLayout& 
         c.srcSubresource = {tex_aspect(src), 0, 0, 1};
         c.dstSubresource = {tex_aspect(dst), 0, 0, 1};
         c.extent = {se.width, se.height, 1};
-        vkCmdCopyImage(F->cb, tex_image(src), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tex_image(dst), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+        vkCmdCopyImage(F->cmd(), tex_image(src), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tex_image(dst), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
     } else {
         VkImageBlit b = {};
         b.srcSubresource = {tex_aspect(src), 0, 0, 1};
@@ -6750,10 +6748,10 @@ bool try_bypass_upscaled_output_compute(const ShaderInfo& cs, const ProgLayout& 
         b.srcOffsets[1] = {static_cast<int32_t>(se.width), static_cast<int32_t>(se.height), 1};
         b.dstOffsets[1] = {static_cast<int32_t>(de.width), static_cast<int32_t>(de.height), 1};
         const VkFilter filter = (!tex_is_depth(src) && !vk_format_is_integer(tex_vk_format(src))) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-        vkCmdBlitImage(F->cb, tex_image(src), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tex_image(dst), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
+        vkCmdBlitImage(F->cmd(), tex_image(src), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tex_image(dst), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
                        filter);
     }
-    memory_barrier(F->cb);
+    memory_barrier(F->cmd());
     if (gpass_on()) gstamp("cs 0794->copy");
     counters().copies.fetch_add(1, std::memory_order_relaxed);
     TRACE("    cs %s bypassed -> direct copy %ux%u to t%u (%ux%u)", cs.hash.c_str(), se.width, se.height, dst->id, de.width, de.height);
@@ -6806,7 +6804,7 @@ void do_dispatch(uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
     }
     VkPipeline pipe = compute_pipeline(cs, *pl);
     if (!pipe) return;
-    vkCmdBindPipeline(F->cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
+    vkCmdBindPipeline(F->cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
     g_bound_pipeline = VK_NULL_HANDLE;
     support_for_draw(*pl, true);
     const BufRef ind = indirect ? held_or_pool(indirect, 12, kOutIndirect, true) : BufRef{};   // arguments a dispatch wrote: from the copy
@@ -6831,23 +6829,23 @@ void do_dispatch(uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {
     }
     bind_sets(*pl, VK_PIPELINE_BIND_POINT_COMPUTE);
     if (g_sh_copied) {
-        memory_barrier(F->cb);     // the copies into the shadows before the dispatch reads them
+        memory_barrier(F->cmd());     // the copies into the shadows before the dispatch reads them
         gstamp("shadow in");
     }
     {
         char cp[96];
         std::snprintf(cp, sizeof cp, "cs %s %ux%ux%u%s", cs->hash.substr(0, 8).c_str(), x, y, z, indirect ? " ind" : "");
-        device().cmd_checkpoint(F->cb, cp);
+        device().cmd_checkpoint(F->cmd(), cp);
     }
     if (indirect) {
-        vkCmdDispatchIndirect(F->cb, ind.buffer, ind.offset);
+        vkCmdDispatchIndirect(F->cmd(), ind.buffer, ind.offset);
     } else {
-        vkCmdDispatch(F->cb, x, y, z);
+        vkCmdDispatch(F->cmd(), x, y, z);
         if (gpass_on()) gstamp(("cs " + cs->hash.substr(0, 8)).c_str());
     }
     draw_ring_note_dispatch(*cs, x, y, z, indirect != 0);
     shadows_after_dispatch();
-    memory_barrier(F->cb);
+    memory_barrier(F->cmd());
     if (g_trace) trace_snap_after_dispatch(*cs, *pl);
     g_cs_c0 = UploadAlloc();
     invalidate_bound_state();
@@ -6913,7 +6911,7 @@ void flush_pending_reports() {
     if (g_pending_reports.empty() || !F) return;
     constexpr VkQueryResultFlags kFlags = VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT;
     end_pass();
-    transfer_pre_barrier(F->cb);
+    transfer_pre_barrier(F->cmd());
 
     struct DstCopyItem { VkBuffer dst; VkDeviceSize src_off, dst_off, size; };
     struct PoolCopyItem { VkBuffer src, dst; VkDeviceSize src_off, dst_off; };
@@ -6933,7 +6931,7 @@ void flush_pending_reports() {
             regs.clear();
             for (; i < items.size() && items[i].dst == dst; ++i)
                 regs.push_back(VkBufferCopy{items[i].src_off, items[i].dst_off, items[i].size});
-            vkCmdCopyBuffer(F->cb, src_buf, dst, static_cast<uint32_t>(regs.size()), regs.data());
+            vkCmdCopyBuffer(F->cmd(), src_buf, dst, static_cast<uint32_t>(regs.size()), regs.data());
         }
         items.clear();
     };
@@ -6978,9 +6976,9 @@ void flush_pending_reports() {
             for (const PendingReport& r : g_pending_reports) {
                 if (r.query < 0) {
                     struct { uint64_t counter, timestamp; } rep = {0, r.timestamp};
-                    vkCmdUpdateBuffer(F->cb, r.copy.buffer, r.copy.offset, sizeof rep, &rep);
+                    vkCmdUpdateBuffer(F->cmd(), r.copy.buffer, r.copy.offset, sizeof rep, &rep);
                 } else if (!r.stamp_after) {
-                    vkCmdUpdateBuffer(F->cb, r.copy.buffer, r.copy.offset + 8, 8, &r.timestamp);
+                    vkCmdUpdateBuffer(F->cmd(), r.copy.buffer, r.copy.offset + 8, 8, &r.timestamp);
                 }
             }
         }
@@ -6990,7 +6988,7 @@ void flush_pending_reports() {
     if (has_stamp_after) {
         for (const PendingReport& r : g_pending_reports) {
             if (r.query >= 0 && r.stamp_after)
-                vkCmdCopyQueryPoolResults(F->cb, r.qp, static_cast<uint32_t>(r.query), 1, r.copy.buffer, r.copy.offset, 16, kFlags);
+                vkCmdCopyQueryPoolResults(F->cmd(), r.qp, static_cast<uint32_t>(r.query), 1, r.copy.buffer, r.copy.offset, 16, kFlags);
         }
     }
     scratch_copies.clear();
@@ -7005,7 +7003,7 @@ void flush_pending_reports() {
             if (k + 1 < q_idx.size()) {
                 const PendingReport& rn = g_pending_reports[q_idx[k + 1]];
                 if (rn.qp == r0.qp && rn.query == r0.query) {
-                    vkCmdCopyQueryPoolResults(F->cb, r0.qp, static_cast<uint32_t>(r0.query), 1, r0.copy.buffer, r0.copy.offset, 8, kFlags);
+                    vkCmdCopyQueryPoolResults(F->cmd(), r0.qp, static_cast<uint32_t>(r0.query), 1, r0.copy.buffer, r0.copy.offset, 8, kFlags);
                     ++k;
                     continue;
                 }
@@ -7033,7 +7031,7 @@ void flush_pending_reports() {
                     if (cm.copy.buffer != b0 || cm.copy.offset != pm.copy.offset + stride) uniform = false;
                 }
                 if (uniform) {
-                    vkCmdCopyQueryPoolResults(F->cb, r0.qp, static_cast<uint32_t>(r0.query), run_len, b0, r0.copy.offset, stride, kFlags);
+                    vkCmdCopyQueryPoolResults(F->cmd(), r0.qp, static_cast<uint32_t>(r0.query), run_len, b0, r0.copy.offset, stride, kFlags);
                     k = run_end;
                     continue;
                 }
@@ -7047,7 +7045,7 @@ void flush_pending_reports() {
                 }
                 if (g_rep_scratch) {
                     const uint32_t first_q = static_cast<uint32_t>(r0.query);
-                    vkCmdCopyQueryPoolResults(F->cb, r0.qp, first_q, run_len, g_rep_scratch.buffer, static_cast<VkDeviceSize>(first_q) * 8, 8, kFlags);
+                    vkCmdCopyQueryPoolResults(F->cmd(), r0.qp, first_q, run_len, g_rep_scratch.buffer, static_cast<VkDeviceSize>(first_q) * 8, 8, kFlags);
                     for (size_t m = k; m < run_end; ++m) {
                         const PendingReport& rm = g_pending_reports[q_idx[m]];
                         scratch_copies.push_back({rm.copy.buffer, static_cast<VkDeviceSize>(rm.query) * 8, rm.copy.offset, 8});
@@ -7058,25 +7056,25 @@ void flush_pending_reports() {
             }
             for (size_t m = k; m < run_end; ++m) {
                 const PendingReport& rm = g_pending_reports[q_idx[m]];
-                vkCmdCopyQueryPoolResults(F->cb, rm.qp, static_cast<uint32_t>(rm.query), 1, rm.copy.buffer, rm.copy.offset, 8, kFlags);
+                vkCmdCopyQueryPoolResults(F->cmd(), rm.qp, static_cast<uint32_t>(rm.query), 1, rm.copy.buffer, rm.copy.offset, 8, kFlags);
             }
             k = run_end;
         }
     }
 
     if (!scratch_copies.empty() || has_stamp_after) {
-        transfer_post_barrier(F->cb);
+        transfer_post_barrier(F->cmd());
         emit_dst_copies(g_rep_scratch.buffer, scratch_copies);
         if (has_stamp_after) {
             for (const PendingReport& r : g_pending_reports) {
                 if (r.query >= 0 && r.stamp_after)
-                    vkCmdUpdateBuffer(F->cb, r.copy.buffer, r.copy.offset + 8, 8, &r.timestamp);
+                    vkCmdUpdateBuffer(F->cmd(), r.copy.buffer, r.copy.offset + 8, 8, &r.timestamp);
             }
         }
     }
 
     // 3. Batched copy -> pool write-back
-    transfer_post_barrier(F->cb);
+    transfer_post_barrier(F->cmd());
     pool_copies.clear();
     pool_copies.reserve(g_pending_reports.size());
     for (const PendingReport& r : g_pending_reports)
@@ -7099,9 +7097,9 @@ void flush_pending_reports() {
                 regs.push_back(VkBufferCopy{pc.src_off, pc.dst_off, 16});
             }
         }
-        vkCmdCopyBuffer(F->cb, src, dst, static_cast<uint32_t>(regs.size()), regs.data());
+        vkCmdCopyBuffer(F->cmd(), src, dst, static_cast<uint32_t>(regs.size()), regs.data());
     }
-    transfer_post_barrier(F->cb);
+    transfer_post_barrier(F->cmd());
     gstamp("report");
     g_pending_reports.clear();
     g_pending_rep_lo = UINT64_MAX;
@@ -7211,8 +7209,8 @@ void report_from_query(uint64_t address, uint64_t timestamp, VkQueryPool qp, int
     flush_write_mem_barrier();
     const BufRef b = resolve_buffer(address, sizeof rep);
     if (!b.ok) return;
-    vkCmdCopyQueryPoolResults(F->cb, qp, static_cast<uint32_t>(query), 1, b.buffer, b.offset, 16, kFlags);
-    memory_barrier(F->cb);
+    vkCmdCopyQueryPoolResults(F->cmd(), qp, static_cast<uint32_t>(query), 1, b.buffer, b.offset, 16, kFlags);
+    memory_barrier(F->cmd());
     if (stamp_after) do_write_memory(address + 8, &rep.timestamp, 8);
 }
 
@@ -7256,7 +7254,7 @@ void do_clear_color(const P_ClearColor& p) {
         // vkCmdClearAttachments ignores the colour write mask: a masked clear is a draw with that mask
         if (!g_mask_ready) { g_mask_ok = g_mask.init(device()); g_mask_ready = true; }
         const VkClearRect cr = full_rect();
-        if (g_mask_ok && g_mask.record(F->cb, P.color_fmt[p.target], P.ncolor, p.target, p.mask, p.kind, p.value, cr.rect, P.samples)) {
+        if (g_mask_ok && g_mask.record(F->cmd(), P.color_fmt[p.target], P.ncolor, p.target, p.mask, p.kind, p.value, cr.rect, P.samples)) {
             static bool noted = false;
             if (!noted) { noted = true; NXLOG_I("nvn.replay", "replay: ClearColor with a partial channel mask (first): rt%u mask %x, drawn with that colour write mask", p.target, p.mask); }
             counters().clears.fetch_add(1, std::memory_order_relaxed);
@@ -7275,7 +7273,7 @@ void do_clear_color(const P_ClearColor& p) {
     ca.colorAttachment = p.target;
     std::memcpy(ca.clearValue.color.uint32, p.value, 16);
     VkClearRect r = full_rect();
-    vkCmdClearAttachments(F->cb, 1, &ca, 1, &r);
+    F->rec.clear_attachments(1, &ca, 1, &r);
     counters().clears.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -7292,7 +7290,7 @@ void do_clear_depth_stencil(const P_ClearDepthStencil& p) {
         // vkCmdClearAttachments has no stencil write mask: a masked stencil clear is a draw with that write mask (depth goes along)
         if (!g_mask_ready) { g_mask_ok = g_mask.init(device()); g_mask_ready = true; }
         const VkClearRect cr = full_rect();
-        if (g_mask_ok && g_mask.record_depth_stencil(F->cb, P.color_fmt, P.ncolor, P.depth_fmt, true, P.samples, p.depth_mask != 0, p.depth, p.stencil_mask,
+        if (g_mask_ok && g_mask.record_depth_stencil(F->cmd(), P.color_fmt, P.ncolor, P.depth_fmt, true, P.samples, p.depth_mask != 0, p.depth, p.stencil_mask,
                                                     static_cast<uint32_t>(p.stencil), cr.rect)) {
             static bool noted = false;
             if (!noted) { noted = true; NXLOG_I("nvn.replay", "replay: ClearDepthStencil with a partial stencil mask (first): mask %x, drawn with that stencil write mask", p.stencil_mask); }
@@ -7309,7 +7307,7 @@ void do_clear_depth_stencil(const P_ClearDepthStencil& p) {
     }
     ca.clearValue.depthStencil = {p.depth, static_cast<uint32_t>(p.stencil)};
     VkClearRect r = full_rect();
-    vkCmdClearAttachments(F->cb, 1, &ca, 1, &r);
+    F->rec.clear_attachments(1, &ca, 1, &r);
     counters().clears.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -7352,11 +7350,11 @@ void do_clear_texture(const P_ClearTexture& p) {
     if (tex_is_depth(t)) {
         VkClearDepthStencilValue v = {};
         std::memcpy(&v.depth, &p.value[0], 4);
-        vkCmdClearDepthStencilImage(F->cb, tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &rng);
+        F->rec.clear_depth_stencil_image(tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &rng);
     } else {
         VkClearColorValue v = {};
         std::memcpy(v.uint32, p.value, 16);
-        vkCmdClearColorImage(F->cb, tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &rng);
+        F->rec.clear_color_image(tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &rng);
     }
     counters().clears.fetch_add(1, std::memory_order_relaxed);
     gstamp("clear texture");
@@ -7427,7 +7425,7 @@ void do_copy_buffer_texture(const P_CopyBufTex& p, bool to_texture) {
                 const uint64_t take = std::min<uint64_t>(rem, ss.avail);
                 if (!ss.buffer || ss.buffer == dummy || !take) break;
                 const VkBufferCopy cp{ss.offset, done, take};
-                vkCmdCopyBuffer(F->cb, ss.buffer, tmp.buffer, 1, &cp);
+                vkCmdCopyBuffer(F->cmd(), ss.buffer, tmp.buffer, 1, &cp);
                 done += take;
             }
             if (done < buf_bytes) {
@@ -7436,7 +7434,7 @@ void do_copy_buffer_texture(const P_CopyBufTex& p, bool to_texture) {
                         static_cast<unsigned long long>(done), static_cast<unsigned long long>(buf_bytes));
                 return;
             }
-            memory_barrier(F->cb);
+            memory_barrier(F->cmd());
         }
         br.buffer = tmp.buffer;
         c.bufferOffset = 0;
@@ -7447,13 +7445,13 @@ void do_copy_buffer_texture(const P_CopyBufTex& p, bool to_texture) {
         tev(t, "copy_buffer_to_texture", p.address, p.has_view ? 1 : 0);
         for (uint32_t i = 0; i < c.imageSubresource.layerCount; ++i) tex_sparse_before_copy(t, c.imageSubresource.baseArrayLayer + i, s.level);
         tex_mark_gpu_written(t);
-        vkCmdCopyBufferToImage(F->cb, br.buffer, tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+        vkCmdCopyBufferToImage(F->cmd(), br.buffer, tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
     } else {
         tex_ensure_current(t, *F);
         tex_transition(t, *F, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        vkCmdCopyImageToBuffer(F->cb, tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, br.buffer, 1, &c);
+        vkCmdCopyImageToBuffer(F->cmd(), tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, br.buffer, 1, &c);
         if (tmp.buffer) {
-            memory_barrier(F->cb);
+            memory_barrier(F->cmd());
             const VkBuffer dummy = dummy_buffer();
             uint64_t done = 0;
             while (done < buf_bytes) {
@@ -7462,7 +7460,7 @@ void do_copy_buffer_texture(const P_CopyBufTex& p, bool to_texture) {
                 const uint64_t take = std::min<uint64_t>(rem, dd.avail);
                 if (!dd.buffer || dd.buffer == dummy || !take) break;
                 const VkBufferCopy cp{done, dd.offset, take};
-                vkCmdCopyBuffer(F->cb, tmp.buffer, dd.buffer, 1, &cp);
+                vkCmdCopyBuffer(F->cmd(), tmp.buffer, dd.buffer, 1, &cp);
                 done += take;
             }
             if (done) gpu_wrote(p.address, done, kWriteImageCopy);
@@ -7471,7 +7469,7 @@ void do_copy_buffer_texture(const P_CopyBufTex& p, bool to_texture) {
         }
     }
     if (tmp.buffer) F->defer([tmp]() mutable { device().destroy_buffer(tmp); });
-    memory_barrier(F->cb);
+    memory_barrier(F->cmd());
     counters().copies.fetch_add(1, std::memory_order_relaxed);
     gstamp(to_texture ? "copy buffer->texture" : "copy texture->buffer");
 }
@@ -7525,7 +7523,7 @@ void do_copy_texture_texture(const P_CopyTexTex& p) {
         std::snprintf(cp, sizeof cp, "%s t%u(%ux%u)->t%u(%ux%u)", copy_only ? "copy" : "blit",
                       s ? s->id : 0u, static_cast<unsigned>(sr.w), static_cast<unsigned>(sr.h),
                       d ? d->id : 0u, static_cast<unsigned>(dr.w), static_cast<unsigned>(dr.h));
-        device().cmd_checkpoint(F->cb, cp);
+        device().cmd_checkpoint(F->cmd(), cp);
     }
     if (copy_only) {
         VkImageCopy c = {};
@@ -7535,7 +7533,7 @@ void do_copy_texture_texture(const P_CopyTexTex& p) {
         c.dstOffset = {dr.x, dr.y, dr.z};
         c.extent = {static_cast<uint32_t>(sr.w), static_cast<uint32_t>(sr.h), static_cast<uint32_t>(std::max(1, sr.d))};
         if (s->b.target != NVN_TEXTURE_TARGET_3D && sr.d > 1) { c.srcSubresource.layerCount = c.dstSubresource.layerCount = sr.d; c.extent.depth = 1; c.srcOffset.z = c.dstOffset.z = 0; }
-        vkCmdCopyImage(F->cb, tex_image(s), sl, tex_image(d), dl, 1, &c);
+        vkCmdCopyImage(F->cmd(), tex_image(s), sl, tex_image(d), dl, 1, &c);
     } else {
         VkImageBlit b = {};
         b.srcSubresource = {sa, ss.level, ss.layer, 1};
@@ -7549,11 +7547,11 @@ void do_copy_texture_texture(const P_CopyTexTex& p) {
         if (mirror & NVN_COPY_FLAGS_MIRROR_Z_BIT) std::swap(b.dstOffsets[0].z, b.dstOffsets[1].z);
         const bool linear = ((p.flags & NVN_COPY_FLAGS_LINEAR_FILTER_BIT) || tex_scale(s) != tex_scale(d)) &&
                             !tex_is_depth(s) && !tex_is_depth(d) && !vk_format_is_integer(tex_vk_format(s)) && !vk_format_is_integer(tex_vk_format(d));
-        vkCmdBlitImage(F->cb, tex_image(s), sl, tex_image(d), dl, 1, &b, linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+        vkCmdBlitImage(F->cmd(), tex_image(s), sl, tex_image(d), dl, 1, &b, linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
     }
     draw_ring_note_blit(s, d, static_cast<uint32_t>(sr.w), static_cast<uint32_t>(sr.h),
                         static_cast<uint32_t>(dr.w), static_cast<uint32_t>(dr.h), copy_only);
-    memory_barrier(F->cb);
+    memory_barrier(F->cmd());
     counters().copies.fetch_add(1, std::memory_order_relaxed);
     gstamp("copy texture");
 }
@@ -7572,8 +7570,8 @@ void do_downsample(const P_Downsample& p) {
     if (tex_scale(s) != tex_scale(d)) log_once("downsample-scale", "Downsample between a scaled and an unscaled texture: only the common part is resolved");
     const VkExtent3D e = tex_image_extent(d, 0), es = tex_image_extent(s, 0);
     rs.extent = {std::min(e.width, es.width), std::min(e.height, es.height), 1};
-    vkCmdResolveImage(F->cb, tex_image(s), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tex_image(d), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rs);
-    memory_barrier(F->cb);
+    vkCmdResolveImage(F->cmd(), tex_image(s), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tex_image(d), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rs);
+    memory_barrier(F->cmd());
     counters().copies.fetch_add(1, std::memory_order_relaxed);
     gstamp("downsample");
 }
@@ -7585,16 +7583,16 @@ void do_write_memory(uint64_t gpu_addr, const void* data, uint32_t size) {
     const bool had_barrier = end_pass(true);
     if (g_pending_write_mem) {
         const bool overlaps = g_wm_last_size && gpu_addr < g_wm_last_addr + g_wm_last_size && g_wm_last_addr < gpu_addr + size;
-        if (overlaps) transfer_post_barrier(F->cb);
+        if (overlaps) transfer_post_barrier(F->cmd());
     } else if (!had_barrier) {
-        transfer_pre_barrier(F->cb);
+        transfer_pre_barrier(F->cmd());
     }
     tsr_cache_clear();
     BufRef b = resolve_buffer(gpu_addr, size);
     if (b.ok) {
         gpu_wrote(gpu_addr, size, kWriteUpdate);
-        vkCmdUpdateBuffer(F->cb, b.buffer, b.offset, size, data);
-        mirror_capture_update(F->cb, gpu_addr, data, size);   // [nvn] mirror_capture: the same bytes into the copy
+        vkCmdUpdateBuffer(F->cmd(), b.buffer, b.offset, size, data);
+        mirror_capture_update(F->cmd(), gpu_addr, data, size);   // [nvn] mirror_capture: the same bytes into the copy
     } else {
         const VkBuffer dummy = dummy_buffer();
         if (!b.buffer || b.buffer == dummy) return;
@@ -7605,12 +7603,12 @@ void do_write_memory(uint64_t gpu_addr, const void* data, uint32_t size) {
             const BufRef s = (done == 0) ? b : resolve_buffer(gpu_addr + done, rem);
             const uint32_t take = static_cast<uint32_t>(std::min<uint64_t>(rem, s.avail)) & ~3u;
             if (!s.buffer || s.buffer == dummy || !take) break;
-            vkCmdUpdateBuffer(F->cb, s.buffer, s.offset, take, bytes + done);
+            vkCmdUpdateBuffer(F->cmd(), s.buffer, s.offset, take, bytes + done);
             done += take;
         }
         if (!done) return;
         gpu_wrote(gpu_addr, done, kWriteUpdate);
-        mirror_capture_update(F->cb, gpu_addr, data, done);
+        mirror_capture_update(F->cmd(), gpu_addr, data, done);
     }
     for (uint16_t& m : g_ubo_dirty_mask) m = 0xFFFF;
     if (!mirror_capture_on()) g_dirty |= kDescUbo;
@@ -7781,8 +7779,8 @@ bool cw_ready(CounterWindow& w, bool xfb) {
 
 void cw_end_query(CounterWindow& w, bool xfb) {
     if (w.active < 0) return;
-    if (xfb) vkCmdEndQueryIndexedEXT(F->cb, w.pool, static_cast<uint32_t>(w.active), 0);
-    else vkCmdEndQuery(F->cb, w.pool, static_cast<uint32_t>(w.active));
+    if (xfb) F->rec.end_query_indexed(w.pool, static_cast<uint32_t>(w.active), 0);
+    else F->rec.end_query(w.pool, static_cast<uint32_t>(w.active));
 }
 
 // Does the window that a ResetCounter of `type` opens (up to the next report or reset of that type in the same list) hold a draw whose
@@ -7817,7 +7815,7 @@ bool occ_window_one_draw(RecordReader look) {
 void occ_end_query() {
     if (g_occ_active < 0) return;
     if (!g_occ_in_pass) end_pass(true);
-    vkCmdEndQuery(F->cb, g_occ_pool, static_cast<uint32_t>(g_occ_active));
+    F->rec.end_query(g_occ_pool, static_cast<uint32_t>(g_occ_active));
     g_occ_last = g_occ_active;
     g_occ_active = -1;
     g_occ_in_pass = false;
@@ -8228,13 +8226,13 @@ void run_list(const CmdList& list, int depth) {
                 if (emit_dbg_labels && device().features().debug_labels && vkCmdBeginDebugUtilsLabelEXT) {
                     VkDebugUtilsLabelEXT l = {VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT};
                     l.pLabelName = reinterpret_cast<const char*>(r.blob<P_DebugGroup>());
-                    vkCmdBeginDebugUtilsLabelEXT(F->cb, &l);
+                    F->rec.begin_debug_label(&l);
                     ++g_dbg_depth;
                 }
                 break;
             }
             case Op::PopDebugGroup:
-                if (g_dbg_depth > 0 && vkCmdEndDebugUtilsLabelEXT) { vkCmdEndDebugUtilsLabelEXT(F->cb); --g_dbg_depth; }   // a pop whose push was in an earlier submission has nothing to close
+                if (g_dbg_depth > 0 && vkCmdEndDebugUtilsLabelEXT) { F->rec.end_debug_label(); --g_dbg_depth; }   // a pop whose push was in an earlier submission has nothing to close
                 break;
             case Op::DrawTexture: note_unsupported("DrawTexture"); break;
             case Op::ClearColor: g_fb_valid.clear(); do_clear_color(r.payload<P_ClearColor>()); break;
@@ -8249,7 +8247,7 @@ void run_list(const CmdList& list, int depth) {
                 uint64_t done = 0;
                 if (b.ok) {
                     if (total) {
-                        vkCmdFillBuffer(F->cb, b.buffer, b.offset, total, p.value);
+                        vkCmdFillBuffer(F->cmd(), b.buffer, b.offset, total, p.value);
                         if (!b.snapped) gpu_wrote(p.address, p.size, kWriteFill);
                     }
                     done = total;
@@ -8261,7 +8259,7 @@ void run_list(const CmdList& list, int depth) {
                             const BufRef s = (done == 0) ? b : resolve_buffer(p.address + done, rem);
                             const uint64_t take = std::min<uint64_t>(rem, s.avail) & ~3ull;
                             if (!s.buffer || s.buffer == dummy || !take) break;
-                            vkCmdFillBuffer(F->cb, s.buffer, s.offset, take, p.value);
+                            vkCmdFillBuffer(F->cmd(), s.buffer, s.offset, take, p.value);
                             done += take;
                         }
                         if (done) gpu_wrote(p.address, done, kWriteFill);
@@ -8271,7 +8269,7 @@ void run_list(const CmdList& list, int depth) {
                 // at slot 4 (HANDOVER 42.15); if the game updates that block on the GPU, this is the line that says so.
                 if (g_trace) TRACE("fill buffer %llx size %llu value %x%s", static_cast<unsigned long long>(p.address),
                                    static_cast<unsigned long long>(p.size), p.value, (b.ok || done == total) ? "" : " (not resolvable)");
-                memory_barrier(F->cb);
+                memory_barrier(F->cmd());
                 counters().clears.fetch_add(1);
                 gstamp("fill buffer");
                 break;
@@ -8285,7 +8283,7 @@ void run_list(const CmdList& list, int depth) {
                 uint64_t done = 0;
                 if (s.ok && d.ok) {
                     VkBufferCopy c = {s.offset, d.offset, p.size};
-                    vkCmdCopyBuffer(F->cb, s.buffer, d.buffer, 1, &c);
+                    vkCmdCopyBuffer(F->cmd(), s.buffer, d.buffer, 1, &c);
                     if (!d.snapped) gpu_wrote(p.dst, p.size, kWriteCopy);
                     done = p.size;
                 } else if (p.size) {
@@ -8298,7 +8296,7 @@ void run_list(const CmdList& list, int depth) {
                             const uint64_t take = std::min<uint64_t>({rem, ss.avail, dd.avail});
                             if (!ss.buffer || ss.buffer == dummy || !dd.buffer || dd.buffer == dummy || !take) break;
                             const VkBufferCopy c{ss.offset, dd.offset, take};
-                            vkCmdCopyBuffer(F->cb, ss.buffer, dd.buffer, 1, &c);
+                            vkCmdCopyBuffer(F->cmd(), ss.buffer, dd.buffer, 1, &c);
                             done += take;
                         }
                         if (done) gpu_wrote(p.dst, done, kWriteCopy);
@@ -8307,7 +8305,7 @@ void run_list(const CmdList& list, int depth) {
                 if (g_trace) TRACE("copy buffer %llx -> %llx size %llu%s", static_cast<unsigned long long>(p.src),
                                    static_cast<unsigned long long>(p.dst), static_cast<unsigned long long>(p.size),
                                    ((s.ok && d.ok) || done == p.size) ? "" : " (not resolvable)");
-                memory_barrier(F->cb);
+                memory_barrier(F->cmd());
                 counters().copies.fetch_add(1);
                 gstamp("copy buffer");
                 break;
@@ -8355,8 +8353,8 @@ void run_list(const CmdList& list, int depth) {
                           g_occ_lazy >= 0 ? g_occ_lazy : g_occ_active >= 0 ? g_occ_active : g_occ_last,
                           g_occ_lazy >= 0 ? ", no draw" : g_occ_active < 0 ? ", ended" : g_occ_in_pass ? ", in the pass" : ", outside");
                     if (g_occ_lazy >= 0) {   // [nvn] occ_in_pass: the window's draw was skipped; an empty query reports its 0 (both calls on the same side of the pass)
-                        vkCmdBeginQuery(F->cb, g_occ_pool, static_cast<uint32_t>(g_occ_lazy), 0);
-                        vkCmdEndQuery(F->cb, g_occ_pool, static_cast<uint32_t>(g_occ_lazy));
+                        F->rec.begin_query(g_occ_pool, static_cast<uint32_t>(g_occ_lazy), 0);
+                        F->rec.end_query(g_occ_pool, static_cast<uint32_t>(g_occ_lazy));
                         g_occ_last = g_occ_lazy;
                         g_occ_lazy = -1;
                     } else if (g_occ_active >= 0) {
@@ -8418,7 +8416,7 @@ void run_list(const CmdList& list, int depth) {
                                 break;
                             }
                         }
-                        vkCmdResetQueryPool(F->cb, g_occ_pool, bstart, kOccBlock);
+                        F->rec.reset_query_pool(g_occ_pool, bstart, kOccBlock);
                         g_occ_reset_block = block;
                     } else if (!g_pending_reports.empty()) {
                         flush_pending_reports_for_query(g_occ_pool, slot);
@@ -8427,7 +8425,7 @@ void run_list(const CmdList& list, int depth) {
                     if (lazy) {
                         g_occ_lazy = static_cast<int32_t>(slot);   // begins at the window's draw (begin_draw)
                     } else {
-                        vkCmdBeginQuery(F->cb, g_occ_pool, slot, device().features().occlusion_query_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+                        F->rec.begin_query(g_occ_pool, slot, device().features().occlusion_query_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
                         g_occ_active = static_cast<int32_t>(slot);
                         g_occ_in_pass = false;
                     }
@@ -8442,9 +8440,9 @@ void run_list(const CmdList& list, int depth) {
                         end_pass(true);
                         const uint32_t slot = cw.next++ % kCounterSlots;
                         flush_pending_reports_for_query(cw.pool, slot);
-                        vkCmdResetQueryPool(F->cb, cw.pool, slot, 1);
-                        if (gen) vkCmdBeginQuery(F->cb, cw.pool, slot, 0);
-                        else vkCmdBeginQueryIndexedEXT(F->cb, cw.pool, slot, 0, 0);
+                        F->rec.reset_query_pool(cw.pool, slot, 1);
+                        if (gen) F->rec.begin_query(cw.pool, slot, 0);
+                        else F->rec.begin_query_indexed(cw.pool, slot, 0, 0);
                         cw.active = static_cast<int32_t>(slot);
                     }
                 }
@@ -8479,7 +8477,7 @@ void run_list(const CmdList& list, int depth) {
                     VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
                     di.memoryBarrierCount = 1;
                     di.pMemoryBarriers = &mb;
-                    vkCmdPipelineBarrier2(F->cb, &di);
+                    F->rec.pipeline_barrier2(&di);
                     break;
                 }
                 if (P.open) {
@@ -8497,7 +8495,7 @@ void run_list(const CmdList& list, int depth) {
                 if (P.open) {
                     end_pass();
                 } else {
-                    memory_barrier(F->cb);
+                    memory_barrier(F->rec);
                     g_pending.clear();
                     g_pending_write_mem = false;
                     g_wm_last_addr = g_wm_last_size = 0;
@@ -8683,7 +8681,7 @@ void replay_begin_submit(Frame& f) {
         const int64_t now_frame = static_cast<int64_t>(counters().presents.load());
         if (g_trace && occ_frame != now_frame) {
             occ_frame = now_frame;
-            draw_occ_frame_begin(f.cb);
+            draw_occ_frame_begin(f.cmd());
         }
     }
     {   // S38: device-local pool copies and tracked barriers. [nvn] gpuperf_ab = N: both are off in even windows of N presents and on in odd
@@ -8925,13 +8923,13 @@ void replay_end_submit(Frame& f) {
     F = &f;
     if (out_any()) {         // every compute result is in game memory, or held and guarded, before the submission's serial signals
         end_pass();
-        out_end_submit(F->cb, F->serial);
+        out_end_submit(F->cmd(), F->serial);
     }
     flush_pending_reports();
     end_pass();
     film_probe_flush(f);
     flush_rt_cpu_readback();
-    if (mirror_capture_on()) mirror_capture_end(F->cb);   // GPU writes in the copies back to the pools before the serial signals
+    if (mirror_capture_on()) mirror_capture_end(F->cmd());   // GPU writes in the copies back to the pools before the serial signals
     mirror_end_submit();
     if ((f.serial & 127) == 0 && !g_fb_clone.empty()) fb_sweep(f.serial);
     if ((f.serial & 127) == 0 && !g_vol3d.empty()) {   // 3D copies of 2D textures no submission used for kFbIdleSubmits are released
@@ -8942,14 +8940,14 @@ void replay_end_submit(Frame& f) {
         }
     }
     if (g_occ_active >= 0) {   // a query cannot outlive its command buffer: the count of an unreported counter is dropped
-        vkCmdEndQuery(f.cb, g_occ_pool, static_cast<uint32_t>(g_occ_active));
+        vkCmdEndQuery(f.cmd(), g_occ_pool, static_cast<uint32_t>(g_occ_active));
         g_occ_active = -1;
     }
     for (int k = 0; k < 2; ++k) {
         cw_end_query(g_cw[k], k == 1);
         g_cw[k].active = -1;
     }
-    for (; g_dbg_depth > 0; --g_dbg_depth) vkCmdEndDebugUtilsLabelEXT(f.cb);   // labels cannot outlive their command buffer either
+    for (; g_dbg_depth > 0; --g_dbg_depth) vkCmdEndDebugUtilsLabelEXT(f.cmd());   // labels cannot outlive their command buffer either
     flush_sub_counters();
     F = nullptr;
 }
