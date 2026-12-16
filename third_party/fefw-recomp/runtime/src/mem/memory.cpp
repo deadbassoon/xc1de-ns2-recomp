@@ -625,6 +625,11 @@ uint64_t alloc_kernel(uint64_t size, uint64_t align) {
     return a;
 }
 
+uint64_t kernel_free() {
+    std::lock_guard lk(g_kernel_mu);
+    return kKernelBase + kKernelSize - g_kernel_next;
+}
+
 bool is_mapped(uint64_t addr, uint64_t size) {
     uint64_t start = 0, end = 0;
     if (!page_span(addr, size, &start, &end)) return false;

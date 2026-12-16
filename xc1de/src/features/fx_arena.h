@@ -30,4 +30,22 @@ uint64_t size();
 // features/gfx_ns2.cpp's grass probe reads it. Any thread; X may be deleted soon after, so read it only through checked loads.
 uint64_t last_x();
 
+// Issues 0057 / 0064 (rules 6-8 in fx_arena.cpp). Rule 8: everything the dense ring past 1.5x needs was reserved ([memory]
+// grass_extra_mb, rule 7: the cell pool block sets, the GPU heap grown and the 24 MiB instance stream size written, which needs the
+// entry hook 710075b2a0), X's constructor hook has run, every X alive holds a block set and the instance stream drawn is ours. The
+// dense ring passes 1.5x only while this holds (features/gfx_ns2.cpp); dense_epoch() changes with every change of the answer, so the
+// loaded rings are re-capped live. False with an exe without the sites. Any thread.
+bool dense_ring_ok();
+uint64_t dense_epoch();
+
+// The most the game's own cell pool and instance stream hold (issues 0037, 0057); gfx_ns2.cpp's kGrassDenseConsolePool.
+constexpr float kDenseConsolePool = 1.5f;
+
+// For the grass probe (any thread, checked loads only): the frame instance stream W of the latest frame begin (0: none; u32 [W+4] is
+// a frame's room, u32 [W+8] the bytes written this frame); whether [addr, addr + len) lies in one of our pool blocks; and the cell
+// pool's size for X in bytes (the game's 0x380000 plus the blocks of the set X holds).
+uint64_t last_stream();
+bool pool_block_has(uint64_t addr, uint64_t len);
+uint64_t pool_bytes(uint64_t x);
+
 }  // namespace xc1de_fx_arena
