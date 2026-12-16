@@ -2,6 +2,9 @@
 // Rec (src/gfx/nvn/nvn_rec.h; issue 0078, mt-replay A1): inline forwards at once; loopback encodes and plays at sync. One check per record
 // type: the source memory is poisoned after the call, and the hash of what was played must equal the hash taken at the API (nvn_rec_hash's
 // loopback front/played targets), i.e. every pointer argument was copied, not referenced. No device: the volk pointers are counting stubs.
+// Thread mode (issue 0081): the same records through the back-end thread's queue; chunk recycling over many rounds; drop and the
+// unsynced-call count.
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -16,7 +19,7 @@ NXTEST_GROUP(gfx_nvn_rec)
 using namespace nxrt::nvn;
 
 namespace {
-uint64_t g_calls = 0;
+std::atomic<uint64_t> g_calls{0};   // the stubs run on the back end's thread in thread mode
 template <class F> struct StubOf;
 template <class... A> struct StubOf<void (VKAPI_PTR*)(A...)> {
     static void VKAPI_CALL f(A...) { ++g_calls; }
@@ -59,12 +62,13 @@ void setup() {
 }
 
 // One record through loopback: `call` records it, poisons its sources and syncs; the played hash must equal the front hash, 1 call each.
+RecMode g_mode = RecMode::Loopback;   // the mode check_one records in
 template <class Fn> void check_one(const char* what, Fn call) {
     setup();
     REQUIRE(rechash::on());
     rechash::sub_begin(kCb, 1);
     Rec r;
-    r.reset(kCb, true);
+    r.reset(kCb, g_mode);
     const uint64_t before = g_calls;
     call(r);   // records, poisons its sources and syncs while they are still alive (a shallow copy would then play the poison)
     r.sync();
@@ -78,7 +82,7 @@ template <class Fn> void check_one(const char* what, Fn call) {
 NXTEST(inline_forwards_at_once) {
     install_stubs();
     Rec r;
-    r.reset(kCb, false);
+    r.reset(kCb, RecMode::Inline);
     const uint64_t before = g_calls;
     r.draw(3, 1, 0, 0);
     CHECK_EQ(g_calls, before + 1);
@@ -90,7 +94,7 @@ NXTEST(inline_forwards_at_once) {
 NXTEST(loopback_plays_at_sync_in_order) {
     install_stubs();
     Rec r;
-    r.reset(kCb, true);
+    r.reset(kCb, RecMode::Loopback);
     const uint64_t before = g_calls;
     r.bind_pipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, h<VkPipeline>(0x10));
     r.draw(3, 1, 0, 0);
@@ -99,12 +103,12 @@ NXTEST(loopback_plays_at_sync_in_order) {
     CHECK_EQ(g_calls, before + 2);
     CHECK_EQ(r.records_played(), 2u);
     r.draw(3, 1, 0, 0);
-    r.reset(kCb, true);   // the abort path drops what is pending
+    r.reset(kCb, RecMode::Loopback);   // the abort path drops what is pending
     r.sync();
     CHECK_EQ(g_calls, before + 2);
 }
 
-NXTEST(value_records_hash_equal_after_play) {
+void value_records() {
     check_one("draw", [](Rec& r) { r.draw(3, 2, 1, 7); });
     check_one("draw_indexed", [](Rec& r) { r.draw_indexed(6, 1, 2, -4, 9); });
     check_one("draw_indirect_count", [](Rec& r) { r.draw_indexed_indirect_count(h<VkBuffer>(1), 16, h<VkBuffer>(2), 32, 8, 20); });
@@ -119,7 +123,7 @@ NXTEST(value_records_hash_equal_after_play) {
     check_one("checkpoint", [](Rec& r) { static const char m[] = "pass"; r.set_checkpoint(m); });
 }
 
-NXTEST(pointer_records_copy_their_data) {
+void pointer_records() {
     check_one("blend", [](Rec& r) { float c[4] = {0.1f, 0.2f, 0.3f, 0.4f}; r.set_blend_constants(c); poison(c); r.sync(); });
     check_one("bias2", [](Rec& r) {
         VkDepthBiasRepresentationInfoEXT rep = {VK_STRUCTURE_TYPE_DEPTH_BIAS_REPRESENTATION_INFO_EXT};
@@ -225,11 +229,26 @@ NXTEST(pointer_records_copy_their_data) {
     check_one("copy_buffer", [](Rec& r) { VkBufferCopy c[2] = {{0, 16, 8}, {32, 64, 4}}; r.copy_buffer(h<VkBuffer>(81), h<VkBuffer>(82), 2, c); poison(c); r.sync(); });
 }
 
+NXTEST(value_records_hash_equal_after_play) {
+    g_mode = RecMode::Loopback;
+    value_records();
+}
+NXTEST(pointer_records_copy_their_data) {
+    g_mode = RecMode::Loopback;
+    pointer_records();
+}
+NXTEST(thread_value_and_pointer_records_hash_equal_after_play) {
+    g_mode = RecMode::Thread;
+    value_records();
+    pointer_records();
+    g_mode = RecMode::Loopback;
+}
+
 NXTEST(many_records_span_chunks_and_a_large_one_gets_its_own) {
     setup();
     rechash::sub_begin(kCb, 2);
     Rec r;
-    r.reset(kCb, true);
+    r.reset(kCb, RecMode::Loopback);
     const uint64_t before = g_calls;
     std::vector<uint8_t> big(65536);
     for (size_t i = 0; i < big.size(); ++i) big[i] = static_cast<uint8_t>(i * 13);
@@ -251,7 +270,7 @@ NXTEST(a_direct_call_while_records_are_pending_is_counted) {
     setup();
     rechash::sub_begin(kCb, 3);
     Rec r;
-    r.reset(kCb, true);
+    r.reset(kCb, RecMode::Loopback);
     const uint64_t u0 = rechash::loop_check().unsynced;
     r.draw(3, 1, 0, 0);
     vkCmdDraw(kCb, 4, 1, 0, 0);       // a site that forgot its sync
@@ -259,4 +278,69 @@ NXTEST(a_direct_call_while_records_are_pending_is_counted) {
     r.sync();
     vkCmdDraw(kCb, 4, 1, 0, 0);       // after the sync: in order
     CHECK_EQ(rechash::loop_check().unsynced, u0 + 1);
+}
+
+// Thread mode: rounds of records over many chunks (the back end recycles them), syncs at uneven points, a 64 KiB record in its own chunk,
+// pass ends that publish at once; the played stream equals the API stream and every record is played exactly once, in order.
+NXTEST(thread_many_rounds_recycle_chunks_in_order) {
+    setup();
+    rechash::sub_begin(kCb, 4);
+    Rec r;
+    r.reset(kCb, RecMode::Thread);
+    REQUIRE(r.threaded());
+    const uint64_t before = g_calls;
+    std::vector<uint8_t> big(65536, uint8_t{7});
+    uint64_t n = 0;
+    for (uint32_t round = 0; round < 40; ++round) {
+        for (uint32_t i = 0; i < 3000 + round * 37; ++i, ++n) {
+            r.draw(i, round, 0, 0);
+            if (i % 211 == 0) { r.end_rendering(); ++n; }
+            if (i % 997 == 0) r.sync();
+        }
+        if (round % 7 == 0) { r.update_buffer(h<VkBuffer>(91), 0, big.size(), big.data()); ++n; }
+    }
+    r.sync();
+    CHECK_EQ(g_calls.load(), before + n);
+    const rechash::LoopCheck c = rechash::loop_check();
+    CHECK_EQ(c.front_calls, static_cast<uint32_t>(n));
+    CHECK_EQ(c.played_calls, static_cast<uint32_t>(n));
+    CHECK(c.front == c.played);
+    const RecStats st = rec_stats();
+    CHECK(st.records >= n);
+    CHECK(st.publishes > 0);
+    r.end();
+    rechash::sub_end(0);
+    CHECK_EQ(rechash::loop_check().mismatches, 0u);
+}
+
+// drop() in thread mode plays what is queued (into the buffer the caller discards) and returns only when the back end is done with it.
+NXTEST(thread_drop_waits_for_the_back_end) {
+    setup();
+    rechash::sub_begin(kCb, 5);
+    Rec r;
+    r.reset(kCb, RecMode::Thread);
+    const uint64_t before = g_calls;
+    for (uint32_t i = 0; i < 500; ++i) r.draw(i, 1, 0, 0);
+    r.drop();
+    CHECK_EQ(g_calls.load(), before + 500);
+    r.reset(kCb, RecMode::Thread);   // the abort path's re-begin
+    r.draw(1, 1, 0, 0);
+    r.sync();
+    CHECK_EQ(g_calls.load(), before + 501);
+    r.end();
+}
+
+NXTEST(thread_direct_call_while_records_are_pending_is_counted) {
+    setup();
+    rechash::sub_begin(kCb, 6);
+    Rec r;
+    r.reset(kCb, RecMode::Thread);
+    const uint64_t u0 = rechash::loop_check().unsynced;
+    r.draw(3, 1, 0, 0);               // queued, not published (fewer than [nvn] rec_publish records)
+    vkCmdDraw(kCb, 4, 1, 0, 0);       // a site that forgot its sync
+    CHECK_EQ(rechash::loop_check().unsynced, u0 + 1);
+    r.sync();
+    vkCmdDraw(kCb, 4, 1, 0, 0);       // after the sync: in order
+    CHECK_EQ(rechash::loop_check().unsynced, u0 + 1);
+    r.end();
 }

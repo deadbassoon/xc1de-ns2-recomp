@@ -122,7 +122,9 @@ constexpr const char* kDebugKeys[][2] = {
     {"nvn", "test_logic_or"}, {"nvn", "test_logic_set"}, {"nvn", "test_logic_off"}, {"dlss", "scale"}, {"dlss", "min_scale"},
     {"nvn", "film_slot_trace"},   // issue 0027 (tools/dev/film_slots.py)
     {"nvn", "rec_hash"},          // issue 0076 (nvn_rec_hash.cpp: Vulkan stream equality hash, mt-replay A0)
-    {"nvn", "replay_backend"},    // issue 0078 (nvn_rec.cpp: inline or loopback records, mt-replay A1; thread in A2)
+    {"nvn", "replay_backend"},    // issues 0078, 0081 (nvn_rec.cpp: inline, loopback or thread records, mt-replay A1/A2)
+    {"nvn", "rec_publish"},       // issue 0081 (nvn_rec.cpp: records between hand-overs to the back end)
+    {"nvn", "rec_spin"},          // issue 0081 (nvn_rec.cpp: spins before a waiting thread yields)
     {"xc1de", "grass_probe"},     // issue 0032 (features/gfx_ns2.cpp: the grass cell pool)
     {"xc1de", "grass_trace"},     // issue 0032 (features/gfx_ns2.cpp: the thread of each wrapped map slot)
     {"xc1de", "grass_dense_max"}, // issues 0057, 0064 (features/gfx_ns2.cpp: the dense grass ring past 1.5x, until 0056's setting)

@@ -6,6 +6,10 @@
 //   loopback every method appends a fixed-layout record to a chunked buffer (header = player function + size, then the arguments; the
 //            data behind pointer arguments is copied behind them), and sync() plays the buffer into the command buffer on the same thread.
 //            It exercises the encoder and decoder of step A2's queue with no threads.
+//   thread   (issue 0081, step A2) the same records go into a single-producer / single-consumer queue of chunks that a back-end thread
+//            (`nvn-vk`) plays into the command buffer: the front publishes at each pass end (end_rendering) and every [nvn] rec_publish
+//            records; sync() publishes and waits until the back end has played everything, after which the front owns the buffer again.
+//            One back end per process; one Rec at a time records through it (the replay's submission: render thread only).
 // Every site that records into the command buffer directly goes through Frame::cmd(), which calls sync() first: in loopback the records
 // made so far reach the buffer before the direct command. With [nvn] rec_hash on, loopback also hashes each record at this API (the
 // "front" hash) and nvn_rec_hash compares it per submission with the hash of what the player issued, and counts direct calls made while
@@ -26,8 +30,23 @@
 
 namespace nxrt::nvn {
 
-// [nvn] replay_backend: true = loopback. Read once.
-bool rec_loopback();
+enum class RecMode : uint8_t { Inline, Loopback, Thread };
+// [nvn] replay_backend. Read once.
+RecMode rec_mode();
+
+// Thread mode, cumulative since start (render thread reads; the back end's fields are atomics). TSC cycles.
+struct RecStats {
+    uint64_t syncs = 0;          // sync() calls with records pending (front)
+    uint64_t sync_waits = 0;     // ... of which found the back end still playing
+    uint64_t sync_wait_cyc = 0;  // front time spent waiting in them
+    uint64_t records = 0;        // records queued
+    uint64_t publishes = 0;      // hand-overs to the back end
+    uint64_t busy_cyc = 0;       // back end: time spent playing records
+};
+RecStats rec_stats();
+// Render thread: the Rec that records through the back end now (if any) syncs. For paths that destroy objects at once (after idling the
+// GPU), so no queued record still names them.
+void rec_sync_active();
 
 namespace rec_detail {
 template <class F> struct Sig;
@@ -50,16 +69,24 @@ void note_template(const VkDescriptorBufferInfo* p, uint32_t n);   // rechash::n
 class Rec {
 public:
     Rec() = default;
+    ~Rec();
     Rec(const Rec&) = delete;
     Rec& operator=(const Rec&) = delete;
 
-    // A new command buffer: pending records are dropped (the abort path) and the mode is set (loopback only for the replay's submissions).
-    void reset(VkCommandBuffer cb, bool loopback = false);
+    // A new command buffer and the mode (loopback / thread only for the replay's submissions). Loopback: pending records are dropped (the
+    // abort path). Thread: the back end first finishes what it holds (drop() before resetting the buffer's pool), then this Rec owns it.
+    void reset(VkCommandBuffer cb, RecMode mode = RecMode::Inline);
+    // The abort path, before the command buffer's pool is reset: loopback drops the pending records; thread waits until the back end has
+    // played them (into the buffer about to be discarded), so it no longer uses the buffer.
+    void drop();
+    // The end of the submission's recording (after its last sync): the back end may sleep until the next one.
+    void end();
     // Switch to another command buffer of the same submission (split_flush): the caller has synced.
-    void retarget(VkCommandBuffer cb) { cb_ = cb; }
+    void retarget(VkCommandBuffer cb);
     VkCommandBuffer handle() const { return cb_; }   // identity only (caches keyed by buffer); recording directly goes through Frame::cmd()
-    bool loopback() const { return loop_; }
-    // Plays every pending record into the command buffer. A no-op inline (nothing is ever pending).
+    bool loopback() const { return loop_; }          // records (loopback or thread)
+    bool threaded() const { return thr_; }
+    // Plays every pending record into the command buffer (thread: waits until the back end has). A no-op inline (nothing is ever pending).
     void sync() {
         if (pending_) play();
     }
@@ -99,7 +126,10 @@ public:
     void set_stencil_write_mask(VkStencilFaceFlags f, uint32_t v) { cmd<&vkCmdSetStencilWriteMask>(f, v); }
     void set_depth_bias_enable(VkBool32 m) { cmd<&vkCmdSetDepthBiasEnable>(m); }
     void set_depth_bias(float c, float clamp, float s) { cmd<&vkCmdSetDepthBias>(c, clamp, s); }
-    void end_rendering() { cmd<&vkCmdEndRendering>(); }
+    void end_rendering() {
+        cmd<&vkCmdEndRendering>();
+        if (thr_) publish();   // a pass end: hand the pass to the back end
+    }
     void reset_query_pool(VkQueryPool p, uint32_t f, uint32_t n) { cmd<&vkCmdResetQueryPool>(p, f, n); }
     void begin_query(VkQueryPool p, uint32_t q, VkQueryControlFlags f) { cmd<&vkCmdBeginQuery>(p, q, f); }
     void end_query(VkQueryPool p, uint32_t q) { cmd<&vkCmdEndQuery>(p, q); }
@@ -182,6 +212,7 @@ private:
     }
     void* alloc(size_t bytes, rec_detail::PlayFn play);   // the payload of a new record (8-byte aligned, stable until played)
     void play();
+    void publish();                                        // thread: hand what is queued to the back end
 
     void enc_blend_constants(const float c[4]);
     void enc_depth_bias2(const VkDepthBiasInfoEXT* p);
@@ -201,7 +232,8 @@ private:
     void enc_copy_buffer(VkBuffer s, VkBuffer d, uint32_t n, const VkBufferCopy* r);
 
     VkCommandBuffer cb_ = VK_NULL_HANDLE;
-    bool loop_ = false;
+    bool loop_ = false;      // records instead of calling (loopback or thread)
+    bool thr_ = false;       // thread: the records go to the back end's queue
     bool note_ = false;      // inline and rec_hash on: note the template data of each push
     bool hash_ = false;      // loopback and rec_hash on: hash each record at this API
     // Loopback buffer: chunks of kChunkWords words (an oversized record has its own, larger chunk); chunk_ = index of the one being
@@ -209,7 +241,7 @@ private:
     struct Chunk { std::unique_ptr<uint64_t[]> w; size_t cap = 0, used = 0; };
     std::vector<Chunk> chunks_;
     size_t chunk_ = 0;
-    uint32_t pending_ = 0;   // records not played yet
+    uint32_t pending_ = 0;   // records not played yet (thread: queued since the last sync)
     uint64_t played_ = 0;
 };
 
