@@ -2,11 +2,11 @@
 id: 0081
 title: MT replay A2: the Vulkan back-end thread (replay_backend = thread), syncs at unconverted sites
 type: feature
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@75edcb6
-branch:
+branch: feature/rec-thread
 plan: docs/plans/mt-replay.md
 reports: []
 soak:
@@ -72,3 +72,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-16 04:57: new
 - 2026-12-16 04:57: status new -> triaged
+- 2026-12-16 04:57: status triaged -> in-progress; branch  -> feature/rec-thread
