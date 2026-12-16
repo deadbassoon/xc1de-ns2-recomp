@@ -136,3 +136,6 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
   the cut to her, a character mesh, not grass. Leading cause: program shaders read at replay time while the game rewrites them
   (record/replay race, RT api_program.cpp / nvn_replay.cpp). Next: xc1de-feature adds the `trace_program_rewrite` probe (Fix
   step 1). Script tests/tt/cutscene_glitch_0073.tt added. Ask the user whether this cutscene was ever seen on the recomp before.
+- 2026-12-15 (main session): user: tonight was the first time they watched this cutscene on the recomp, so "new tonight" is
+  not a regression signal (not tied to 0060/0064). Next (fresh session): xc1de-feature, Fix step 1 (the
+  `[nvn] trace_program_rewrite` probe), then step 2 if confirmed.
