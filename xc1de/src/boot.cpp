@@ -52,6 +52,7 @@
 #include "features/fx_arena.h"
 #include "features/mem_partitions.h"
 #include "features/grass_draw.h"
+#include "features/pose_blend.h"
 #include "features/gfx_ns2.h"
 #include "features/input.h"
 #include "features/prompts.h"
@@ -489,6 +490,7 @@ int main(int argc, char **argv) {
     xc1de_fx_arena::install(main_base);   // the effect renderer's render-list arena, enlarged (grass distance overflows the game's); first: the grass setting asks it
     xc1de_gfx::install(main_base);
     xc1de_grass_draw::install(main_base);  // the dense grass group's per-frame draw in host code (issue 0060; needs its entry hook site)
+    xc1de_pose_blend::install(main_base);  // the pose blend in host code ([xc1de] native_blend, default off; issue 0075)
     xc1de_framerate::install(main_base);   // XC1 DE NS2's own addresses, checked against the binary before anything is armed
     xc1de_main_spin::install(main_base);   // the main thread's job polling and limiter spin as real waits (issue 0053; off by default)
     xc1de_dynres::install(main_base);      // the game's dynamic-resolution controller held at its top rung (issue 0035)

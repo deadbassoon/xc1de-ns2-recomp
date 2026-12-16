@@ -10,6 +10,7 @@ size is fine; a hex dump of code or data is not.
 
 | page | covers |
 |---|---|
+| [animation.md](animation.md) | pose objects, the pose blend `main+0x19e20` (layouts, exact float semantics), its caller |
 | [app-components.md](app-components.md) | process / framework / app / component chain, the owner O, renderer, ctx, S, W (one of each per process) |
 | [renderer-fx-arena.md](renderer-fx-arena.md) | the per-ctx object X, its 128 KiB fx arena, the instance stream, the grass cell pool |
 | [grass.md](grass.md) | grass / foliage: the dense group draw, record layout, map chunk decompressors, distance options |

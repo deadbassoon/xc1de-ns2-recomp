@@ -127,6 +127,7 @@ constexpr const char* kDebugKeys[][2] = {
     {"xc1de", "grass_dense_max"}, // issues 0057, 0064 (features/gfx_ns2.cpp: the dense grass ring past 1.5x, until 0056's setting)
     {"xc1de", "grass_draw_ab"},   // issue 0060 (features/grass_draw.cpp: lifted and host grass draw compared per call)
     {"xc1de", "grass_hold_s"},    // issue 0037 (features/gfx_ns2.cpp: grass held as if the enlarged effect arena were late)
+    {"xc1de", "native_blend_check"},   // issue 0075 (features/pose_blend.cpp: lifted and host pose blend compared per call)
     {"memory", "heap_probe"},     // issue 0066 (features/mem_partitions.cpp: the game heap manager's high-water marks)
 };
 
