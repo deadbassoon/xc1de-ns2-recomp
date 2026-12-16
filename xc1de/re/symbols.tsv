@@ -9,6 +9,9 @@
 # the names sidecar (ours win over a dynsym name at the same address).
 0x71000076f0	main	fn	sdk::MallocStub	malloc stub	0066
 0x7100007760	main	fn	sdk::FreeStub	free stub	0066
+0x7100019b80	main	fn	anim::Blender::BlendSlots	blends pose slot w3 (A) and w2 (B) into output pose w1 at t = (1/30 - s0) * 30 (docs/re/animation.md)	0075
+0x7100019c80	main	fn	anim::Pose::CopyTo	pose vtable slot 0: copies bone records and local transforms into x1	0075
+0x7100019e20	main	fn	anim::Pose::Blend	pose vtable slot 1: per bone lerp/slerp of A and B local TRS x3, writes blended, B and A matrices	0075
 0x7100047be0	main	fn	app::MakeComponentH	component 0 (H) factory	0064
 0x7100160ad0	main	fn	heap::CreateDefaultHeaps	default heaps incl. the 1024 MiB type 1	0066
 0x71006367e0	main	fn	film::CopyPicture	copies the player's newest picture into a ring slot	0027
@@ -115,7 +118,10 @@
 0x71009c7ec0	main	fn	app::FrameFunction	main loop frame function	0053
 0x71009d1360	main	fn	libm::sinf	sinf import stub	0060
 0x71009d1370	main	fn	libm::cosf	cosf import stub	0060
+0x7100a07490	main	global	math::kUnitW	f32 (0, 0, 0, 1), 4th column of the identity in the pose blend	0075
 0x7100b81830	main	vtable	app::TitleAppVtable	app "title" class vtable	0064
+0x7100b82628	main	vtable	anim::BlenderVtable	blender object vtable (slot 3 = BlendSlots)	0075
+0x7100b82670	main	vtable	anim::PoseVtable	pose object vtable (slot 0 CopyTo, 1 Blend, 2 main+0x1b0d0)	0075
 0x7100b83af8	main	vtable	app::ComponentHVtable	component 0 (H) vtable	0064
 0x7100bb9f58	main	vtable	render::RendererVtable	renderer vtable	0064
 0x7100bbaef8	main	vtable	map::StreamVtable	map streaming object M vtable	0032
