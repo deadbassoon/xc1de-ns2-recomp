@@ -2,7 +2,7 @@
 id: 0064
 title: Grass pool: link the extra cell-pool blocks from entry hooks on X's constructor and teardown (re-lift)
 type: chore
-status: in-progress
+status: fix-ready
 severity: S3
 area: gfx
 found_in: dev@0bd998f
@@ -494,3 +494,4 @@ Debug mode on, `[xc1de] grass_distance = 4`, `grass_dense_max = 2.5`, `[memory] 
     first run without `-DebugMode` is the plain default); with `-DebugMode`: `...\runs\20261215-183416` PASS, line "grass_extra_mb = 0:
     nothing reserved, ... holds the dense grass ring at 1.5x (it needs 90 MiB ...)", no reservation, ring none.
   - no-site smoke, install's exe, defaults, 60 s: `...\runs\20261215-183233` PASS, 0 errors, no pool lines, 116 fps.
+- 2026-12-15 18:36: status in-progress -> fix-ready
