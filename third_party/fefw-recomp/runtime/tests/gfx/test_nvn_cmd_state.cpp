@@ -295,7 +295,11 @@ NXTEST(program_and_pool_objects_are_held) {
     std::memset(&gprog, 0, sizeof gprog);
     bind_guest(&gprog, prog);
     CHECK_EQ(prog->refs.load(), 1);
+    const ShaderInfo* const fake_vs = reinterpret_cast<const ShaderInfo*>(uintptr_t{0x1000});
+    prog->stage[0] = fake_vs;
     abi::proc<PFNNVNCOMMANDBUFFERBINDPROGRAMPROC>("nvnCommandBufferBindProgram")(&r.cb, &gprog, 3);
+    prog->stage[0] = nullptr;         // the game rewrites the program (SetShaders) after the bind was recorded: issue 0073
+    ++prog->serial;
     CHECK_EQ(prog->refs.load(), 2);   // the list holds it too
     unbind_guest(&gprog);             // the game finalizes the program: the list keeps it alive
     CHECK_EQ(prog->refs.load(), 1);
@@ -328,10 +332,12 @@ NXTEST(program_and_pool_objects_are_held) {
     CHECK(list->held[1].get() == static_cast<Obj*>(tp));
     CHECK(list->held[2].get() == static_cast<Obj*>(sp));
     RecordReader rd(*list);
-    if (expect_op(rd, Op::BindProgram, 8 + 16)) {
+    if (expect_op(rd, Op::BindProgram, 8 + sizeof(P_BindProgram))) {
         const P_BindProgram& p = rd.payload<P_BindProgram>();
         CHECK(p.program == prog);
         CHECK_EQ(p.stages, 3u);
+        CHECK(p.stage[0] == fake_vs);                       // the recorded shaders, not the rewritten program's
+        CHECK(bind_program_stage(p, 0) == fake_vs);         // what the replay sets
     }
     if (expect_op(rd, Op::SetTexturePool, 8 + 8)) CHECK(rd.payload<P_Pool>().pool == tp);
     if (expect_op(rd, Op::SetSamplerPool, 8 + 8)) CHECK(rd.payload<P_Pool>().pool == sp);

@@ -358,11 +358,11 @@ uint32_t g_dirty = kAllDirty;
 // those sets only while both are still the same.
 const ProgLayout* g_sets_pl = nullptr;
 VkCommandBuffer g_sets_cb = VK_NULL_HANDLE;
-// [nvn] ubo_only_rebind (default FALSE since HANDOVER 71: it fired on 129 draws a frame at no measured gain). A draw whose
+// [nvn] ubo_only_rebind (default TRUE since issues 0049/0063, with push_uniforms: -0.15 us/draw measured). A draw whose
 // only binding change since the last draw is a uniform buffer pushes set 0 again and
 // keeps the texture and storage sets it has bound, instead of resolving every texture and building every set again.
 bool ubo_only_rebind_on() {
-    static const bool on = nxrt::config_get_bool("nvn", "ubo_only_rebind", false);
+    static const bool on = nxrt::config_get_bool("nvn", "ubo_only_rebind", true);
     return on;
 }
 // [nvn] lean_draws (default true): cheaper forms of work every draw repeats, with the same Vulkan state as a result: the held-result
@@ -7621,7 +7621,7 @@ void do_write_memory(uint64_t gpu_addr, const void* data, uint32_t size) {
 // ---- the interpreter ----------------------------------------------------------------------------------------------------------
 void apply_bind_program(const P_BindProgram& p) {
     for (int st = 0; st < 6; ++st)
-        if (p.stages & (1u << st)) S.stage[st] = p.program ? p.program->stage[st] : nullptr;
+        if (p.stages & (1u << st)) S.stage[st] = bind_program_stage(p, st);
     if (g_trace && (p.stages & (1u << kCompute))) {
         g_cs_missing = (p.program && !p.program->stage[kCompute]) ? std::string(p.program->missing) : std::string();
         if (!g_cs_missing.empty()) TRACE("bind program: compute block(s) %s not in the shader cache", g_cs_missing.c_str());
@@ -7668,7 +7668,7 @@ bool bind_is_same(const RecordReader& r) {
         case Op::BindProgram: {
             const auto& p = r.payload<P_BindProgram>();
             for (int st = 0; st < 6; ++st)
-                if ((p.stages & (1u << st)) && S.stage[st] != (p.program ? p.program->stage[st] : nullptr)) return false;
+                if ((p.stages & (1u << st)) && S.stage[st] != bind_program_stage(p, st)) return false;
             return true;
         }
         case Op::BindBuffers: {
@@ -7844,7 +7844,7 @@ void run_list(const CmdList& list, int depth) {
                 if (check_same) ++g_rs.binds;
                 for (int st = 0; st < 6; ++st) {
                     if (p.stages & (1u << st)) {
-                        const ShaderInfo* ns = p.program ? p.program->stage[st] : nullptr;
+                        const ShaderInfo* ns = bind_program_stage(p, st);
                         if (S.stage[st] != ns) { same = false; S.stage[st] = ns; }
                     }
                 }

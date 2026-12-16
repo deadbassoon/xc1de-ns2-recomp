@@ -302,7 +302,7 @@ nvn	present_interval_hz			Default: the title's (`game::Info::present_interval_hz
 nvn	prewarm			`false` turns the pipeline prewarm (recording and building ahead) off. The pipeline cache file is still used.
 nvn	prewarm_boot			Prewarmed pipeline keys are built at start. `false`: a key waits until the game sets one of its shaders.
 nvn	prewarm_threads			Default: `max(1, min(4, cpus / 6))`. Worker threads that build recorded pipelines.
-nvn	push_uniforms			Uniform buffers are pushed (vkCmdPushDescriptorSetKHR) instead of written into descriptor sets (measured neutral, HANDOVER 71). Read once.
+nvn	push_uniforms			Uniform buffers are pushed (vkCmdPushDescriptorSetKHR) instead of written into descriptor sets Default on since 0063 (measured -0.15 us/draw alloc+update). Read once.
 nvn	quad_split			Debugging (HANDOVER 90): splits qualifying quads into N pieces; 0 only counts them.
 nvn	replay_stats			Every N frames, a line of replay statistics (0 = off).
 nvn	resolve_memo			A draw's binding resolution is memoised across its setup steps.
@@ -384,7 +384,7 @@ nvn	trace_ubo_bytes			Frame trace: leading bytes of each uniform block printed (
 nvn	trace_ubo_dir			Frame trace: a folder; whole uniform blocks are written there, one file per stage, slot and shader.
 nvn	trace_vb_dir			Frame trace: a folder; vertex and index data of traced draws are written there.
 nvn	trace_vb_fs			`[nvn] trace_vb_dir`: only draws with this fragment shader hash.
-nvn	ubo_only_rebind			A draw whose only binding change is a uniform buffer pushes set 0 again and keeps the other sets.
+nvn	ubo_only_rebind			A draw whose only binding change is a uniform buffer pushes set 0 again and keeps the other sets. Default on since 0063 (measured -0.15 us/draw).
 nvn	ui_probe_from			`[fs] tag_textures`: the first frame logged.
 nvn	uint_tex_patch			Default-on runtime rewrite for issues #15/#39/#44/#54: fragment float samplers bound to unsigned integer colour textures (`R8_UINT` etc.) or the stencil plane of depth-stencil textures (`DEPTH32F_STENCIL8` / `DEPTH24_STENCIL8` in stencil mode) are rewritten to `usampler` with `OpBitcast` back to float and nearest filtering so `floatBitsToInt(...)` reads the exact bits legally on both NVIDIA and AMD without offline cache patching.
 nvn	unknown			Answer to an NVN name that is not in the table: `stub` hands out a logging stub (logged as UNKNOWN NVN PROC), `null` returns null.
@@ -560,3 +560,5 @@ xc1de	limiter_wait			Microseconds (`0` = off, try `1000`): the game's frame limi
 xc1de	main_probe			Debug (`[debug] enabled = 1`): every N frames, `xc1de.spin` lines with the main thread's frame split into job waits, limiter and the rest, and what it did between two render jobs (issue 0053).
 nvn	rec_hash			Debugging (issue 0076, mt-replay step A0): `N` > 0 hashes every vkCmd* call the replay records into each submission (and its prologue buffer) and logs `nvn.rechash: sub S frame F calls C full H shape H pro H` every N-th submission and at each script `@hash`; `full` canonicalises handles to first-seen indices, `shape` also leaves out buffer offsets. Every 10 s `vk calls/frame` with the top 10 functions. Read once when the device is created. 0 (default): nothing is installed, no cost; on, a few hundred ns per call.
 nvn	replay_backend			Debugging (issue 0078, mt-replay step A1): `inline` (default) records the replay's Vulkan commands at once; `loopback` encodes the draw path's commands (binds, dynamic state, passes, barriers, draws, clears) into fixed-layout records and plays them on the same thread at the next sync (any direct command, the end of the submission): the encoder and decoder of the threaded back end (A2) without threads. With `[nvn] rec_hash` on, loopback also hashes each record at the API and compares it with what was played, per submission (`nvn.rechash: loopback: N submissions compared, M mismatches, U unsynced direct calls` every 10 s). Read once.
+nvn	trace_program_rewrite			Debugging: `1` counts and logs (first 20) replayed program binds whose program was rewritten by nvnProgramSetShaders after the bind was recorded, and SetShaders calls on programs bound in recorded commands. Issue 0073.
+nvn	bind_snapshot			A bind keeps the program's shaders as of record time, as NVN hardware does; `0` reads the program's current shaders at replay (old behaviour, issue 0073).

@@ -53,4 +53,5 @@ re-makes the renderer afterwards. [read] (0064). Unproven: the queued job runs o
 - Device vtable `0xbcae08`: slot +0xc8 = `0x98ba00` (period, constant 1/60), +0xe0 = limiter `0x979680`, +0x108 = load meter `0x9790d0`. See framerate.md.
 - Job system: "wait until this job is done" `0x9b1ba0` (from `0x9c7ec0` through `0x9b4d80`, `0x9b4950`, the limiter's `0x9b31a0`); takes the job mutex, tests the job (`0x9b10e0`), runs
   jobs itself (`0x9b5ee0`), calls `nn::os::YieldThread` at lr `0x9b1cd4 / 0x9b1d48 / 0x9b1fac`. Job-system code range `0x9b1000..0x9b6200`. Main's long wait for the render job: caller `0x9b4ddc`. [read] (0053 / main_spin.cpp)
+- Frame order, the render job, the worker update passes (`0x9b4950`) and the job ids in G: [frame-jobs.md](frame-jobs.md). (0077)
 - Heap manager and allocators: memory-heaps.md. Allocator `malloc` = `main+0x76f0`, free `0x7760` -> `0x967170`; VAMM page alloc `0x969a40..0x96a400` (0032 6b).

@@ -25,6 +25,24 @@
 #include "nxrt/gauge.h"
 #include "nxrt/log.h"
 
+namespace nxrt::nvn::be {
+std::atomic<uint32_t> g_prog_rewrite_sets{0}, g_prog_rewrite_binds{0};
+
+const ShaderInfo* bind_program_stage(const P_BindProgram& p, int st) {
+    static const bool snap = config_get_bool("nvn", "bind_snapshot", true);
+    static const bool trace = config_get_bool("nvn", "trace_program_rewrite", false);
+    if (trace && p.program && p.program->serial != p.serial && p.program->stage[st] != p.stage[st]) {
+        const uint32_t n = ++g_prog_rewrite_binds;
+        if (n <= 20)
+            NXLOG_W("nvn", "program rewrite: bind #%u recorded at serial %u replayed at serial %u, stage %d: recorded %s, now %s (%s)", n, p.serial,
+                    p.program->serial, st, p.stage[st] ? p.stage[st]->hash.c_str() : "-", p.program->stage[st] ? p.program->stage[st]->hash.c_str() : "-",
+                    snap ? "snapshot used" : "live used");
+    }
+    return snap ? p.stage[st] : (p.program ? p.program->stage[st] : nullptr);
+}
+
+}  // namespace nxrt::nvn::be
+
 namespace nxrt::nvn {
 using namespace be;
 namespace {
@@ -143,6 +161,13 @@ void nvnProgramSetDebugLabel(NVNprogram* program, const char* label) {
 NVNboolean nvnProgramSetShaders(NVNprogram* program, int count, const NVNshaderData* shaders) {
     Program* p = host_of<Program>(program);
     if (!p) return 0;
+    if (p->gpl_bound.load(std::memory_order_relaxed)) {
+        static const bool trace = config_get_bool("nvn", "trace_program_rewrite", false);
+        if (trace) {
+            const uint32_t n = ++g_prog_rewrite_sets;
+            if (n <= 20 || (n & 1023) == 0) NXLOG_W("nvn", "program rewrite: SetShaders #%u on a program bound in recorded commands (serial %u)", n, p->serial);
+        }
+    }
     for (int s = 0; s < 6; ++s) {
         p->stage[s] = nullptr;
         p->code_hash[s] = 0;
