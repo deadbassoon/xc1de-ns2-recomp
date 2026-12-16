@@ -42,6 +42,35 @@ foreach ($t in $targets) {
 }
 Write-Host "install: xc1de_rt.dll -> $($targets -join ', ')"
 
+# Set up lifts and links from the install's source copy (app\xc1de\...), laid out by make-package.ps1 and otherwise never
+# refreshed (issue 0072): a new hook site never reached a re-lift. Sync what Set up hashes: the site tables (only when their
+# entry lines differ, so a comment edit does not force a re-lift of the module) and the exe stub sources (when bytes differ).
+$relift = $false
+$synced = New-Object System.Collections.Generic.List[string]
+function Get-EntryLines([string]$path) {
+    if (-not (Test-Path -LiteralPath $path)) { return @() }
+    @(Get-Content -LiteralPath $path | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
+}
+$appX = Join-Path $Install 'app\xc1de'
+if (Test-Path -LiteralPath $appX) {
+    foreach ($f in Get-ChildItem -LiteralPath (Join-Path $script:RepoRoot 'xc1de\sites') -Filter 'sites-*.txt') {
+        $dst = Join-Path $appX ('sites\' + $f.Name)
+        if ((Test-Path -LiteralPath $dst) -and ((Get-EntryLines $f.FullName) -join "`n") -eq ((Get-EntryLines $dst) -join "`n")) { continue }
+        New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
+        Copy-Item -LiteralPath $f.FullName -Destination $dst -Force
+        $synced.Add("sites\$($f.Name)")
+    }
+    foreach ($n in 'xc1de_stub.cpp', 'xc1de_modules.h') {
+        $src = Join-Path $script:RepoRoot "xc1de\src\$n"; $dst = Join-Path $appX "src\$n"
+        if (-not (Test-Path -LiteralPath $src)) { continue }
+        if ((Test-Path -LiteralPath $dst) -and (Get-FileHash $src).Hash -eq (Get-FileHash $dst).Hash) { continue }
+        New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
+        Copy-Item -LiteralPath $src -Destination $dst -Force
+        $synced.Add("src\$n")
+    }
+}
+if ($synced.Count) { Write-Host "install: synced lift/link inputs -> app\xc1de: $($synced -join ', ')" }
+
 if (-not $SkipManifest) {
     $py = Join-Path $Install 'app\tools\python\python.exe'
     $engine = Join-Path $Install 'app\engine\xc1de_setup.py'
@@ -50,6 +79,8 @@ if (-not $SkipManifest) {
     $out = & $py -I $engine --check-manifest --repo $fwdApp --install $fwdInstall --cpu 'x86_64+cx16+fma' --package 2>&1
     $out | Select-Object -Last 5 | ForEach-Object { Write-Host "  manifest: $_" }
     if (-not ($out -match '"?ok"?\s*:\s*true')) { throw 'install: the manifest check did not report ok: true (see above)' }
+    $relift = [bool]((($out | Out-String) -replace '\s+', ' ') -match 'stale_steps\W+[^\]]*lift')
+    if ($relift) { Write-Host 'install: RE-LIFT NEEDED: the hook tables or exe stub changed; run Set up in the launcher (stale_steps above).' }
 }
 
 # keys of the install's nxrt.ini the runtime no longer has (removed or renamed): warn only, the file is the user's
@@ -66,7 +97,9 @@ $lines = @(
     "dirty=$($info['dirty'])",
     "build=$Build",
     "built=$($info['built'])",
-    "installed=$stamp"
+    "installed=$stamp",
+    "synced=$($synced -join ',')",
+    "relift_needed=$relift"
 )
 $lines | Set-Content -LiteralPath (Join-Path $Install 'INSTALLED.txt') -Encoding ascii
 $hist = Join-Path $Install 'work\installs.log'
