@@ -2,11 +2,11 @@
 id: 0087
 title: Shadows alias heavily and vanish while walking (Colony 9, Armu)
 type: bug
-status: new
+status: in-progress
 severity: S2
 area: gfx
 found_in: dev@480e7f8
-branch:
+branch: feature/shadow-alias
 plan:
 reports: []
 soak:
@@ -59,3 +59,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-16 11:11: new
+- 2026-12-16 14:28: status new -> in-progress; branch  -> feature/shadow-alias
