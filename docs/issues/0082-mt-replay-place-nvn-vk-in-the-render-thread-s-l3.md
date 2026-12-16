@@ -2,7 +2,7 @@
 id: 0082
 title: MT replay: place nvn-vk in the render thread's L3 domain (cross-CCD record traffic)
 type: feature
-status: in-progress
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@75edcb6
@@ -58,21 +58,50 @@ render thread's core (minus the console cores' physical cores when there is room
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+`nvn-vk` was an unplaced host thread; Windows put it on any core, in the test machine's case often the other CCD than `nvn-render`, so the
+~1 MB/frame record ring crossed the Infinity Fabric. `host_place.cpp`'s placer only handled `nvn-render` and returned once that was placed.
 
 ## Fix
+`[sched] vk_place = auto | off | <hex mask>` (default auto; effective only with `[nvn] replay_backend = thread`). `host_place.cpp` placer
+now also waits (up to 30 min, nvn-vk starts at the first thread-mode submission) for `nvn-vk` and calls `place_vk()`: `pick_vk_place()`
+(`host_place_pick.h`, pure, unit-tested) = affinity the render thread's L3 domain (its current ideal processor, after `render_place`
+ran) within the process affinity, not the render thread's own physical core, not an efficiency core; a core no console core uses when
+there is one, else the processors of console cores' cores that console cores do not use (SMT siblings). Ideal processor = lowest of those. Logged
+(`sched: vk_place = ...`). Key doc: `config/key-docs.tsv`, `keys.tsv`. `render_place` modes and the default `replay_backend` unchanged.
 
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+Unit: `vk_place_follows_the_render_thread_domain` in `third_party/fefw-recomp/runtime/tests/test_kernel_render_place.cpp` (7900X3D layout: render on
+core 0 -> affinity 0xffc / ideal 3; render on CCD 1 -> inside 0xfff000 and off its own core; single core shares; nothing allowed -> 0). Before: the
+function did not exist (nothing placed nvn-vk; the A/B below, run C, is the "before" measurement). After: `tools\ci\unit-tests.ps1`: 170/170 pass.
+Run (A B A B + C; `-Save film-0027 -Script perf_rotate.tt -Seconds 230 -DebugMode`, reference ini, settings off default
+`xc1de.fps=120` (-Set), `nvn.replay_stats=600`, `sched.place_log=1`, plus `nvn.replay_backend=thread` on B and C and `sched.vk_place=off` on C; no compiler
+running at each start (clangd only); place checked: `ma0101` load at ~101 s, PERF_END reached; OBS may be attached: CPU side only), us/draw = front
+replay ms/frame / draws/frame over the rstats windows inside PERF_MEASURE..PERF_END (4 windows each):
+| run | variant | front ms/frame | us/draw | back end busy |
+|---|---|---|---|---|
+| `...072518` | A inline | 3.915 | 2.140 | |
+| `...072837` | B thread, vk_place=auto | 2.878 | 1.576 | 1.24 ms |
+| `...073200` | A inline | 3.869 | 2.225 | |
+| `...073524` | B thread, vk_place=auto | 2.912 | 1.598 | 1.23 ms |
+| `...073846` | C thread, vk_place=off | 3.840 | 2.092 | 2.26 ms |
+A mean 2.18, B mean 1.59: **-0.59 us/draw, -1.0 ms front** (0081 had -0.08 unplaced; C here -0.09 vs A, i.e. no gain unplaced). Log of B: `sched: vk_place = auto:
+nvn-vk (tid ..) ideal processor 14 -> 3, affinity ffc; render thread on processor 0 (L3 domain fff ...)`. All runs PASS, 0 errors.
+Machine: the same 7900X3D-like. Runs under `F:\Games\XB\work\sandbox\vk-place\runs\2026121` (run folders `20261216-HHMMSS` as in the table).
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+None new: `[sched] vk_place` is a user-facing setting (documented in key-docs); `sched.place_log` existing key used.
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Set `[nvn] replay_backend = thread` (default is inline) and `[sched] place_log = 1`, play 1-2 minutes: nxrt.log has `sched: vk_place = auto: nvn-vk ... affinity ...` in the render thread\'s L3 domain.
+2. Compare front time (`replay_stats=600`, `backend thread:` line) against `sched.vk_place=off`: about 1 ms/frame lower with auto in the combat scene on a dual-CCD CPU.
 
 ## History
 - 2026-12-16 06:24: new
 - 2026-12-16 07:10: triaged (main session): S3 fps, next: fix (xc1de-feature); pointers added
 - 2026-12-16 06:59: status triaged -> in-progress; branch  -> feature/vk-place
+- 2026-12-16 07:45: fix-ready (xc1de-feature): vk_place implemented, unit test, A B A B + C runs in Regression check
+- 2026-12-16 07:43: status in-progress -> fix-ready
