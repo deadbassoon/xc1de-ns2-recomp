@@ -57,9 +57,52 @@ group of sites so a regression bisects.
 ## Evidence
 
 ## Root cause
-<!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+Not a defect: step A1 of the MT replay plan (the recorder that A2's back-end thread will play).
 
 ## Fix
+**`Rec`** (`RT/src/gfx/nvn/nvn_rec.{h,cpp}`), a member of `Frame` (`nvn_gpu_internal.h`), which no longer has a `cb` field:
+- `Frame::rec` holds the command buffer; `Frame::cmd()` = `rec.sync()` + the buffer: **every direct site** (everything not converted,
+  in every file) now gets the buffer through `cmd()`, so "sync() at every site that touches F->cb" is enforced by the compiler, not by a
+  list. Identity uses (caches keyed by buffer: `g_bound_*_cb`, `g_sets_cb`, `g_pushed0.cb`, fb memo key, `g_bound_dyn`) read
+  `rec.handle()` (no sync). `rec.reset(cb, loopback)` at submission begin and on the abort path (drops pending records); `retarget` in
+  `split_flush` (after its `cmd()` synced); `f.rec.sync()` right after `record(f)` (before the tail timestamps and `rechash::sub_end`).
+- Inline (default): each method is `if (!loop_) vkCmdX(cb_, ...)` in the header: same calls, same order.
+- Loopback: records = 16-byte header (player function pointer + size in words) + payload, in 64 KiB chunks that never move until
+  played (an oversized record gets its own chunk), so pointer arguments are copied behind the fixed part and referenced absolutely.
+  Value-only records come from one template (`cmd<&vkCmdX>(args)`: a `std::tuple` of the PFN's parameter types, played through the
+  volk pointer read at play time); 19 hand-written encoders for pointer arguments (blend constants, depth bias 2 + its representation
+  pNext, viewports, scissors, vertex/xfb buffers (5 kinds), descriptor sets, push descriptors (image/buffer/texel infos by type),
+  template push, push constants, BeginRendering, PipelineBarrier2, ClearAttachments, ClearColor/DepthStencilImage, debug label,
+  UpdateBuffer, CopyBuffer). An unknown pNext chain falls back to `sync()` + the direct call.
+- Barrier helpers `image_barrier` / `memory_barrier` / `transfer_pre/post_barrier` (`nvn_gpu.cpp`) gain `Rec&` overloads (one builder,
+  two emitters).
+- Key `[nvn] replay_backend = inline | loopback` (debug key; `config/keys.tsv`, `kDebugKeys`). `thread` is A2.
+- `nvn_rec_hash` (A0's probe) gains the loopback check: Rec hashes each record at its API by calling the same `vkCmdX` on a sentinel
+  buffer (`front_cb()`: the shim hashes into "front" and does not call the driver); while Rec plays, the shims also hash into "played";
+  `sub_end` compares them per submission; a call into the submission's buffer that Rec did not play while records were pending is
+  counted as an unsynced direct call (a site that missed `cmd()`), with its function name in the log. New shim:
+  `vkCmdSetCheckpointNV` (the pass checkpoints now go through Rec).
+
+**Converted (commits per group, each builds):** 1 passes: `flush_write_mem_barrier`, `xfb_end_in_pass`, `end_pass`, `ensure_pass`
+(barrier, checkpoints, BeginRendering); 2 dynamic state: `set_viewports_and_scissors` (incl. the pillarbox ClearAttachments),
+`set_dynamic_state`, `earlyz_depth_state`, `earlyz_stencil_state`, `earlyz_prepass_begin/end`, `earlyz_mask_rebuild`; 3 binds:
+`bind_index_buffer_cached`, `push_set0` (incl. the template push), `bind_sets`, `begin_draw` (pipeline, xfb bind/begin, push
+constants, vertex buffers, lazy occlusion query); 4 draws: `do_draw_arrays`, `do_draw_elements`, `draw_indirect_cpu`,
+`do_draw_indirect`, `do_draw_xfb`, `quad_split_draw`, `snapshot_instances`, `draw_occ_begin/end`; 5 `do_clear_color`,
+`do_clear_depth_stencil` (the ClearAttachments path), `do_clear_texture`, `cw_end_query`, `occ_end_query`, run_list's debug labels,
+occlusion/counter query begin/reset, game barriers (`PipelineBarrier2`, `memory_barrier`).
+
+**Direct sites left (each syncs through `cmd()`; A2 counts them per frame, A3 converts the hot ones).** `nvn_replay.cpp`:
+`film_probe_flush`, `flush_rt_cpu_readback`, `feedback_prepare`, `vol3d_prepare`, `flush_compute_out`, `compute_out_guard`,
+`sh_barrier_once`, `shadow_of`, `shadows_after_dispatch`, `temporal_for_draw`, `scene_upscale_for_draw`,
+`try_bypass_upscaled_output_compute`, `do_dispatch`, `flush_pending_reports`, `report_from_query`, masked clears (`g_mask.record*`
+in `do_clear_color/depth_stencil`), `do_copy_buffer_texture`, `do_copy_texture_texture`, `do_downsample`, `do_write_memory`, run_list's
+fills/copies/semaphore ops, `replay_begin_submit` (draw_occ frame begin), `replay_end_submit` (out_end_submit, mirror_capture_end,
+open query/labels); `nvn_gpu.cpp`: `gpass_stamp`, `split_flush`; `nvn_gpu_pool.cpp`: `mirror_capture_begin` (cap_put),
+`mirror_begin_submit`; `nvn_gpu_texture.cpp`: `move_layout` (every `tex_transition`, also those ensure_pass and prepare_textures
+make), `copy_regions_to_image`, `sparse_update`, `fill_zero`, `swap_image`, `gpu_pitch_copy`, `gpu_untile_impl`, `snapshot_record*`,
+`dump_texture`, `download_texture`; `api_dlss_replay.cpp`: `to_general`, `blit_out`, `dump_worker`, `dlss_replay` (NGX evaluate);
+`nvn_hudless.cpp`: `hudless_capture`, `hudless_view`; `nvn_framegen.cpp`: `fg_note_eval`; `nvn_present.cpp` (own Frame, inline).
 
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,

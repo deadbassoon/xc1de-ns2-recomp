@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Rec (src/gfx/nvn/nvn_rec.h; issue 0078, mt-replay A1): inline forwards at once; loopback encodes and plays at sync. One check per record
+// type: the source memory is poisoned after the call, and the hash of what was played must equal the hash taken at the API (nvn_rec_hash's
+// loopback front/played targets), i.e. every pointer argument was copied, not referenced. No device: the volk pointers are counting stubs.
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+#include "nvn_rec.h"
+#include "nvn_rec_hash.h"
+#include "nxrt/config.h"
+#include "test_framework.h"
+
+NXTEST_GROUP(gfx_nvn_rec)
+
+using namespace nxrt::nvn;
+
+namespace {
+uint64_t g_calls = 0;
+template <class F> struct StubOf;
+template <class... A> struct StubOf<void (VKAPI_PTR*)(A...)> {
+    static void VKAPI_CALL f(A...) { ++g_calls; }
+};
+#define STUB(N) N = &StubOf<PFN_##N>::f
+void install_stubs() {
+    STUB(vkCmdDraw); STUB(vkCmdDrawIndexed); STUB(vkCmdDrawIndirect); STUB(vkCmdDrawIndexedIndirect); STUB(vkCmdDrawIndirectCount);
+    STUB(vkCmdDrawIndexedIndirectCount); STUB(vkCmdDrawIndirectByteCountEXT); STUB(vkCmdDispatch); STUB(vkCmdDispatchIndirect);
+    STUB(vkCmdBindPipeline); STUB(vkCmdBindIndexBuffer); STUB(vkCmdSetCullMode); STUB(vkCmdSetFrontFace); STUB(vkCmdSetRasterizerDiscardEnable);
+    STUB(vkCmdSetLineWidth); STUB(vkCmdSetPrimitiveTopology); STUB(vkCmdSetPrimitiveRestartEnable); STUB(vkCmdSetDepthTestEnable);
+    STUB(vkCmdSetDepthWriteEnable); STUB(vkCmdSetDepthCompareOp); STUB(vkCmdSetDepthBoundsTestEnable); STUB(vkCmdSetDepthBounds);
+    STUB(vkCmdSetStencilTestEnable); STUB(vkCmdSetStencilOp); STUB(vkCmdSetStencilReference); STUB(vkCmdSetStencilCompareMask);
+    STUB(vkCmdSetStencilWriteMask); STUB(vkCmdSetDepthBiasEnable); STUB(vkCmdSetDepthBias); STUB(vkCmdEndRendering); STUB(vkCmdResetQueryPool);
+    STUB(vkCmdBeginQuery); STUB(vkCmdEndQuery); STUB(vkCmdBeginQueryIndexedEXT); STUB(vkCmdEndQueryIndexedEXT); STUB(vkCmdEndDebugUtilsLabelEXT);
+    STUB(vkCmdSetCheckpointNV); STUB(vkCmdFillBuffer); STUB(vkCmdSetBlendConstants); STUB(vkCmdSetDepthBias2EXT); STUB(vkCmdSetViewportWithCount);
+    STUB(vkCmdSetScissorWithCount); STUB(vkCmdBindVertexBuffers); STUB(vkCmdBindVertexBuffers2); STUB(vkCmdBindTransformFeedbackBuffersEXT);
+    STUB(vkCmdBeginTransformFeedbackEXT); STUB(vkCmdEndTransformFeedbackEXT); STUB(vkCmdBindDescriptorSets); STUB(vkCmdPushDescriptorSetKHR);
+    STUB(vkCmdPushDescriptorSetWithTemplateKHR); STUB(vkCmdPushConstants); STUB(vkCmdBeginRendering); STUB(vkCmdPipelineBarrier2);
+    STUB(vkCmdClearAttachments); STUB(vkCmdClearColorImage); STUB(vkCmdClearDepthStencilImage); STUB(vkCmdBeginDebugUtilsLabelEXT);
+    STUB(vkCmdUpdateBuffer); STUB(vkCmdCopyBuffer);
+}
+
+const VkCommandBuffer kCb = reinterpret_cast<VkCommandBuffer>(static_cast<uintptr_t>(0xC0FFEE00));
+template <class T> T h(uint64_t v) { return reinterpret_cast<T>(static_cast<uintptr_t>(v)); }
+template <class T> void poison(T& x) { std::memset(static_cast<void*>(&x), 0xA5, sizeof x); }
+
+// Stubs, then the rec_hash shims over them (the shims forward to the stubs), once per process.
+void setup() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    install_stubs();
+    nxrt::config_set("debug", "enabled", "1");
+    nxrt::config_set("nvn", "rec_hash", "1000000");
+    rechash::install();
+}
+
+// One record through loopback: `call` records it and poisons its sources; the played hash must equal the front hash and both count 1 call.
+template <class Fn> void check_one(const char* what, Fn call) {
+    setup();
+    REQUIRE(rechash::on());
+    rechash::sub_begin(kCb, 1);
+    Rec r;
+    r.reset(kCb, true);
+    const uint64_t before = g_calls;
+    call(r);
+    CHECK_MSG(g_calls == before, what);   // nothing reached the "driver" before sync
+    r.sync();
+    CHECK_MSG(g_calls == before + 1, what);
+    const rechash::LoopCheck c = rechash::loop_check();
+    CHECK_MSG(c.front_calls == 1 && c.played_calls == 1, what);
+    CHECK_MSG(c.front == c.played, what);
+}
+}  // namespace
+
+NXTEST(inline_forwards_at_once) {
+    install_stubs();
+    Rec r;
+    r.reset(kCb, false);
+    const uint64_t before = g_calls;
+    r.draw(3, 1, 0, 0);
+    CHECK_EQ(g_calls, before + 1);
+    r.sync();
+    CHECK_EQ(g_calls, before + 1);
+    CHECK_EQ(r.records_played(), 0u);
+}
+
+NXTEST(loopback_plays_at_sync_in_order) {
+    install_stubs();
+    Rec r;
+    r.reset(kCb, true);
+    const uint64_t before = g_calls;
+    r.bind_pipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, h<VkPipeline>(0x10));
+    r.draw(3, 1, 0, 0);
+    CHECK_EQ(g_calls, before);
+    r.sync();
+    CHECK_EQ(g_calls, before + 2);
+    CHECK_EQ(r.records_played(), 2u);
+    r.draw(3, 1, 0, 0);
+    r.reset(kCb, true);   // the abort path drops what is pending
+    r.sync();
+    CHECK_EQ(g_calls, before + 2);
+}
+
+NXTEST(value_records_hash_equal_after_play) {
+    check_one("draw", [](Rec& r) { r.draw(3, 2, 1, 7); });
+    check_one("draw_indexed", [](Rec& r) { r.draw_indexed(6, 1, 2, -4, 9); });
+    check_one("draw_indirect_count", [](Rec& r) { r.draw_indexed_indirect_count(h<VkBuffer>(1), 16, h<VkBuffer>(2), 32, 8, 20); });
+    check_one("byte_count", [](Rec& r) { r.draw_indirect_byte_count(1, 0, h<VkBuffer>(3), 48, 0, 12); });
+    check_one("bind_pipeline", [](Rec& r) { r.bind_pipeline(VK_PIPELINE_BIND_POINT_COMPUTE, h<VkPipeline>(0x77)); });
+    check_one("index", [](Rec& r) { r.bind_index_buffer(h<VkBuffer>(4), 256, VK_INDEX_TYPE_UINT16); });
+    check_one("stencil_op", [](Rec& r) { r.set_stencil_op(VK_STENCIL_FACE_FRONT_BIT, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_INVERT, VK_STENCIL_OP_ZERO, VK_COMPARE_OP_EQUAL); });
+    check_one("depth_bias", [](Rec& r) { r.set_depth_bias(1.5f, 0.25f, -2.0f); });
+    check_one("depth_bounds", [](Rec& r) { r.set_depth_bounds(0.1f, 0.9f); });
+    check_one("end_rendering", [](Rec& r) { r.end_rendering(); });
+    check_one("query", [](Rec& r) { r.begin_query_indexed(h<VkQueryPool>(5), 3, 0, 0); });
+    check_one("checkpoint", [](Rec& r) { static const char m[] = "pass"; r.set_checkpoint(m); });
+}
+
+NXTEST(pointer_records_copy_their_data) {
+    check_one("blend", [](Rec& r) { float c[4] = {0.1f, 0.2f, 0.3f, 0.4f}; r.set_blend_constants(c); poison(c); });
+    check_one("bias2", [](Rec& r) {
+        VkDepthBiasRepresentationInfoEXT rep = {VK_STRUCTURE_TYPE_DEPTH_BIAS_REPRESENTATION_INFO_EXT};
+        rep.depthBiasRepresentation = VK_DEPTH_BIAS_REPRESENTATION_LEAST_REPRESENTABLE_VALUE_FORCE_UNORM_EXT;
+        VkDepthBiasInfoEXT i = {VK_STRUCTURE_TYPE_DEPTH_BIAS_INFO_EXT};
+        i.pNext = &rep;
+        i.depthBiasConstantFactor = 2.0f;
+        i.depthBiasSlopeFactor = 1.0f;
+        r.set_depth_bias2(&i);
+        poison(i);
+        poison(rep);
+    });
+    check_one("viewports", [](Rec& r) {
+        VkViewport v[2] = {{0, 0, 1280, 720, 0, 1}, {10, 20, 30, 40, 0.5f, 1}};
+        r.set_viewport_with_count(2, v);
+        poison(v);
+    });
+    check_one("scissors", [](Rec& r) { VkRect2D s[1] = {{{1, 2}, {3, 4}}}; r.set_scissor_with_count(1, s); poison(s); });
+    check_one("vb2", [](Rec& r) {
+        VkBuffer b[2] = {h<VkBuffer>(10), h<VkBuffer>(11)};
+        VkDeviceSize o[2] = {0, 64}, sz[2] = {128, 256}, st[2] = {16, 32};
+        r.bind_vertex_buffers2(1, 2, b, o, sz, st);
+        poison(b); poison(o); poison(sz); poison(st);
+    });
+    check_one("vb", [](Rec& r) { VkBuffer b = h<VkBuffer>(12); VkDeviceSize o = 8; r.bind_vertex_buffers(3, 1, &b, &o); poison(b); poison(o); });
+    check_one("xfb_bind", [](Rec& r) {
+        VkBuffer b = h<VkBuffer>(13); VkDeviceSize o = 0, s = 4096;
+        r.bind_transform_feedback_buffers(0, 1, &b, &o, &s); poison(b); poison(o); poison(s);
+    });
+    check_one("xfb_begin_null", [](Rec& r) { r.begin_transform_feedback(0, 0, nullptr, nullptr); });
+    check_one("xfb_end", [](Rec& r) { VkBuffer b = h<VkBuffer>(14); VkDeviceSize o = 32; r.end_transform_feedback(0, 1, &b, &o); poison(b); poison(o); });
+    check_one("sets", [](Rec& r) {
+        VkDescriptorSet s[3] = {h<VkDescriptorSet>(20), h<VkDescriptorSet>(21), h<VkDescriptorSet>(20)};
+        uint32_t d[2] = {256, 512};
+        r.bind_descriptor_sets(VK_PIPELINE_BIND_POINT_GRAPHICS, h<VkPipelineLayout>(30), 1, 3, s, 2, d);
+        poison(s); poison(d);
+    });
+    check_one("push_set", [](Rec& r) {
+        VkDescriptorBufferInfo bi[2] = {{h<VkBuffer>(40), 0, 64}, {h<VkBuffer>(41), 128, 64}};
+        VkDescriptorImageInfo ii = {h<VkSampler>(42), h<VkImageView>(43), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet w[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
+        w[0].dstBinding = 0; w[0].descriptorCount = 2; w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; w[0].pBufferInfo = bi;
+        w[1].dstBinding = 1; w[1].descriptorCount = 1; w[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w[1].pImageInfo = &ii;
+        r.push_descriptor_set(VK_PIPELINE_BIND_POINT_GRAPHICS, h<VkPipelineLayout>(31), 0, 2, w);
+        poison(bi); poison(ii); poison(w);
+    });
+    check_one("template", [](Rec& r) {
+        VkDescriptorBufferInfo bi[3] = {{h<VkBuffer>(50), 0, 16}, {h<VkBuffer>(51), 16, 32}, {h<VkBuffer>(50), 64, 16}};
+        r.push_descriptor_set_with_template(h<VkDescriptorUpdateTemplate>(52), h<VkPipelineLayout>(53), 0, bi, 3);
+        poison(bi);
+    });
+    check_one("push_constants", [](Rec& r) { uint8_t d[20]; for (int i = 0; i < 20; ++i) d[i] = static_cast<uint8_t>(i * 7); r.push_constants(h<VkPipelineLayout>(54), VK_SHADER_STAGE_VERTEX_BIT, 0, 20, d); poison(d); });
+    check_one("begin_rendering", [](Rec& r) {
+        VkRenderingAttachmentInfo c[2] = {{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}, {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}};
+        c[0].imageView = h<VkImageView>(60); c[0].imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL; c[0].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        c[0].clearValue.color.float32[0] = 0.5f;
+        c[1].imageView = h<VkImageView>(61); c[1].imageLayout = VK_IMAGE_LAYOUT_GENERAL; c[1].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        VkRenderingAttachmentInfo d = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        d.imageView = h<VkImageView>(62); d.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL; d.clearValue.depthStencil = {1.0f, 0};
+        VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO};
+        ri.renderArea = {{0, 0}, {1280, 720}}; ri.layerCount = 1; ri.colorAttachmentCount = 2; ri.pColorAttachments = c; ri.pDepthAttachment = &d;
+        ri.pStencilAttachment = &d;
+        r.begin_rendering(&ri);
+        poison(c); poison(d); poison(ri);
+    });
+    check_one("barrier2", [](Rec& r) {
+        VkMemoryBarrier2 m = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+        m.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT; m.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT;
+        VkImageMemoryBarrier2 i = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        i.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; i.newLayout = VK_IMAGE_LAYOUT_GENERAL; i.image = h<VkImage>(70); i.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        di.memoryBarrierCount = 1; di.pMemoryBarriers = &m; di.imageMemoryBarrierCount = 1; di.pImageMemoryBarriers = &i;
+        r.pipeline_barrier2(&di);
+        poison(m); poison(i); poison(di);
+    });
+    check_one("clear_attachments", [](Rec& r) {
+        VkClearAttachment a = {VK_IMAGE_ASPECT_COLOR_BIT, 1, {}};
+        a.clearValue.color.float32[2] = 0.75f;
+        VkClearRect rc[2] = {{{{0, 0}, {16, 16}}, 0, 1}, {{{32, 0}, {8, 8}}, 0, 1}};
+        r.clear_attachments(1, &a, 2, rc);
+        poison(a); poison(rc);
+    });
+    check_one("clear_color", [](Rec& r) {
+        VkClearColorValue v = {}; v.uint32[1] = 0x1234;
+        VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 2, 0, 1};
+        r.clear_color_image(h<VkImage>(71), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &rg);
+        poison(v); poison(rg);
+    });
+    check_one("clear_depth", [](Rec& r) {
+        VkClearDepthStencilValue v = {0.25f, 3};
+        VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1};
+        r.clear_depth_stencil_image(h<VkImage>(72), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &rg);
+        poison(v); poison(rg);
+    });
+    check_one("label", [](Rec& r) {
+        char name[16] = "gbuffer pass";
+        VkDebugUtilsLabelEXT l = {VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT};
+        l.pLabelName = name; l.color[1] = 1.0f;
+        r.begin_debug_label(&l);
+        poison(name); poison(l);
+    });
+    check_one("update_buffer", [](Rec& r) { uint64_t d[3] = {1, 2, 3}; r.update_buffer(h<VkBuffer>(80), 8, sizeof d, d); poison(d); });
+    check_one("copy_buffer", [](Rec& r) { VkBufferCopy c[2] = {{0, 16, 8}, {32, 64, 4}}; r.copy_buffer(h<VkBuffer>(81), h<VkBuffer>(82), 2, c); poison(c); });
+}
+
+NXTEST(many_records_span_chunks_and_a_large_one_gets_its_own) {
+    setup();
+    rechash::sub_begin(kCb, 2);
+    Rec r;
+    r.reset(kCb, true);
+    const uint64_t before = g_calls;
+    std::vector<uint8_t> big(65536);
+    for (size_t i = 0; i < big.size(); ++i) big[i] = static_cast<uint8_t>(i * 13);
+    for (uint32_t i = 0; i < 5000; ++i) r.draw(i, 1, 0, 0);
+    r.update_buffer(h<VkBuffer>(90), 0, big.size(), big.data());   // > one 64 KiB chunk with its header
+    std::fill(big.begin(), big.end(), uint8_t{0xA5});
+    for (uint32_t i = 0; i < 5000; ++i) r.draw_indexed(i, 1, 0, 0, 0);
+    r.sync();
+    CHECK_EQ(g_calls, before + 10001);
+    const rechash::LoopCheck c = rechash::loop_check();
+    CHECK_EQ(c.front_calls, 10001u);
+    CHECK_EQ(c.played_calls, 10001u);
+    CHECK(c.front == c.played);
+    rechash::sub_end(0);
+    CHECK_EQ(rechash::loop_check().mismatches, 0u);
+}
+
+NXTEST(a_direct_call_while_records_are_pending_is_counted) {
+    setup();
+    rechash::sub_begin(kCb, 3);
+    Rec r;
+    r.reset(kCb, true);
+    const uint64_t u0 = rechash::loop_check().unsynced;
+    r.draw(3, 1, 0, 0);
+    vkCmdDraw(kCb, 4, 1, 0, 0);       // a site that forgot its sync
+    CHECK_EQ(rechash::loop_check().unsynced, u0 + 1);
+    r.sync();
+    vkCmdDraw(kCb, 4, 1, 0, 0);       // after the sync: in order
+    CHECK_EQ(rechash::loop_check().unsynced, u0 + 1);
+}
