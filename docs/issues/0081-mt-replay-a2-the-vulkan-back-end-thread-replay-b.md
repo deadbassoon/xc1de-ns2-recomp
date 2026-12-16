@@ -188,3 +188,11 @@ quoted per run (besides the agent-run/launch.env ones every run has).
   0082 shows whether the cross-CCD hypothesis holds: the plan's G1-style decision; (c) the issue number 0082 was taken on this branch: renumber
   on merge if dev has an 0082.
 - 2026-12-16 06:39: status in-progress -> fix-ready
+- 2026-12-16 07:00: review (`/code-review medium`, main session): two findings, fixed in e298eb0. (1) A throw while a record played on
+  nvn-vk would reach std::terminate (detached thread, no catch); in loopback the submission's catch dropped it. Now the back end catches,
+  skips the rest, and the front's next wait throws once (end/drop log it); rec_hash's g_main_lock is released by RAII. (2) `drop()` played
+  the queued records of an aborted recording (they may name objects the unwind destroyed); now the abort path marks them discarded and the
+  back end skips what it has not played. Unit tests `gfx_nvn_rec` 11/11 x10 (new: `thread_drop_skips_unplayed_records`,
+  `thread_record_that_throws_is_reported_on_the_front`). Runs: perf_rotate thread + rec_hash `20261216-065236` PASS, **18022 / 0 / 0**,
+  0 errors; abort path thread + `nvn.test_throw_every=997` `20261216-065556`: 12 recordings threw and were dropped, the game
+  ran on, rec_hash 11915 / 0 / 0; verdict FAIL by design (injected errors).
