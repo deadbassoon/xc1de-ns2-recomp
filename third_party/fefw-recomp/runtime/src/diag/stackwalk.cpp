@@ -2,6 +2,8 @@
 // Pattern from smo-recomp runtime/core/hostrt.c crash_filter (RtlVirtualUnwind loop).
 #include "stackwalk.h"
 
+#include "nxrt/guarded.h"
+
 namespace nxrt::detail {
 
 namespace {
@@ -32,7 +34,8 @@ size_t capture_stack(const CONTEXT* ctx, uint64_t* frames, size_t max) {
             RUNTIME_FUNCTION* rf = RtlLookupFunctionEntry(c.Rip, &image_base, nullptr);
             if (!rf) {  // leaf function without unwind info: the return address is at [rsp]
                 if (!stack_readable(c.Rsp, sizeof(DWORD64))) break;
-                c.Rip = *reinterpret_cast<DWORD64*>(c.Rsp);
+                // not a plain load: a fault in the __try body itself is not caught (clang-cl without /EHa, issue 0070)
+                if (!nxrt::mem::guarded_copy(&c.Rip, reinterpret_cast<const void*>(c.Rsp), sizeof c.Rip)) break;
                 c.Rsp += 8;
                 if (n > 1) break;   // only the first frame may be a leaf; anything else means we lost the chain
                 continue;

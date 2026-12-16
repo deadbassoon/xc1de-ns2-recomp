@@ -16,6 +16,7 @@
 #include "nxrt/config.h"
 #include "nxrt/input_source.h"
 #include "nxrt/log.h"
+#include "nxrt/guarded.h"
 #include "nxrt/memory.h"
 #include "nxrt/write_watch.h"
 
@@ -141,7 +142,7 @@ bool safe_read(uint64_t addr, uint32_t width, uint64_t& out) {
         }
     }
     uint64_t tmp = 0;
-    std::memcpy(&tmp, reinterpret_cast<const void*>(addr), width);
+    if (!nxrt::mem::guarded_copy(&tmp, reinterpret_cast<const void*>(addr), width)) return false;   // unmapped between the check and the read
     out = tmp & width_mask(width);
     return true;
 }

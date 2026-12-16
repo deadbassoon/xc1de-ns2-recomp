@@ -84,6 +84,7 @@ const bool g_hitch_registered = (nxrt::hitch_add_counter("texprep_staged_kb", []
 State& S() { return *g_state; }
 
 bool prepare_guarded(const Texture& t, const TexCaps& caps, PreparedTexture& out, bool& crashed) {
+    // the fault must stay inside the called function (a load written here would have no handler: clang-cl without /EHa, issue 0070)
     __try {
         return prepare_texture(t, caps, out);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -94,6 +95,7 @@ bool prepare_guarded(const Texture& t, const TexCaps& caps, PreparedTexture& out
 
 // Reads the storage under SEH: a page the game unmapped must not take the process down.
 bool hash_guarded(const Texture& t, uint64_t& h) {
+    // the fault must stay inside the called function (a load written here would have no handler: clang-cl without /EHa, issue 0070)
     __try {
         if (t.mem) {
             h = hash_bytes(t.mem, static_cast<size_t>(t.storage_size));

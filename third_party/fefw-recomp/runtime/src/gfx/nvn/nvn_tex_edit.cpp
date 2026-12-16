@@ -72,6 +72,7 @@ bool hooks_copy(gfx::TexEditHooks& h) {
 
 // The host's match on the game's storage, under SEH (a page the game unmapped must not take the process down).
 uint64_t match_guarded(const gfx::TexEditHooks& h, const gfx::TexEditReq& r) {
+    // the fault must stay inside the called function (a load written here would have no handler: clang-cl without /EHa, issue 0070)
     __try {
         return h.match(r, h.user);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -80,6 +81,7 @@ uint64_t match_guarded(const gfx::TexEditHooks& h, const gfx::TexEditReq& r) {
 }
 
 bool prepare_guarded(const Texture& t, const TexCaps& caps, PreparedTexture& out) {
+    // the fault must stay inside the called function (a load written here would have no handler: clang-cl without /EHa, issue 0070)
     __try {
         return prepare_texture(t, caps, out);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
