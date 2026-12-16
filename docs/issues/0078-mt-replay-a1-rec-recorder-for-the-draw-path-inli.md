@@ -141,6 +141,14 @@ golden compare), with both run results; or why it cannot be automated + its entr
 5. **Shots**: `end` of the inline run and of the loopback run 020649: both the commercial district, characters, HUD and lighting intact, no
    artefact (the turn does not end at the same camera angle, so no pixel compare).
 
+- 2026-12-16 04:10 (main session): guard 4 measured, A B A B on perf_rotate (`xc1de.fps=120,nvn.replay_stats=600`, film-0027, no
+  rec_hash, no compiler running at each start; OBS attached): replay us/draw (replay ms/frame / draws, the 4 rstats windows inside
+  PERF_MEASURE..PERF_END) base dev@224a9e5 `rec-inline/runs/20261216-033608` 2.049, A1 @67afabe `-034136` 2.097, base `-034822` 2.051,
+  A1 `-035830` 2.114. **A1 inline = +0.055 us/draw (+2.6 %, ~0.1 ms/frame), consistent in both pairs: over the +-0.05 bound, not noise.**
+  Next leg: find and remove the inline-mode overhead (candidates from Resume here: out-of-line template push, the pending check in
+  `cmd()`, the per-call mode branch; consider making the inline wrappers header-inline with the mode test hoisted per submission),
+  then the same A B A B pair (base DLL in `.claude/worktrees/rec-inline-base/build/rt`).
+
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 - `[nvn] replay_backend` (debug key, `kDebugKeys`, `config/keys.tsv`): stays a debug key until A2 adds `thread` (then promoted with it).
