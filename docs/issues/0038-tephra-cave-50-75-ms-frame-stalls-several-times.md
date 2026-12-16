@@ -214,3 +214,12 @@ long enough to see several stalls (at least 3 minutes measured). Tools: hitch li
   the user: is NVIDIA "Vulkan/OpenGL present method = Prefer layered on DXGI Swapchain" still set for xc1de_boot.exe (the soak
   had passed with it), and is GSM's OBS source still a WGC Window Capture (Fix part 1: Game Capture)? Soak not passed: reopened.
 - 2026-12-15 22:33: status verifying -> reopened
+- 2026-12-15 22:45 (main session): user switched GSM's OBS source to **Game Capture** (Fix part 1's other half): still unstable,
+  differently. `work\logs\play-1797403508.log` (~4 min): mean 112 fps, median 1% low 46, 24 of 25 windows with a frame over 40 ms,
+  328 frames over 2x the median (~13 per 10 s, worst 40-90 ms), but only 2 logged `acquire` stalls (49, 78 ms): most of the long
+  frames are under the per-frame hitch logger's threshold, so their cause is not logged. Render thread per frame: present 5.2 ms
+  (4.2 with WGC, ~2 in the sandbox). Game Capture (OBS's Vulkan hook copying inside our queue) trades the WGC compositor stalls for
+  frequent 20-50 ms frames. Not yet known: whether the NVIDIA present method is still "Prefer layered on DXGI Swapchain".
+  Untried runtime lever (not in the refuted list): a high-priority queue (VK_EXT_global_priority / NVIDIA queue priority) so the
+  OS GPU scheduler does not park our context behind DWM / OBS work; plus GPU timestamps to show when our queue-0 work actually
+  runs, and a HAGS on/off A/B.
