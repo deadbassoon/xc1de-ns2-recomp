@@ -24,6 +24,13 @@ The lifecycle and the definition of done: docs/ISSUES.md.
 -->
 
 ## Summary
+Found by 0066 (feature/memory-partitions, History of review round 3): a `__try { memcpy } __except (EXCEPTION_EXECUTE_HANDLER)` around a
+read of unmapped memory did not catch. Run `F:\Games\XB\work\sandbox\memory-partitions\runs\20261215-210539`: `HOST EXCEPTION
+0xC0000005` inside the guarded copy, process killed, 0 frames. 0066 switched to `ReadProcessMemory(GetCurrentProcess())` instead.
+Either the DLL's toolchain does not honour `__try` (a GNU-style target ignores it), or the runtime's vectored exception handler /
+crash filter treats the access violation as fatal before SEH runs. The runtime uses the same pattern elsewhere, so those guards may
+be inert too: `RT/src/core/cheats.cpp:130 safe_read`, `RT/src/testtools/tt_game.cpp:40 and :178 guarded_copy`,
+`RT/src/diag/stackwalk.cpp:28`, `RT/src/gfx/nvn/nvn_tex_edit.cpp:75/:83`, `RT/src/gfx/nvn/nvn_texprep.cpp:87`.
 
 ## Repro
 1.
@@ -38,6 +45,10 @@ The lifecycle and the definition of done: docs/ISSUES.md.
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
 
 ## Fix
+Investigate first (xc1de-investigator): which of the two causes (toolchain flags of build-dll, e.g. clang targeting -gnu vs -msvc;
+or the VEH in RT/src/mem/memory.cpp heap_fault / the crash reporter not returning EXCEPTION_CONTINUE_SEARCH for foreign AVs). A unit
+test that reads an unmapped page inside `__try` settles it in seconds. Then either make the guards work (one shared
+`nxrt::mem::guarded_read/copy` helper, with the test) or replace them with ReadProcessMemory / VirtualQuery-based reads, as 0066 did.
 
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
