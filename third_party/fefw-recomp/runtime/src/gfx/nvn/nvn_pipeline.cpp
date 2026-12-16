@@ -685,13 +685,13 @@ uint32_t push_descriptor_max() {
     return n;
 }
 
-// [nvn] push_uniforms (default FALSE since the measurement in HANDOVER 71: neutral cost - 11.52 ms against 11.83 at the same
-// draw count - so the behaviour change is not paid for; the code stays for the day a scene binds many more descriptors).
-// Its purpose: the uniform buffers of a draw are pushed (vkCmdPushDescriptorSetKHR) rather than written into a descriptor
+// [nvn] push_uniforms (default TRUE since issues 0049/0063: alloc+update 0.26 -> 0.11 us/draw, sets 0.81 -> 0.65 us/draw; it was
+// off after HANDOVER 71 measured it neutral at a lower draw count). The uniform buffers of a draw are pushed
+// (vkCmdPushDescriptorSetKHR) rather than written into a descriptor
 // set. Read once (the pipeline layouts depend on it; changing it rebuilds the pipelines once).
 bool push_uniforms_on() {
     static const bool on = [] {
-        const bool want = nxrt::config_get_bool("nvn", "push_uniforms", false);
+        const bool want = nxrt::config_get_bool("nvn", "push_uniforms", true);
         const uint32_t max = push_descriptor_max();
         const bool ok = want && max >= 8;
         NXLOG_I(kTag, "uniform buffers: %s ([nvn] push_uniforms = %s, VK_KHR_push_descriptor %s, %u push descriptors a set)",

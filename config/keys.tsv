@@ -306,7 +306,7 @@ nvn	present_interval_hz	60.0 | static_cast<double>(nxrt::game::info().present_in
 nvn	prewarm	true	NXRT_NVN_PREWARM		RT/src/gfx/nvn/nvn_prewarm.cpp, RT/src/gfx/play/play.cpp	`false` turns the pipeline prewarm (recording and building ahead) off. The pipeline cache file is still used.
 nvn	prewarm_boot	true	NXRT_NVN_PREWARM_BOOT		RT/src/gfx/nvn/nvn_prewarm.cpp	Prewarmed pipeline keys are built at start. `false`: a key waits until the game sets one of its shaders.
 nvn	prewarm_threads	std::clamp<int64_t>(hw / 6, 1, 4)	NXRT_NVN_PREWARM_THREADS		RT/src/gfx/nvn/nvn_prewarm.cpp	Default: `max(1, min(4, cpus / 6))`. Worker threads that build recorded pipelines.
-nvn	push_uniforms	false	NXRT_NVN_PUSH_UNIFORMS		RT/src/gfx/nvn/nvn_pipeline.cpp	Uniform buffers are pushed (vkCmdPushDescriptorSetKHR) instead of written into descriptor sets (measured neutral, HANDOVER 71). Read once.
+nvn	push_uniforms	true	NXRT_NVN_PUSH_UNIFORMS		RT/src/gfx/nvn/nvn_pipeline.cpp	Uniform buffers are pushed (vkCmdPushDescriptorSetKHR) instead of written into descriptor sets Default on since 0063 (measured -0.15 us/draw alloc+update). Read once.
 nvn	quad_split	0	NXRT_NVN_QUAD_SPLIT		RT/src/gfx/nvn/nvn_replay.cpp	Debugging (HANDOVER 90): splits qualifying quads into N pieces; 0 only counts them.
 nvn	replay_stats	0	NXRT_NVN_REPLAY_STATS		RT/src/gfx/nvn/nvn_replay.cpp	Every N frames, a line of replay statistics (0 = off).
 nvn	resolve_memo	true	NXRT_NVN_RESOLVE_MEMO		RT/src/gfx/nvn/nvn_replay.cpp	A draw's binding resolution is memoised across its setup steps.
@@ -388,7 +388,7 @@ nvn	trace_ubo_bytes	768	NXRT_NVN_TRACE_UBO_BYTES		RT/src/gfx/nvn/nvn_replay.cpp	
 nvn	trace_ubo_dir		NXRT_NVN_TRACE_UBO_DIR		RT/src/gfx/nvn/nvn_replay.cpp	Frame trace: a folder; whole uniform blocks are written there, one file per stage, slot and shader.
 nvn	trace_vb_dir		NXRT_NVN_TRACE_VB_DIR		RT/src/gfx/nvn/nvn_replay.cpp	Frame trace: a folder; vertex and index data of traced draws are written there.
 nvn	trace_vb_fs		NXRT_NVN_TRACE_VB_FS		RT/src/gfx/nvn/nvn_replay.cpp	`[nvn] trace_vb_dir`: only draws with this fragment shader hash.
-nvn	ubo_only_rebind	false	NXRT_NVN_UBO_ONLY_REBIND		RT/src/gfx/nvn/nvn_replay.cpp	A draw whose only binding change is a uniform buffer pushes set 0 again and keeps the other sets.
+nvn	ubo_only_rebind	true	NXRT_NVN_UBO_ONLY_REBIND		RT/src/gfx/nvn/nvn_replay.cpp	A draw whose only binding change is a uniform buffer pushes set 0 again and keeps the other sets. Default on since 0063 (measured -0.15 us/draw).
 nvn	ui_probe_from	0	NXRT_NVN_UI_PROBE_FROM		RT/src/gfx/nvn/nvn_replay.cpp	`[fs] tag_textures`: the first frame logged.
 nvn	uint_tex_patch	true	NXRT_NVN_UINT_TEX_PATCH		RT/src/gfx/nvn/nvn_replay.cpp	Default-on runtime rewrite for issues #15/#39/#44/#54: fragment float samplers bound to unsigned integer colour textures (`R8_UINT` etc.) or the stencil plane of depth-stencil textures (`DEPTH32F_STENCIL8` / `DEPTH24_STENCIL8` in stencil mode) are rewritten to `usampler` with `OpBitcast` back to float and nearest filtering so `floatBitsToInt(...)` reads the exact bits legally on both NVIDIA and AMD without offline cache patching.
 nvn	unknown	stub	NXRT_NVN_UNKNOWN		RT/src/gfx/nvn/nvn_loader.cpp	Answer to an NVN name that is not in the table: `stub` hands out a logging stub (logged as UNKNOWN NVN PROC), `null` returns null.
