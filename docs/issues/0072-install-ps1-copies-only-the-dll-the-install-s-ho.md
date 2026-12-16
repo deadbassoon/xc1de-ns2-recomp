@@ -2,11 +2,11 @@
 id: 0072
 title: install.ps1 copies only the DLL: the install's hook site lists (app\xc1de\sites) go stale, so Set up never offers the re-lift new sites need
 type: bug
-status: triaged
+status: in-progress
 severity: S3
 area: tooling
 found_in: dev@75edcb6
-branch:
+branch: feature/install-sites
 plan:
 reports: []
 soak:
@@ -65,3 +65,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-15 21:43: new
 - 2026-12-15 21:43: status new -> triaged
+- 2026-12-15 23:41: status triaged -> in-progress; branch  -> feature/install-sites
