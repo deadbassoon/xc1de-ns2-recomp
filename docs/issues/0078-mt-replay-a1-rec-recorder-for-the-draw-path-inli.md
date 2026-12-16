@@ -149,6 +149,12 @@ golden compare), with both run results; or why it cannot be automated + its entr
   `cmd()`, the per-call mode branch; consider making the inline wrappers header-inline with the mode test hoisted per submission),
   then the same A B A B pair (base DLL in `.claude/worktrees/rec-inline-base/build/rt`).
 
+- 2026-12-16 04:50 (main session): review (`/code-review medium`): one finding, fixed: with `[nvn] split_draws` the loopback check
+  kept rec_hash's main target on the old command buffer after `split_flush` retargeted `Rec` (false MISMATCH lines, unsynced calls into
+  the new buffer not flagged). `rechash::retarget_main(cb)` after the split barrier in `split_flush` (nvn_gpu.cpp). Runs: loopback +
+  rec_hash + `split_draws=400` (`rec-inline/runs/20261216-044153`, no splits: mirror_capture blocks them) and + `force_split_draws=1`
+  (`-044502`): PASS, 0 mismatches, 0 unsynced. No log line shows a split happened, so the split path itself is confirmed by reading only.
+
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 - `[nvn] replay_backend` (debug key, `kDebugKeys`, `config/keys.tsv`): stays a debug key until A2 adds `thread` (then promoted with it).

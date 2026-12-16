@@ -1104,6 +1104,7 @@ bool split_flush(Frame& f) {
     vkCmdPipelineBarrier2(cb, &di);
     s->cb = cb;
     f.rec.retarget(cb);
+    rechash::retarget_main(cb);   // after the split barrier above (a direct call, not one of the submission's records)
     counters().submits.fetch_add(1);
     return true;
 }

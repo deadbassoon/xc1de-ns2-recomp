@@ -351,6 +351,11 @@ void note_template_buffers(const VkDescriptorBufferInfo* p, uint32_t n) {
     t_tmpl_n = n;
 }
 
+void retarget_main(VkCommandBuffer cb) {
+    if (!g_on) return;
+    t_main.cb = cb;    // the hash, the serial and the front/played streams carry on: one submission across its split command buffers
+}
+
 void sub_begin(VkCommandBuffer cb, uint64_t serial) {
     if (!g_on) return;
     t_main.cb = cb;

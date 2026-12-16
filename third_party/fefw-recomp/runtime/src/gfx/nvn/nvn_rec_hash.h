@@ -49,6 +49,8 @@ bool on();
 
 // Render thread, around one submission's recording. begin: after vkBeginCommandBuffer (also again after the abort path's re-begin).
 void sub_begin(VkCommandBuffer cb, uint64_t serial);
+// [nvn] split_draws moved the submission's recording to a fresh command buffer: hash what is played into it as the same submission
+void retarget_main(VkCommandBuffer cb);
 void sub_end(uint64_t frame);                       // after record(), before vkEndCommandBuffer: logs when due
 void pro_begin(VkCommandBuffer pro);                // Frame::prologue opened the prologue buffer
 // The data pointer of the next vkCmdPushDescriptorSetWithTemplateKHR (an array of `n` VkDescriptorBufferInfo): the template's layout is
