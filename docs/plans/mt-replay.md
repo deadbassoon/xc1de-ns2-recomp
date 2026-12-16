@@ -351,3 +351,11 @@ Open for the user (not blocking A0): whether the P keys (`push_uniforms`, `ubo_o
 `vamm_run_reserve`) become defaults before A2's measurements (A2/G1 must use the same key set as G0).
 
 2026-12-16: **A0 done** (issue 0076, branch feature/rec-hash): `[nvn] rec_hash` works; result: stream hashes do not match across two runs of one build even on a paused scene (call counts differ by ~4 %), so A1/A2 guard with in-run equality (front end vs back end of one process) and `vk calls/frame` (stable to 0.1 % in a steady scene). On-cost 0.25 us/draw.
+
+2026-12-16: **A1 implemented** (issue 0078, branch feature/rec-inline): `Rec` in `Frame` (`nvn_rec.{h,cpp}`), `[nvn] replay_backend = inline |
+loopback` (debug key); the draw path (passes, dynamic state, binds, draws, clears, queries, labels, game barriers) records through it, every other
+site through `Frame::cmd()` (sync first; the compiler enforces it: `Frame` has no `cb` field any more). Loopback + `rec_hash`: API hash == played
+hash on every submission of perf_rotate and the 0073 cutscene, 0 unsynced direct calls. The list of direct sites left is in the issue (A2 counts them
+per frame, A3 converts the hot ones: `tex_transition`/`move_layout`, mirror capture, `do_dispatch`, `flush_pending_reports`, copies).
+Format note for A2: a record's id is its player function pointer (header = player + size in words); payloads hold absolute pointers into their own
+chunk (chunks never move until played), which also holds for a single-producer / single-consumer queue of such chunks.
