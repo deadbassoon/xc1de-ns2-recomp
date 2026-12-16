@@ -2,7 +2,7 @@
 id: 0080
 title: Setup on dev still compiles the lift at -O1 generic: the -O2 + build-CPU change (e2a10ba) never reached dev
 type: bug
-status: in-progress
+status: fix-ready
 severity: S3
 area: setup
 found_in: dev@75edcb6
@@ -45,22 +45,23 @@ next re-lift is the user's call. Also check what else the installed engine has t
 ## Evidence
 
 ## Root cause
-<!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+Dev's `tools/setup/xc1de_setup.py` had `-O1` hard-coded in `ZIG_FLAGS` and in the boot-exe link, and `cpu_variant()` only (portable `x86_64+cx16+fma`); e2a10ba's `zig_opt()` / `build_cpu()` never reached dev. Diff against the installed engine also showed dev is otherwise AHEAD (per-flags object cache key replaces the installed `flags.txt` stamp; lean flags; boot_link_current; programs.bin extract), so nothing else is missing from dev.
 
 ## Fix
+Ported `zig_opt()` (default -O2, `XC1DE_ZIG_OPT`), `native_cpu_name()`, `build_cpu()` (znver4 etc., `XC1DE_ZIG_CPU`) into dev's setup; compile flags now `-mcpu=<build_cpu> -O2` (in dev's flag-hashed object cache key, so no flags.txt needed), the boot-exe link uses the same, the link hash payload carries `opt`, the log line prints cpu and opt. Comments record 0079: O3 is a no-op under zig; XC1DE_ZIG_LEAN stays OFF by default (user decision, open: turn on at next re-lift?).
 
 ## Regression check
-<!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
-golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+No game run. Dry check (installed zig, nothing written to the install): `build_cpu()` -> `znver4`, `zig_opt()` -> `-O2` (`-O3` with XC1DE_ZIG_OPT=O3); `zig c++ <ZIG_FLAGS + -mcpu + opt> -### -c work/t0080.cpp` shows `-O2` and `-target-cpu`. Before: dev emitted `-mcpu=x86_64+cx16+fma -O1`. `tools\ci\check.ps1` ok. Not exercised: a real re-lift (forbidden here); the object cache key changes with the flags, so the next Set up recompiles all objects once.
 
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+None.
 
 ## Verify steps
-<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Nothing to verify in game until a package/engine refresh from dev; then the Set up log line should read `zig ... (-mcpu=znver4 -O2)`.
 
 ## History
 - 2026-12-16 04:13: new
 - 2026-12-16 04:13: status new -> triaged
 - 2026-12-16 04:14: status triaged -> in-progress; branch  -> feature/setup-opt
+- 2026-12-16: fix committed; open decision for user: XC1DE_ZIG_LEAN stays off by default.
+- 2026-12-16 04:15: status in-progress -> fix-ready

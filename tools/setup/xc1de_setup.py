@@ -552,10 +552,22 @@ BASES = {
 # Larger guest-code bucket (0x40000 vs nxrecomp's default 0xC000) cuts ~537 translation units to ~120 balanced files
 # without tripping --shards' imbalance on sparse modules such as sdk.
 PACKAGE_BUCKET = 0x40000
-ZIG_FLAGS = ["-target", "x86_64-windows-gnu", "-std=c++20", "-O1", "-w", "-fno-exceptions", "-fno-rtti",
+ZIG_FLAGS = ["-target", "x86_64-windows-gnu", "-std=c++20", "-w", "-fno-exceptions", "-fno-rtti",
              "-fno-strict-aliasing", "-ffp-contract=off", "-fno-math-errno", "-fno-threadsafe-statics",
              "-DNX_INLINE_INDIRECT"]
 _CPU_VARIANTS = {}
+_NATIVE_CPU = {}
+CPU_COMPAT = "x86_64+cx16+sse4_2+popcnt"
+
+
+def zig_opt():
+    """Optimisation level of the lifted game code. -O2 against -O1, measured 2026-12-09 on XC1 DE NS2 at 120 fps (Ryzen 9 7900X3D,
+    -mcpu=znver4): the median 10 s window's 1% low went 71 -> 78 fps and its worst frame 21.9 -> 15.4 ms; the whole lift still
+    compiles in about 3 minutes (22 jobs). XC1DE_ZIG_OPT = O1 | O2 | O3 overrides. Under zig O3 is a no-op (maps to the same clang level; real -O3 needs
+    -Xclang -O3, measured no faster, issue 0079). Lifted-code -fomit-frame-pointer (XC1DE_ZIG_LEAN=1, lean_lift_flags) is -2..3 %
+    lifted CPU at the noise floor and costs sampler names: off by default, the user decides (issues 0079, 0080)."""
+    v = os.environ.get("XC1DE_ZIG_OPT", "O2").strip().upper().lstrip("-")
+    return "-" + v if v in ("O1", "O2", "O3") else "-O2"
 
 
 def helper_include(repo):
@@ -887,6 +899,42 @@ def ensure_app_layout(repo, r=None):
     return app
 
 
+def native_cpu_name(zig):
+    """zig's name for this processor (`zig targets`: .native.cpu.name, e.g. znver4, raptorlake), or None."""
+    key = str(zig)
+    if key in _NATIVE_CPU:
+        return _NATIVE_CPU[key]
+    name = None
+    try:
+        text = subprocess.run([str(zig), "targets"], capture_output=True, text=True, errors="replace", timeout=120).stdout
+        i = text.find(".native")
+        j = text.find(".cpu", i) if i >= 0 else -1
+        m = re.search(r'\.name\s*=\s*"([^"]+)"', text[j:j + 400]) if j >= 0 else None
+        if m and m.group(1) not in ("x86_64", "baseline", "generic"):
+            name = m.group(1)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    _NATIVE_CPU[key] = name
+    return name
+
+
+def build_cpu(zig, requested=None):
+    """The -mcpu the lifted game code is built for, and the "cpu" of the link hash. The exe is built on the machine that runs it,
+    so by default that is this processor itself (zig's native name): an install copied to another PC names another processor
+    there, and its exe is rebuilt. A processor without FMA3 keeps the portable compat set, as before. `requested` is the launcher's
+    variant (launcher cpu.rs, `--cpu` of --check-manifest): the check and the build must give the same answer, or every start
+    would ask for a rebuild. XC1DE_ZIG_CPU = native (default) | variant (the two portable sets, the old behaviour) | <zig cpu>."""
+    portable = requested or cpu_variant(zig)
+    if portable == CPU_COMPAT:
+        return CPU_COMPAT
+    mode = os.environ.get("XC1DE_ZIG_CPU", "native").strip()
+    if mode == "native":
+        return native_cpu_name(zig) or portable
+    if mode and mode != "variant":
+        return mode
+    return portable
+
+
 def cpu_variant(zig):
     """The -mcpu this processor runs: '+fma' needs FMA3 (Haswell / Piledriver or newer), so an older one gets the
     compatible set instead of an illegal instruction. Same two variants as tools/build/build-release.ps1."""
@@ -920,7 +968,7 @@ def step_doctor_package(r, repo, tools):
     if rc != 0:
         return r.end_step("doctor", started, False, "the bundled Python cannot import the lifter (capstone/lz4/zstandard/nxrecomp)")
     r.log("  python %s" % py)
-    r.log("  zig    %s (%s)" % (zig, cpu_variant(zig)))
+    r.log("  zig    %s (-mcpu=%s %s)" % (zig, build_cpu(zig), zig_opt()))
     r.log("  runtime %s" % lib)
     val = repo / "tools" / "spirv-val" / "spirv-val.exe"
     if val.is_file():
@@ -1248,6 +1296,7 @@ def link_inputs_hash(repo, install, rtlib, lift_state, cpu_var, lean_flags):
     payload = {
         "abi": abi,
         "cpu": cpu_var,
+        "opt": zig_opt(),
         "headers": helper_headers_hash(repo),
         "stub": _hash_named_files(pairs),
         "lift": lift_state,
@@ -1415,7 +1464,7 @@ def check_package_manifest(repo, install, cpu_var=None, seed_legacy=False, packa
                 reasons.append("lift inputs changed")
 
     # 2. Link inputs (xc1de_rt.dll exported ABI + xc1de_stub.cpp + lift + cpu) and runtime DLLs beside xc1de_boot.exe
-    cpu_v = cpu_var or cpu_variant(zig)
+    cpu_v = build_cpu(zig, cpu_var)
     lean_flags = lean_lift_flags()
     want_link = link_inputs_hash(repo, install, rtlib, want_lift, cpu_v, lean_flags)
     link_stale = not boot_link_current(exe, repo, install, rtlib, manifest.get("link"), want_link, lean_flags)
@@ -1802,7 +1851,7 @@ def step_link_package(r, repo, install, zig, rtlib, jobs):
     lean_flags = lean_lift_flags()
     sig = boot_link_signature(rtlib, lean_flags)
     manifest = load_install_manifest(install)
-    cpu_var = cpu_variant(zig)
+    cpu_var = build_cpu(zig)
     want_link = link_inputs_hash(repo, install, rtlib, manifest.get("lift"), cpu_var, lean_flags)
     prev_link = manifest.get("link")
     # Keep the exe when the manifest's ABI+stub+lift hash still matches (routine xc1de_rt.dll-only updates keep the
@@ -1834,7 +1883,7 @@ def step_link_package(r, repo, install, zig, rtlib, jobs):
         return r.end_step("link", started, False, "the package has no xc1de/src/xc1de_stub.cpp")
     mcpu = "-mcpu=" + cpu_var
     # ZIG_FLAGS starts with -target <triple>; the processor goes right after the triple.
-    compile_flags = ZIG_FLAGS[:2] + [mcpu] + ZIG_FLAGS[2:] + lean_flags
+    compile_flags = ZIG_FLAGS[:2] + [mcpu, zig_opt()] + ZIG_FLAGS[2:] + lean_flags
     flags = [str(zig), "c++"] + compile_flags
     # The helper headers are part of the key: new helpers compile every lifted file differently.
     cache_key = _sha256_bytes(json.dumps([file_fingerprint_fast(zig), compile_flags, helper_headers_hash(repo)]).encode("utf-8"))[:16]
@@ -1917,7 +1966,7 @@ def step_link_package(r, repo, install, zig, rtlib, jobs):
         obj.mkdir(parents=True, exist_ok=True)
         rsp.write_text("".join('"%s"\n' % o for o in objs), encoding="utf-8")   # not ascii: a non-ASCII install path (CJK, a long dash) raised UnicodeEncodeError (XC2 #154)
     # Skip generating xc1de_boot.pdb (469 MB) since sweep_leftovers deletes it right after link.
-    argv = ([str(zig), "c++", "-target", "x86_64-windows-gnu", "-O1", "-w", "-fno-exceptions", "-fno-rtti",
+    argv = ([str(zig), "c++", "-target", "x86_64-windows-gnu", mcpu, zig_opt(), "-w", "-fno-exceptions", "-fno-rtti",
              "-Wl,--strip-debug", "-DXC1DE_MODULES_7", "@" + str(rsp), str(stub),
              "-I" + str(inc), "-I" + str(stub.parent), str(rtlib), "-o", str(exe)])
     if r.run(argv) != 0:
