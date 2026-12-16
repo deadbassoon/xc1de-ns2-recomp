@@ -5,12 +5,18 @@
 // per heap whose peak grew by 1 MiB, and a ranked summary (peak / size) every 60 s. Peak of a type-1 heap = max of size - topsize
 // (the high address in use; an upper bound), of a type-3 heap = max bytes in use. The SDK malloc's live bytes and ceiling are logged
 // with the summary. The probe reads while the game thread runs other threads' allocations: a torn read gives a wrong sample, never a
-// fault (every load is checked with is_mapped), and the peak only counts samples whose mstate magic matched.
+// fault: every load is checked with is_mapped and then copied with ReadProcessMemory on our own process (a heap torn down between the
+// check and the copy drops the sample instead of faulting the game; no exception is involved, an SEH __try is not honoured in this
+// DLL's build). The decoding drops a sample whose heap changed while it was read, and the peak only
+// counts plausible values (mem_partitions_rules.h). frame() takes a try-lock: a second calling thread skips its sample.
 #include "features/mem_partitions.h"
 #include "features/mem_partitions_rules.h"
 
+#include <windows.h>
+
 #include <chrono>
 #include <cstring>
+#include <mutex>
 
 #include "nxrt/config.h"
 #include "nxrt/log.h"
@@ -28,10 +34,19 @@ rules::Tracker g_track;
 std::chrono::steady_clock::time_point g_next, g_next_summary;
 bool g_first = true;
 
+std::mutex g_mu;   // frame() is not re-entrant: the globals above assume one sampling thread at a time
+
+// ReadProcessMemory on our own process: the kernel does the copy and returns false for memory that is not there, instead of
+// raising an access violation. (An SEH-guarded copy was tried first: in this DLL's build the __try is not honoured, the access
+// violation reached the crash filter and ended the process, run 20261215-210539; so no exception may be relied on here.)
+bool guarded_copy(void *dst, const void *src, size_t n) {
+    SIZE_T got = 0;
+    return ReadProcessMemory(GetCurrentProcess(), src, dst, n, &got) && got == n;
+}
+
 bool rd(uint64_t a, void *p, size_t n) {
     if (!nxrt::mem::is_mapped(a, n)) return false;
-    std::memcpy(p, reinterpret_cast<const void *>(a), n);
-    return true;
+    return guarded_copy(p, reinterpret_cast<const void *>(a), n);
 }
 
 void summary() {
@@ -47,11 +62,18 @@ void summary() {
 void install(uint64_t main_base) {
     g_main = main_base;
     g_every = nxrt::config_get_double("memory", "heap_probe", 0.0);
-    if (g_every > 0) NXLOG_I(kTag, "heap probe on: every %.1f s", g_every);
+    if (g_every <= 0) return;
+    // Self-test of the read guard (an unmapped read must be dropped, not fault): addresses nothing maps.
+    char buf[8];
+    int dropped = 0;
+    for (uint64_t a : {0x8ull, 0x7000'0000'0000ull, 0x1000'0000'0000ull}) dropped += !guarded_copy(buf, reinterpret_cast<const void *>(a), sizeof buf);
+    NXLOG_I(kTag, "heap probe on: every %.1f s (read guard self-test: %d of 3 unmapped reads dropped)", g_every, dropped);
 }
 
 void frame() {
     if (g_every <= 0) return;
+    std::unique_lock<std::mutex> lk(g_mu, std::try_to_lock);
+    if (!lk.owns_lock()) return;   // another thread is sampling: skip this sample
     const auto now = std::chrono::steady_clock::now();
     if (!g_first && now < g_next) return;
     g_next = now + std::chrono::milliseconds(static_cast<int64_t>(g_every * 1000));
