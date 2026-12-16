@@ -12,4 +12,5 @@ cutscene-glitch	slot	bfsgame00 (saved 2026-12-15 22:47)	010000000000000063523253
 field-0022	whole	copy of the user save folder	0100000000000000635232534e324358	ma0101	Colony 9			0022 / 0035 / 0024 field checks (copy of the saves of 2026-12-13)	2026-12-14
 film-0027	whole	copy of the user save folder	0100000000000000635232534e324358	ma0101	Colony 9, commercial district; slot 2 = Colony 9 outskirts	night (slot 1), 13:01 (slot 2)	chapter 3	perf_rotate, film 0027, field 0032/0039 (load menu: newest slot first)	2026-12-14
 gaur-plain	slot	bfsgame00 (saved 2026-12-15 15:16)	0100000000000000635232534e324358	Gaur Plain	Gaur Plain, dense grass		chapter 4, after meeting Juju	0066 heap probe, 0056 full-grass instance count, grass ring perf	2026-12-15
+shadow-armu-c9	slot	bfsgame02 (saved 2026-12-16 10:59)	0100000000000000635232534e324358		Colony 9, Armu on the right; walk forward	day		shadow aliasing / shadow vanishing at shadow_scale 4 (user report 2026-12-16)	2026-12-16
 tephra-0038	whole	copy of the user save folder	0100000000000000635232534e324358	ma0101	Colony 9 (newest slot loads Colony 9; Tephra cave is not in it)			0038 perf_rotate	2026-12-14

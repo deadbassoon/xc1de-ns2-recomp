@@ -1,0 +1,61 @@
+---
+id: 0087
+title: Shadows alias heavily and vanish while walking (Colony 9, Armu)
+type: bug
+status: new
+severity: S2
+area: gfx
+found_in: dev@480e7f8
+branch:
+plan:
+reports: []
+soak:
+---
+
+<!--
+type:     bug | feature | chore
+status:   new | triaged | in-progress | fix-ready | verifying | resolved | wontfix | duplicate | cant-repro | reopened
+severity: S1 crash, softlock or save risk | S2 wrong in normal play | S3 minor | S4 polish
+area:     gfx | fps | ui | input | audio | media | load | launcher | setup | tooling | runtime
+found_in: the commit in F:\Games\XB\INSTALLED.txt when it was seen
+reports:  F:\Games\XB\work\reports\<stamp> folders (evidence stays there, never committed: it is game content)
+soak:     intermittent issues only: how long without a recurrence before it can be resolved ("3 sessions", "2 h")
+The lifecycle and the definition of done: docs/ISSUES.md.
+-->
+
+## Summary
+User, 2026-12-16 ~11:05, installed dev@480e7f8 on defaults (own ini: `[gfx] shadow_scale = 4`, DLSS preset K, 3840x2160, 120 fps):
+"still seeing some heavy aliasing and instability in some shadows. It's not the offset issue." Saved in Colony 9 with some Armu on the
+right; walking forward shows the aliasing and a shadow disappearing. Related, not assumed the same: 0046 (shadow flicker / alias, the
+resolve pass' half-texel terracing at shadow_scale 2/4, fix-ready) and 0061 (forward shaders that sample the cascades directly still use
+console-size constants at shadow_scale 2/4, triaged). First split: does it show at `shadow_scale = 1`? Then 0061 vs a cascade / culling
+cause (a shadow that vanishes is not aliasing).
+
+## Repro
+1. Fixture `shadow-armu-c9` (user's slot 3 = `bfsgame02`, captured 11:1x; slot 1 in the sandbox load menu): load, walk forward toward the
+   Armu on the right. `agent-run.ps1 -Save shadow-armu-c9 -UserIni` (the user's shadow_scale 4), then `-Set gfx.shadow_scale=1` for the split.
+
+## Expected / Actual
+- Expected:
+- Actual:
+
+## Evidence
+
+## Root cause
+<!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+
+## Fix
+
+## Regression check
+<!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
+golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+
+## Diagnostics added
+<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+
+## Verify steps
+<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
+1.
+
+## History
+- 2026-12-16 11:11: new
