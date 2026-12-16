@@ -32,6 +32,7 @@
 #include "nvn_capture_order.h"
 #include "nvn_mirror_cap.h"
 #include "nvn_pool_policy.h"
+#include "nvn_snap_rules.h"
 
 namespace nxrt::nvn::be {
 
@@ -753,18 +754,16 @@ constexpr uint32_t kSnapRecent = 16;                   // presents: a page the C
 constexpr uint64_t kSnapBlock = 512ull << 10;          // 512 KiB blocks for dynamic VB/IB (matches kSnapMax so fits_blk is always true)
 constexpr uint64_t kSnapBlockUbo = 4ull << 10;         // 4 KiB page blocks for UBOs (NS1 vk_usnap-style minimal WC copy bandwidth)
 bool gpu_wr_done(const Mirror& m, uint64_t first, uint64_t last) {   // no page of [first, last] has a GPU write still in flight
-    const uint64_t done = completed_serial();
-    for (uint64_t p = first; p <= last; ++p)
-        if (m.gpu_wr[static_cast<size_t>(p)] > done) return false;
-    return true;
+    return snaprule::snapshot_servable(m.gpu_wr.data(), first, last, completed_serial());
 }
 
 // [nvn] trace_vb_clobber (debug key, issue 0073): counts and logs (first 50 per kind, then every 1024th) each time bytes the GPU wrote
 // are replaced by a copy of the pool's host bytes:
-//  0 snapshot over in-flight GPU write: resolve_read serves a CPU snapshot (block / exact, cache or MRU hit) over pages whose last GPU
-//    write has not completed (written earlier in this submission, after the snapshot was taken);
-//  1 GPU write over a served snapshot: a GPU write lands on pages this submission already served from a CPU snapshot (a binding that
-//    is not resolved again keeps the snapshot);
+//  0 snapshot over in-flight GPU write refused: resolve_read had a CPU snapshot of this submission over pages whose last GPU write has
+//    not completed (written earlier in this submission, after the snapshot was taken) and read the pool instead (before the fix of
+//    issue 0073 it served the snapshot);
+//  1 GPU write over a served snapshot: a GPU write lands on pages this submission already served from a CPU snapshot; the draws after it
+//    resolve their bindings again (before the fix a binding that was not resolved again kept the snapshot);
 //  2 / 3 capture over GPU-only bytes ([nvn] mirror_capture): a capture of CPU-written pages copies the pool's bytes over bytes a
 //    graphics storage write left only in the copy (CopyOnly), on a page that is (2) or is not (3) part of a live vertex buffer;
 //  4 first-use copy over GPU-only bytes: a page's first use (again) copies the pool's bytes over such bytes.
@@ -773,9 +772,9 @@ bool vb_clobber_trace_on() {
     static const bool on = config_get_bool("nvn", "trace_vb_clobber", false);
     return on;
 }
-bool snap_track_on() { return vb_clobber_trace_on(); }
+bool snap_track_on() { return cpu_snapshot_on() && !mirror_capture_on(); }   // snapshots exist only without the capture (resolve_read)
 constexpr int kClobKinds = 5;
-const char* const kClobName[kClobKinds] = {"snapshot over in-flight GPU write", "GPU write over a served snapshot",
+const char* const kClobName[kClobKinds] = {"snapshot over in-flight GPU write refused", "GPU write over a served snapshot (bindings resolved again)",
                                             "capture over GPU-only bytes (vertex buffer)", "capture over GPU-only bytes (other)",
                                             "first-use copy over GPU-only bytes"};
 std::atomic<int64_t> g_clob_n[kClobKinds];
@@ -804,9 +803,10 @@ void clob_log() {   // every 10 s while the key is on
             (long long)g_clob_n[2].load(), (long long)(g_clob_bytes[2].load() >> 10), (long long)g_clob_n[3].load(), (long long)(g_clob_bytes[3].load() >> 10),
             (long long)g_clob_n[4].load(), (long long)(g_clob_bytes[4].load() >> 10));
 }
-// Kind 0: [first, last] of m (read at poff, size bytes, use) is served from a snapshot while a page's GPU write is in flight.
+// Kind 0: a read of m (at poff, size bytes, use) over pages with a GPU write in flight, which a snapshot of this submission covers.
 void clob_snap_hit(const Mirror& m, uint64_t poff, uint64_t size, int use, const char* where) {
-    if (!vb_clobber_trace_on() || gpu_wr_done(m, poff / kPageBytes, (poff + size - 1) / kPageBytes)) return;
+    if (!vb_clobber_trace_on() || m.snap_ser.empty()) return;
+    if (!snaprule::write_hits_snapshot(m.snap_ser.data(), poff / kPageBytes, (poff + size - 1) / kPageBytes, current_serial())) return;
     uint64_t wr = 0;
     for (uint64_t p = poff / kPageBytes; p <= (poff + size - 1) / kPageBytes; ++p) wr = std::max(wr, m.gpu_wr[static_cast<size_t>(p)]);
     if (clob_note(0, size))
@@ -2070,6 +2070,13 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
     m->any_want = true;
     ++g_sub_host_binds;
     if (cpu_snapshot_on() && g_cur_frame && size <= kSnapMax) {   // the CPU's bytes now, not when the GPU gets to the draw
+        // Issue 0073: never a snapshot (made now or cached earlier in this submission) over pages a GPU write not yet complete wrote:
+        // the host bytes do not hold that write; the pool is read in GPU order (nvn_snap_rules.h).
+        if (!gpu_wr_done(*m, first, last)) {
+            clob_snap_hit(*m, poff, size, use, "pool");
+            g_st_snap_gpuwr++;
+            return out;
+        }
         const bool is_ubo = (use == kReadUniform);
         const uint64_t blk_sz = is_ubo ? kSnapBlockUbo : kSnapBlock;
         SnapMap& blk_map = is_ubo ? g_snap_ubo_blk : g_snap_blk;
@@ -2083,7 +2090,6 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
                               : &g_snap_mru[(bkey >> 19) & (kSnapVbMruSlots - 1)];
             if (mru_slot->gen == bgen && mru_slot->bkey == bkey) {
                 if (mru_slot->val.ok) {
-                    clob_snap_hit(*m, poff, size, use, "block MRU");
                     g_st_snap_bind++;
                     const uint64_t d = poff - blk;
                     return BufRef{mru_slot->val.buffer, mru_slot->val.offset + d, mru_slot->val.avail - d, true, true};
@@ -2093,7 +2099,6 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
             if (const BufRef* bt = blk_map.find(bkey)) {
                 *mru_slot = {bkey, *bt, bgen};
                 if (bt->ok) {
-                    clob_snap_hit(*m, poff, size, use, "block map");
                     g_st_snap_bind++;
                     const uint64_t d = poff - blk;
                     return BufRef{bt->buffer, bt->offset + d, bt->avail - d, true, true};
@@ -2103,7 +2108,7 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
         }
         snap_blk_failed:
         const uint64_t key = gpu_address ^ (size << 40);
-        if (const BufRef* it = g_snap_cache.find(key)) { clob_snap_hit(*m, poff, size, use, "exact cache"); g_st_snap_bind++; return *it; }
+        if (const BufRef* it = g_snap_cache.find(key)) { g_st_snap_bind++; return *it; }
         bool dynamic = false;   // only data the CPU rewrites can race; static data (not copied yet) is read in place
         const uint32_t now = presents_now();
         for (uint64_t p = first; p <= last && !dynamic; ++p)
@@ -2269,7 +2274,7 @@ bool note_gpu_write(uint64_t gpu_address, uint64_t size, int use) {
     g_wr_calls[use % 6]++;
     g_wr_pages[use % 6] += static_cast<int64_t>(last - first + 1);
     // word by word (page by page this was ~3.5 % of the render thread: draws note their storage buffers, MiBs each; notes/rt.md)
-    const bool stale = mem::ww::any_valid(m.ww, first, last - first + 1);
+    bool stale = mem::ww::any_valid(m.ww, first, last - first + 1);
     if (stale && !mirror_capture_on()) {
         // Pages repeatedly invalidated by GPU writes (e.g. per-frame skinning / dynamic storage outputs) cool off via the same
         // hot-page hold as CPU-written rings, instead of re-arming, barrier-flushing and copying hundreds of KiB every frame forever.
@@ -2301,9 +2306,11 @@ bool note_gpu_write(uint64_t gpu_address, uint64_t size, int use) {
     {
         const uint64_t ser = current_serial();
         for (uint64_t p = first; p <= last; ++p) m.gpu_wr[static_cast<size_t>(p)] = ser;
-        if (!m.snap_ser.empty() && vb_clobber_trace_on()) {
+        if (!m.snap_ser.empty() && snaprule::write_hits_snapshot(m.snap_ser.data(), first, last, ser)) {
+            stale = true;   // issue 0073: bindings resolved before this write name the snapshot; the next draw resolves them again
             uint64_t n = 0;
-            for (uint64_t p = first; p <= last; ++p) n += m.snap_ser[static_cast<size_t>(p)] == ser;
+            if (vb_clobber_trace_on())
+                for (uint64_t p = first; p <= last; ++p) n += m.snap_ser[static_cast<size_t>(p)] == ser;
             if (n && clob_note(1, n * kPageBytes))
                 NXLOG_I(kTag, "trace_vb_clobber [1] %s: pool %p +0x%llx %llu B (write use %d), %llu of its pages served from a snapshot in serial %llu, present %u (#%lld)",
                         kClobName[1], static_cast<void*>(pg->base), static_cast<unsigned long long>(off), static_cast<unsigned long long>(size), use,
