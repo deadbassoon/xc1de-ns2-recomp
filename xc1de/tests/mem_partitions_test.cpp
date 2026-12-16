@@ -106,9 +106,73 @@ void ranking_budgetless_last() {
     auto r = t.ranked();
     CHECK(r[0]->last.handle == 2 && r[1]->last.handle == 1);
 }
+// A fake memory that changes under the reader: the entry's object pointer differs on the second read (create/destroy race).
+struct Racy : Mem {
+    uint64_t addr = 0;
+    mutable int reads = 0;
+    uint64_t second = 0;
+    bool operator()(uint64_t a, void *p, size_t n) const {
+        if (a == addr && n == 8 && ++reads == 2) { std::memcpy(p, &second, 8); return true; }
+        return Mem::operator()(a, p, n);
+    }
+};
+
+void torn_samples_dropped() {
+    Racy m;
+    static_cast<Mem &>(m) = base();
+    entry(m, 0, 3, 50 * MiB, 10 * MiB, 0);
+    m.addr = T + 0x30;   // the entry's object field
+    m.second = 0x1234;   // changed between the reads
+    CHECK(read_heaps(m, M).empty());
+    // a stable heap is kept
+    Mem m2 = base();
+    entry(m2, 0, 3, 50 * MiB, 10 * MiB, 0);
+    CHECK(read_heaps(m2, M).size() == 1);
+    // plausibility: type 3 used above the SDK malloc's live bytes is not trusted; no peak is recorded from it
+    Mem m3 = base();
+    m3.put<uint64_t>(M + kSdkCeiling, 11ull << 30);
+    entry(m3, 0, 3, 50 * MiB, 40ull << 30, 0);    // 40 GiB "used" from freed memory
+    entry(m3, 1, 3, 50 * MiB, 4ull << 30, 0);     // a legitimate 4 GiB (heap 2 is 3.9 GiB at the title)
+    auto hs = read_heaps(m3, M);
+    CHECK(hs.size() == 2 && !hs[0].used_ok && hs[1].used_ok);
+    Tracker t;
+    t.update(hs);
+    CHECK(t.get(1)->peak == 0 && t.get(2)->peak == (4ull << 30));
+}
+
+void forgets_and_resets() {
+    Mem m = base();
+    entry(m, 0, 3, 50 * MiB, 40 * MiB, 0);
+    Tracker t;
+    t.update(read_heaps(m, M));
+    CHECK(t.get(1) && t.get(1)->peak == 40 * MiB);
+    // slot 0 destroyed: forgotten
+    Mem gone = base();
+    t.update(read_heaps(gone, M));
+    CHECK(t.get(1) == nullptr);
+    // destroyed and a new heap in the same slot (other object) between two samples: no inherited peak
+    t.update(read_heaps(m, M));
+    Mem m2 = base();
+    entry(m2, 0, 3, 50 * MiB, 2 * MiB, 0);
+    m2.put<uint64_t>(T + 0x30, 0x7777000000ull);   // another allocator object ...
+    m2.put<uint64_t>(0x7777000000ull, M + kVtType3);
+    m2.put<uint64_t>(0x7777000000ull + 0x30, 2 * MiB);
+    t.update(read_heaps(m2, M));
+    CHECK(t.get(1)->peak == 2 * MiB);
+    // same object but another size: also a new heap
+    Mem m3 = base();
+    entry(m3, 0, 3, 60 * MiB, 3 * MiB, 0);
+    m3.put<uint64_t>(T + 0x30, 0x7777000000ull);
+    m3.put<uint64_t>(0x7777000000ull, M + kVtType3);
+    m3.put<uint64_t>(0x7777000000ull + 0x30, 3 * MiB);
+    t.update(read_heaps(m3, M));
+    CHECK(t.get(1)->peak == 3 * MiB);
+}
 }  // namespace
 
 int main() {
+    torn_samples_dropped();
+    forgets_and_resets();
     decodes();
     bad_magic_and_missing_table();
     peaks();

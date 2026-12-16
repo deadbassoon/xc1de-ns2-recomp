@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <map>
 #include <string>
 #include <vector>
@@ -28,19 +29,27 @@ inline bool rd64(Rd &&rd, uint64_t a, uint64_t &v) { return rd(a, &v, 8); }
 struct Heap {
     unsigned handle = 0;     // index + 1
     int type = 0;            // 1 hard partition, 3 soft budget, 0 unknown vtable
+    uint64_t obj = 0;        // the allocator object: identity of the heap (a new heap in a reused slot has another one)
     uint64_t base = 0, size = 0, count = 0, parent = 0;
     uint64_t used = 0;       // type 3: bytes in use; type 1: size - topsize (upper bound of what is in use)
-    bool used_ok = false;    // type 1: mstate magic matched
+    bool used_ok = false;    // type 1: mstate magic matched; type 3: plausible (<= SDK malloc mapped bytes)
 };
 
-// All valid heaps of the table. `main` = main's load base. A heap whose fields cannot be read is skipped.
+constexpr uint64_t kMaxPlausible = 64ull << 30;   // type-3 used above this (or above the SDK malloc's live bytes) is a torn read
+
+// All valid heaps of the table. `main` = main's load base. A heap whose fields cannot be read, or that was created, destroyed or
+// replaced while its fields were read (the loads are unlocked and race the heap manager), is skipped: after the field reads the bitmap
+// bit, the allocator object, base and size are read again and must be unchanged. A value that fails a plausibility check (type 1: top
+// free space above the size; type 3: used above the SDK malloc's mapped bytes (main+0xc1b6c0, measured: the live counter at 0xbfb248 is smaller than heap 2), else above kMaxPlausible) is not trusted (used_ok false).
 template <class Rd>
 inline std::vector<Heap> read_heaps(Rd &&rd, uint64_t main) {
     std::vector<Heap> out;
     uint64_t table = 0;
     if (!rd64(rd, main + kTablePtr, table) || !table) return out;
-    uint64_t magic = 0;
+    uint64_t magic = 0, ceil = 0;
     rd64(rd, main + kMparamsMagic, magic);
+    rd64(rd, main + kSdkCeiling, ceil);   // the SDK malloc's mapped bytes (10.7 GiB on S2): no heap uses more than all of it
+    const uint64_t cap = ceil && ceil < kMaxPlausible ? ceil : kMaxPlausible;
     for (uint64_t i = 0; i < kMaxHeaps; ++i) {
         uint32_t bits = 0;
         if (!rd(table + kBitmap + (i / 32) * 4, &bits, 4) || !(bits >> (i % 32) & 1)) continue;
@@ -51,6 +60,7 @@ inline std::vector<Heap> read_heaps(Rd &&rd, uint64_t main) {
         if (!rd64(rd, e + 0x30, obj) || !rd64(rd, e + 0x38, h.base) || !rd64(rd, e + 0x40, h.size) || !rd64(rd, e + 0x48, h.count) ||
             !rd64(rd, e + 0xb8, h.parent) || !obj)
             continue;
+        h.obj = obj;
         uint64_t vt = 0, f = 0;
         if (!rd64(rd, obj, vt) || !rd64(rd, obj + 0x30, f)) continue;
         if (vt == main + kVtType1) {
@@ -63,8 +73,14 @@ inline std::vector<Heap> read_heaps(Rd &&rd, uint64_t main) {
         } else if (vt == main + kVtType3) {
             h.type = 3;
             h.used = f;
-            h.used_ok = true;
+            h.used_ok = f <= cap;
         }
+        // Re-check after the reads: same slot still valid, same object, base and size.
+        uint32_t bits2 = 0;
+        uint64_t obj2 = 0, base2 = 0, size2 = 0;
+        if (!rd(table + kBitmap + (i / 32) * 4, &bits2, 4) || !(bits2 >> (i % 32) & 1) || !rd64(rd, e + 0x30, obj2) || obj2 != obj ||
+            !rd64(rd, e + 0x38, base2) || base2 != h.base || !rd64(rd, e + 0x40, size2) || size2 != h.size)
+            continue;
         out.push_back(h);
     }
     return out;
@@ -82,8 +98,17 @@ public:
     // Feed one sample; returns the handles whose peak grew by >= kLogStep (or that are new with a non-zero peak).
     std::vector<unsigned> update(const std::vector<Heap> &hs) {
         std::vector<unsigned> grown;
+        // A heap missing from the sample is gone (destroyed, or its slot not readable now): forget it, so a new heap in the same
+        // slot does not inherit its peak.
+        for (auto it = m_.begin(); it != m_.end();) {
+            bool present = false;
+            for (const Heap &h : hs) present = present || h.handle == it->first;
+            it = present ? std::next(it) : m_.erase(it);
+        }
         for (const Heap &h : hs) {
             Peak &p = m_[h.handle];
+            // Same slot, another heap (object, base or size changed): its peak starts from zero.
+            if (p.last.handle && (p.last.obj != h.obj || p.last.base != h.base || p.last.size != h.size)) p = Peak();
             const bool fresh = p.last.handle == 0;
             p.last = h;
             if (h.used_ok) p.peak = std::max(p.peak, h.used);
