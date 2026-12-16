@@ -227,6 +227,12 @@ void pool_x_before_reservation() {   // review round 5: an X built before the re
     CHECK(dense_ok(true, true, b));
 }
 
+void w_budget() {   // review round 7: the heap covers kPool streams, the next one is over budget
+    CHECK(!w_over_budget(0));
+    CHECK(!w_over_budget(kPool));
+    CHECK(w_over_budget(kPool + 1));
+}
+
 }  // namespace
 
 int main() {
@@ -247,6 +253,7 @@ int main() {
     pool_not_fresh();
     pool_constructed_again();
     pool_x_before_reservation();
+    w_budget();
     std::printf("%s (%d check(s) failed)\n", g_failed ? "FAIL" : "OK", g_failed);
     return g_failed ? 1 : 0;
 }

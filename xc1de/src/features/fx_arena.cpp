@@ -517,7 +517,8 @@ int dtor_hook(::Ctx *c, uint64_t, void *) {
 // Rule 7: a W drawn for the first time has our room per frame (u32 [W+4], fn 0x775bb0 writes [W] = size, [W+4] = size / 2); else the
 // dense ring falls back for good. Its storage is the game's (fn 0x75b6f0 from the GPU heap rule 7 made larger, mapped by fn 0x770bd0).
 void stream_check(uint64_t w) {
-    if (!w || g_stream_seen.exchange(w, std::memory_order_relaxed) == w || !nxrt::mem::is_mapped(w, 8)) return;
+    if (!w || g_stream_seen.load(std::memory_order_relaxed) == w || !nxrt::mem::is_mapped(w, 8)) return;
+    g_stream_seen.store(w, std::memory_order_relaxed);   // only a mapped W is recorded: an unmapped first sight is looked at again
     const uint32_t room = rd<uint32_t>(w + 4);
     std::lock_guard<std::mutex> g(g_mu);
     // Tripwire (review round 6): the heap covers rules::kPool streams of kStreamSize; count the distinct W's drawn (an upper bound of
@@ -525,8 +526,13 @@ void stream_check(uint64_t w) {
     if (g_w_seen.insert(w).second) {
         const size_t n = g_w_seen.size();
         if (n > g_w_high) g_w_high = n;
-        pool_line(n > rules::kPool, "grass pool: instance stream 0x%llx drawn for the first time (%zu distinct so far, high-water %zu, the heap covers %u)%s",
-                  static_cast<unsigned long long>(w), n, g_w_high, rules::kPool, n > rules::kPool ? ": MORE than the heap was sized for" : "");
+        if (rules::w_over_budget(n) && !g_stream_bad) {   // fail closed: later W's get the game's size, the ring drops to 1.5x for good
+            g_stream_bad = true;
+            if (g_pool_main) wr<uint32_t>(g_pool_main + kStreamSizeVar, kGameStreamSize);
+            publish_dense();
+        }
+        pool_line(rules::w_over_budget(n), "grass pool: instance stream 0x%llx drawn for the first time (%zu distinct so far, high-water %zu, the heap covers %u)%s",
+                  static_cast<unsigned long long>(w), n, g_w_high, rules::kPool, rules::w_over_budget(n) ? ": MORE than the heap was sized for (stream size back to the game's, the ring falls back)" : "");
     }
     if (room >= kStreamSize / 2) return;
     if (!g_stream_bad)
@@ -554,7 +560,15 @@ int heap_hook(::Ctx *c, uint64_t, void *) {
     uint64_t sets = 0;
     {
         std::lock_guard<std::mutex> g(g_mu);
-        if (g_heap_seen) return 0;   // made once; a second call runs as the game has it
+        if (g_heap_seen) {   // made once; a second call runs as the game has it, and the heap it makes is not larger: fail closed
+            if (g_pool_reserved && !g_stream_bad) {
+                g_stream_bad = true;
+                wr<uint32_t>(g_pool_main + kStreamSizeVar, kGameStreamSize);
+                NXLOG_W(kTag, "grass pool: the heaps' creator ran again: the instance stream size is the game's again, the dense ring stays at 1.5x");
+                publish_dense();
+            }
+            return 0;
+        }
         g_heap_seen = true;
         const uint32_t have = cfg && nxrt::mem::is_mapped(cfg + kHeapCfgGpu, 4) ? rd<uint32_t>(cfg + kHeapCfgGpu) : 0;
         if (have != kGameGpuHeap) {

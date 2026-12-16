@@ -136,6 +136,9 @@ inline bool reserve_fits(int64_t budget_mb, const Reserve &need, uint64_t kernel
     return budget_mb > 0 && (static_cast<uint64_t>(budget_mb) << 20) >= need.total() && kernel_left >= need.sets + headroom;
 }
 
+// Rule 7: more distinct W's drawn than the heap was made larger for (kPool of kStreamSize each): the stream size goes back to the game's.
+inline bool w_over_budget(size_t distinct) { return distinct > kPool; }
+
 // Rule 8: the dense grass ring may pass 1.5x (features/gfx_ns2.cpp): everything was reserved (rule 7: the sets, the GPU heap grown
 // and the stream size written, the hooks registered), the stream of the frames drawn so far is ours, X's constructor hook has run
 // (an exe without the site never gets here: the cap stays 1.5x, the behaviour before issue 0057) and every X alive holds a set.

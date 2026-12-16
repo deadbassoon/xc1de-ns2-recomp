@@ -2,7 +2,7 @@
 id: 0064
 title: Grass pool: link the extra cell-pool blocks from entry hooks on X's constructor and teardown (re-lift)
 type: chore
-status: fix-ready
+status: in-progress
 severity: S3
 area: gfx
 found_in: dev@0bd998f
@@ -505,3 +505,9 @@ Debug mode on, `[xc1de] grass_distance = 4`, `grass_dense_max = 2.5`, `[memory] 
      the mapped check before recording W (or undo the record on that path).
   No game runs in this leg (the user's meeting): build, unit tests, check.ps1, commit. The 60 s no-site smoke and one
   pool_grass.tt run follow after the meeting, then the final review, merge and install.
+- 2026-12-15 (xc1de-feature, review round 7 fixes, no game runs): (1) `heap_hook`: a later call of 0x75b2a0 after a reservation puts the stream
+  size word back to `kGameStreamSize`, sets the stream-bad state (ring 1.5x) and logs one W line, then runs the creator. (2) `stream_check`:
+  the distinct-W count past `rules::kPool` (new `rules::w_over_budget`) sets stream-bad and writes `kGameStreamSize` back for later W's.
+  (3) `stream_check` records W as seen only after `is_mapped` passes. Unit `w_budget` added (OK, 0 failed); build ok; check.ps1 ok.
+  Status stays in-progress; the 60 s no-site smoke and a pool_grass.tt run follow after the meeting.
+- 2026-12-15 18:40: status fix-ready -> in-progress
