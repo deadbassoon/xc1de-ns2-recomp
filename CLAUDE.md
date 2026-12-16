@@ -34,6 +34,7 @@ Read this first, then the doc for the task at hand. Keep this file short; detail
 | `new-worktree.ps1 <topic> [-From dev] [-Existing]` | branch + worktree + ASTC sources + plan stub |
 | `build-dll.ps1` | `xc1de_rt.dll` into `<root>\build\rt` (~10 min cold, seconds warm). No re-lift needed for `xc1de/src` or RT changes |
 | `agent-run.ps1 -Seconds 60 [-Set sec.key=v,...] [-Shots 600,1200] [-Script x.tt] [-Save fixture] [-DebugMode]` | timed sandboxed run of this branch's DLL; prints PASS/FAIL + summary |
+| `sandbox-prune.ps1 [-WhatIf]` | bounds `work\sandbox` (old runs, unused sandboxes, low space); agent-run runs it before each run |
 | `install.ps1` | **user's step** (or Claude's when asked): DLL into `F:\Games\XB`, manifest check, `INSTALLED.txt`, verify queue |
 | `issue.ps1 new/list/show/set/index/queue/ingest` | the issue tracker |
 | `tools/ci/check.ps1` | conventions check: run before every merge into dev |
