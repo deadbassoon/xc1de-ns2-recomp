@@ -2,7 +2,7 @@
 id: 0083
 title: MT replay A3: convert the remaining sync sites, move the submit to the back end
 type: feature
-status: in-progress
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@75edcb6
@@ -159,8 +159,33 @@ the reference ini's and agent-run's own (`xc1de.fps=120`, `debug.enabled=1`, ...
    difference (+0.006, noise)**: in Colony 9 one replay submission a frame ends on the back end, and the front's end wait was already tiny
    (0.006 ms/frame waiting); the submit (~0.1 ms) moves off the render thread but the present drains right after. 1 % lows interleaved:
    inline and thread alike (the leg-1 inline 44 vs thread 25 was time of day).
-   Not yet run (series stopped for the pause): validation (`gfx.validation=1`, thread async), device-lost (`nvn.test_device_lost=4000`, thread
-   async), film_0027 + `film_slots.py` (pacing, thread async), the 60 s default smoke, `tools\ci\check.ps1`.
+
+**Guards** (DLL ee229e6, `work\l2-rt`; resumed 09:17 in the main session, OBS/GSM attached):
+7. **Validation, thread + async end**: perf_rotate `091728` (`xc1de.fps=120, nvn.replay_backend=thread, gfx.validation=1`, 300 s): PASS,
+   PERF_END reached; the only VUID is the known `VUID-RuntimeSpirv-maxCombinedClipAndCullDistances-00710` (8x, 0063): **no new VUID**.
+8. **Device-lost, thread + async end**: `092122` (`nvn.test_device_lost=4000`, 75 s): the simulated loss came from the async submit on nvn-vk
+   (`nvn async submit(vkQueueSubmit2)`) at 40.5 s; report and log name a pass (`stage 0x1: pass 3840x2160 c1:97 d:129`); the game ran on to
+   64.8 s, no hang. Verdict FAIL by design (a device-lost report).
+9. **Pacing**: film_0027 `092302` (thread, `nvn.film_slot_trace=1`, 440 s): PASS; `film_slots.py`: **PASS**, 0 steps back in 2813
+   presents, 0 unmatched inside a film (film 1: 140 of 743 pictures never shown, ends on #730 of 743; film 2: 83 of 128 never shown; run
+   lengths mostly 4 presents). No earlier thread-mode film run to compare the never-shown counts with: inline on the same DLL in step 12.
+10. **Smoke** `092940` (defaults, 60 s): PASS. `tools\ci\check.ps1`: ok.
+
+**Review fix** (6f000a5, DLL `build\rt`; F: ran full at ~09:57, see History):
+11. **Back-end throws + validation**: perf_rotate `093209` (`nvn.replay_backend=thread, gfx.validation=1, nvn.test_throw_every=997`, 300 s;
+    the throw is now injected on nvn-vk when the end is async): PASS, PERF_END; 12 submissions threw on nvn-vk, each dropped and each followed
+    by `replay state reset before submission N` on the render thread; the game ran on. VUIDs: the known ClipDistance one (8x),
+    `vkGetDeviceFaultInfoEXT-device-07336` (9x: `gpu_report` queries the fault info on every render throw, also on the synced path), and
+    **`vkCmdBeginRendering-09592` / `vkCmdDraw-09600` 30x each, one burst after each dropped submission**: the front's tracked image layouts
+    include the dropped submission's transitions. Comparison `095303` (same, `nvn.rec_async_end=0`: the throw is on the front, before
+    `record(f)`): no layout VUID, 12 throws, but not equal: a throw before the recording leaves no tracked transition behind. A record that
+    throws on nvn-vk under A2's synced end (or anything that throws late in a recording) drops the same transitions: the abort path has never
+    rolled the layout tracking back. Out of scope here (follow-up issue); it needs a throw, and the game runs on.
+12. **Pacing, inline vs thread** (film_0027, `nvn.film_slot_trace=1`, 440 s; logs moved to the session scratchpad when F: filled):
+    `093603` inline: film_slots **PASS**, 0 steps back / 2775 presents, never shown 137 + 84; `094242` thread: **PASS**, 0 / 2788, never shown
+    144 + 86 (and 140 + 83 in step 9): thread mode skips the same pictures as inline (a 30 fps film at ~110 presents/s).
+13. **Smoke** `094919` (defaults, 60 s): PASS. Unit tests: 169/170 with a sandbox game starting beside it (`gfx_scene`'s env screenshot
+    not yet written when read: 3 failures in a row under that load); alone `gfx_scene`, `gfx_nvn_rec` (15/15), `gfx_nvn_mask_clear` pass.
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
@@ -170,7 +195,9 @@ the reference ini's and agent-run's own (`xc1de.fps=120`, `debug.enabled=1`, ...
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Defaults (inline): play 10 minutes in Colony 9: picture and fps as before (nothing changes without the debug keys).
+2. Optional, thread mode: `[debug] enabled = 1`, `[nvn] replay_backend = thread`: walk in Colony 9 and into the Gaur Plain cutscene:
+   same picture, no stall or freeze at boot or at the cut; the log has no `a record threw on nvn-vk` line.
 
 ## History
 - 2026-12-16 07:51: new
@@ -187,3 +214,9 @@ the reference ini's and agent-run's own (`xc1de.fps=120`, `debug.enabled=1`, ...
   `-Seconds 75 -Set xc1de.fps=120,nvn.replay_backend=thread,nvn.test_device_lost=4000` (report names a pass, no hang); film_0027.tt `-Seconds 440
   -Set xc1de.fps=120,nvn.replay_backend=thread,nvn.film_slot_trace=1` + `py -3 tools\dev\film_slots.py <run>`; 60 s default smoke;
   `tools\ci\check.ps1`; then fill Verify steps and set fix-ready. Scratch runner: series2.sh pattern (all `-DebugMode -Save film-0027`).
+- 2026-12-16 09:35 (main session): guards on ee229e6 all hold (Regression check 7-10). Review (`/code-review high`): one finding: a record
+  that throws on nvn-vk drops the submission after the front moved on, and nothing reset the front's replay state (the synced end's catch
+  runs `replay_abort_submit`). Fixed in 6f000a5: the render thread runs it before its next submission; `test_throw_every` injects on nvn-vk
+  when the end is async. Rerun 11-13: reset logged after every drop, game runs on; the layout VUIDs after a drop are the abort path's
+  (pre-existing, follow-up). **F: is full** (0 bytes at 09:57: `work\` holds 150 GB of sandbox runs); the last run's end shot failed to write.
+- 2026-12-16 10:00: status in-progress -> fix-ready
