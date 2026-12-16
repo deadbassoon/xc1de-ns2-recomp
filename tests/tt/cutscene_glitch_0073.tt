@@ -1,0 +1,170 @@
+# Issue 0073: Gaur Plain cutscene glitch (black stretched triangles on Juju and black texture patches on the first frames after
+# the cutscene's cut to Juju and the old man). Loads slot 1 of fixture cutscene-glitch (the user's save just before the trigger),
+# walks straight forward (the trigger fades to black at ~340 frames of walking), then a shot every 10 frames (c01-c72)
+# through the cut to Juju (frames 808-830 of walking at 120 fps: around c58-c60). Shots on every frame (tried) hid the glitch.
+#   powershell -File tools\dev\agent-run.ps1 -Save cutscene-glitch -Script tests\tt\cutscene_glitch_0073.tt -Seconds 190 -DebugMode -UserIni
+# Check the place first (log: mpfmap/ma0301; shot `loaded`), then look at the c* shots after the cut: the glitch is black triangles stretched
+# across Juju's hair and back on 1-3 frames right after the cut (run 20261215-230132, shot c60).
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 40000
+@shot loaded
+@log WALK start
+stick left 0 1
+wait 240
+@shot c01
+wait 10
+@shot c02
+wait 10
+@shot c03
+wait 10
+@shot c04
+wait 10
+@shot c05
+wait 10
+@shot c06
+wait 10
+@shot c07
+wait 10
+@shot c08
+wait 10
+@shot c09
+wait 10
+@shot c10
+wait 10
+@shot c11
+wait 10
+@shot c12
+wait 10
+@shot c13
+wait 10
+@shot c14
+wait 10
+@shot c15
+wait 10
+@shot c16
+wait 10
+@shot c17
+wait 10
+@shot c18
+wait 10
+@shot c19
+wait 10
+@shot c20
+wait 10
+@shot c21
+wait 10
+@shot c22
+wait 10
+@shot c23
+wait 10
+@shot c24
+wait 10
+@shot c25
+wait 10
+@shot c26
+wait 10
+@shot c27
+wait 10
+@shot c28
+wait 10
+@shot c29
+wait 10
+@shot c30
+wait 10
+@shot c31
+wait 10
+@shot c32
+wait 10
+@shot c33
+wait 10
+@shot c34
+wait 10
+@shot c35
+wait 10
+@shot c36
+wait 10
+stick left 0 0
+@log WALK end
+@shot c37
+wait 10
+@shot c38
+wait 10
+@shot c39
+wait 10
+@shot c40
+wait 10
+@shot c41
+wait 10
+@shot c42
+wait 10
+@shot c43
+wait 10
+@shot c44
+wait 10
+@shot c45
+wait 10
+@shot c46
+wait 10
+@shot c47
+wait 10
+@shot c48
+wait 10
+@shot c49
+wait 10
+@shot c50
+wait 10
+@shot c51
+wait 10
+@shot c52
+wait 10
+@shot c53
+wait 10
+@shot c54
+wait 10
+@shot c55
+wait 10
+@shot c56
+wait 10
+@shot c57
+wait 10
+@shot c58
+wait 10
+@shot c59
+wait 10
+@shot c60
+wait 10
+@shot c61
+wait 10
+@shot c62
+wait 10
+@shot c63
+wait 10
+@shot c64
+wait 10
+@shot c65
+wait 10
+@shot c66
+wait 10
+@shot c67
+wait 10
+@shot c68
+wait 10
+@shot c69
+wait 10
+@shot c70
+wait 10
+@shot c71
+wait 10
+@shot c72
+wait 10
+@log SHOTS end
+@sleep 2000
+@pass
