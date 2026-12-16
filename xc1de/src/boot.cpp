@@ -50,6 +50,7 @@
 #include "features/main_spin.h"
 #include "features/framerate.h"
 #include "features/fx_arena.h"
+#include "features/mem_partitions.h"
 #include "features/grass_draw.h"
 #include "features/gfx_ns2.h"
 #include "features/input.h"
@@ -484,6 +485,7 @@ int main(int argc, char **argv) {
 
     // Graphics options (features/gfx_ns2.cpp): lib_nx.ini overrides (before the guest first mounts the RomFS), map distances and the
     // F1 options applied live (they check the build of main before they hook or write anything).
+    xc1de_mem::install(main_base);   // heap probe ([memory] heap_probe, debug key, issue 0066); sampled from fx_arena's frame begin
     xc1de_fx_arena::install(main_base);   // the effect renderer's render-list arena, enlarged (grass distance overflows the game's); first: the grass setting asks it
     xc1de_gfx::install(main_base);
     xc1de_grass_draw::install(main_base);  // the dense grass group's per-frame draw in host code (issue 0060; needs its entry hook site)

@@ -61,3 +61,7 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-15 02:46: type bug -> chore; area  -> tooling; severity S3 -> S4
 - 2026-12-15 (main session): moved from feature/write-watch-split (filed there as 0056, a number dev had taken).
 - 2026-12-15 03:37: status new -> triaged
+- 2026-12-15 (main session): related: `summary.json` is written with a UTF-8 BOM, so `json.load(open(p))` fails ("Expecting value:
+  line 1 column 1") and two agents reported the file as empty (0064 run 20261215-182128, 0066 runs). Readers need
+  `encoding='utf-8-sig'`; better, write it without a BOM (PowerShell 5.1 `Out-File -Encoding utf8` adds one; use
+  `[IO.File]::WriteAllText(p, s, (New-Object Text.UTF8Encoding $false))`). Also `last_hitch` is an object list with PSPath noise.
