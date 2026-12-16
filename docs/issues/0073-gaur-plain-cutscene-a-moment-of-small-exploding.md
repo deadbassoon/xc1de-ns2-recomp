@@ -2,7 +2,7 @@
 id: 0073
 title: Gaur Plain cutscene: a moment of small exploding vertices and random black texture flickers at the trigger
 type: bug
-status: new
+status: triaged
 severity: S2
 area: gfx
 found_in: dev@75edcb6
@@ -31,8 +31,8 @@ just before the trigger: fixture `cutscene-glitch` (tests/fixtures.tsv; user slo
 `F:\Games\XB\work\logs\play-1797403508.log` (ma0301, ends 22:49).
 
 ## Repro
-1. `agent-run.ps1 -Save cutscene-glitch` with the user's settings above (and without the capture), load slot 1, walk into the
-   trigger (direction: ask the user / find it), watch the cutscene start; shots around it.
+1. `agent-run.ps1 -Save cutscene-glitch` with the user's settings above (and without the capture), load slot 1, walk straight
+   forward ~5 s (the user's direction, 2026-12-15) into the trigger, watch the cutscene start; shots around it.
 
 ## Expected / Actual
 - Expected:
@@ -64,3 +64,6 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-15 22:56: new
+- 2026-12-15 (main session): user: walk straight forward ~5 s from the save; never seen before tonight (before the 0060/0064
+  re-lift); happens every time. Next: xc1de-investigator.
+- 2026-12-15 23:00: status new -> triaged
