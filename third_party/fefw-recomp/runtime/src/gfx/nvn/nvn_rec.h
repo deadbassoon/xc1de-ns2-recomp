@@ -10,6 +10,8 @@
 //            (`nvn-vk`) plays into the command buffer: the front publishes at each pass end (end_rendering) and every [nvn] rec_publish
 //            records; sync() publishes and waits until the back end has played everything, after which the front owns the buffer again.
 //            One back end per process; one Rec at a time records through it (the replay's submission: render thread only).
+//            Issue 0083 (A3): a submission may end without a sync (end_async): its last record ends and submits the buffer on nvn-vk,
+//            and the next submission's records follow in the same stream (each Rec::reset queues the switch to its buffer).
 // Every site that records into the command buffer directly goes through Frame::cmd(), which calls sync() first: in loopback the records
 // made so far reach the buffer before the direct command. With [nvn] rec_hash on, loopback also hashes each record at this API (the
 // "front" hash) and nvn_rec_hash compares it per submission with the hash of what the player issued, and counts direct calls made while
@@ -43,15 +45,21 @@ struct RecStats {
     uint64_t records = 0;        // records queued
     uint64_t publishes = 0;      // hand-overs to the back end
     uint64_t busy_cyc = 0;       // back end: time spent playing records
+    uint64_t async_ends = 0;     // submissions ended on the back end (Rec::end_async, issue 0083)
 };
 RecStats rec_stats();
 // Frame::cmd() synced records (loopback / thread) for a direct site: counted per call site. The `backend thread` rstats line lists the
 // sites that synced most since the last line (and clears the counts). Render thread.
 void rec_note_sync(const char* file, uint32_t line);
 std::string rec_sync_sites(double frames, int top);
-// Render thread: the Rec that records through the back end now (if any) syncs. For paths that destroy objects at once (after idling the
-// GPU), so no queued record still names them.
+// Render thread: the back end plays everything queued (the Rec that records through it now syncs; with none, what earlier submissions left,
+// issue 0083). For paths that destroy objects at once (after idling the GPU), so no queued record still names them.
 void rec_sync_active();
+// Any thread (a no-op on nvn-vk itself): the submissions handed to the back end with Rec::end_async have reached the queue. Called before
+// anything else is put on the queue or the queue is idled (issue 0083), so queue order stays recording order.
+void rec_drain_submits();
+// nvn-vk only, from an end_async player: a record of this submission threw while it played (the rest was skipped). Clears the flag.
+bool rec_take_fault();
 
 namespace rec_detail {
 template <class F> struct Sig;
@@ -86,6 +94,10 @@ public:
     void drop();
     // The end of the submission's recording (after its last sync): the back end may sleep until the next one.
     void end();
+    // Thread mode, issue 0083 (A3): the end of the submission's recording without a sync. `play` (with a copy of `bytes` of `payload`) is
+    // queued as the submission's last record and runs on nvn-vk after everything recorded before it, also after a record that threw
+    // (rec_take_fault): it ends the command buffer and submits it. The front goes on at once; this Rec records nothing more (inline after).
+    void end_async(rec_detail::PlayFn play, const void* payload, size_t bytes);
     // Switch to another command buffer of the same submission (split_flush): the caller has synced.
     void retarget(VkCommandBuffer cb);
     VkCommandBuffer handle() const { return cb_; }   // identity only (caches keyed by buffer); recording directly goes through Frame::cmd()
@@ -94,6 +106,10 @@ public:
     // Plays every pending record into the command buffer (thread: waits until the back end has). A no-op inline (nothing is ever pending).
     void sync() {
         if (pending_) play();
+    }
+    // Tests only ([nvn] test_throw_every, issue 0083): a record that throws std::bad_alloc where it plays (nvn-vk in thread mode).
+    void test_throw_record() {
+        alloc(8, +[](VkCommandBuffer, const void*) { throw std::bad_alloc(); });
     }
     uint64_t records_played() const { return played_; }
     uint32_t pending() const { return pending_; }
@@ -144,6 +160,10 @@ public:
     void end_debug_label() { cmd<&vkCmdEndDebugUtilsLabelEXT>(); }
     void set_checkpoint(const void* marker) { cmd<&vkCmdSetCheckpointNV>(marker); }   // an interned, stable marker (Device::intern_checkpoint)
     void fill_buffer(VkBuffer b, VkDeviceSize o, VkDeviceSize n, uint32_t v) { cmd<&vkCmdFillBuffer>(b, o, n, v); }
+    void copy_query_pool_results(VkQueryPool p, uint32_t f, uint32_t n, VkBuffer d, VkDeviceSize o, VkDeviceSize st, VkQueryResultFlags fl) {
+        cmd<&vkCmdCopyQueryPoolResults>(p, f, n, d, o, st, fl);
+    }
+    void write_timestamp(VkPipelineStageFlagBits s, VkQueryPool p, uint32_t q) { cmd<&vkCmdWriteTimestamp>(s, p, q); }
 
     // ---- pointer arguments: the data is copied into the record ----
     void set_blend_constants(const float c[4]) { if (!loop_) vkCmdSetBlendConstants(cb_, c); else enc_blend_constants(c); }
@@ -199,6 +219,26 @@ public:
         if (!loop_) vkCmdUpdateBuffer(cb_, b, o, n, d); else enc_update_buffer(b, o, n, d);
     }
     void copy_buffer(VkBuffer s, VkBuffer d, uint32_t n, const VkBufferCopy* r) { if (!loop_) vkCmdCopyBuffer(cb_, s, d, n, r); else enc_copy_buffer(s, d, n, r); }
+    // Issue 0083 (A3): the direct sites that synced most (reports, copies, masked clears, write-backs) record through these.
+    void set_viewport(uint32_t f, uint32_t n, const VkViewport* p) { if (!loop_) vkCmdSetViewport(cb_, f, n, p); else enc_viewport1(f, n, p); }
+    void set_scissor(uint32_t f, uint32_t n, const VkRect2D* p) { if (!loop_) vkCmdSetScissor(cb_, f, n, p); else enc_scissor1(f, n, p); }
+    void copy_buffer_to_image(VkBuffer s, VkImage d, VkImageLayout l, uint32_t n, const VkBufferImageCopy* r) {
+        if (!loop_) vkCmdCopyBufferToImage(cb_, s, d, l, n, r); else enc_bic(0, d, l, s, n, r);
+    }
+    void copy_image_to_buffer(VkImage s, VkImageLayout l, VkBuffer d, uint32_t n, const VkBufferImageCopy* r) {
+        if (!loop_) vkCmdCopyImageToBuffer(cb_, s, l, d, n, r); else enc_bic(1, s, l, d, n, r);
+    }
+    void copy_image(VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageCopy* r) {
+        if (!loop_) vkCmdCopyImage(cb_, s, sl, d, dl, n, r); else enc_copy_image(s, sl, d, dl, n, r, nullptr, VK_FILTER_NEAREST);
+    }
+    void blit_image(VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageBlit* r, VkFilter f) {
+        if (!loop_) vkCmdBlitImage(cb_, s, sl, d, dl, n, r, f); else enc_copy_image(s, sl, d, dl, n, nullptr, r, f);
+    }
+    // The Vulkan 1.0 barrier (a few direct sites use it; inline must keep making the same call).
+    void pipeline_barrier(VkPipelineStageFlags ss, VkPipelineStageFlags ds, VkDependencyFlags fl, uint32_t nm, const VkMemoryBarrier* m, uint32_t nb,
+                          const VkBufferMemoryBarrier* b, uint32_t ni, const VkImageMemoryBarrier* i) {
+        if (!loop_) vkCmdPipelineBarrier(cb_, ss, ds, fl, nm, m, nb, b, ni, i); else enc_barrier1(ss, ds, fl, nm, m, nb, b, ni, i);
+    }
 
     static constexpr size_t kChunkWords = 8192;   // 64 KiB; a larger record gets a chunk of its own
 
@@ -236,6 +276,12 @@ private:
     void enc_label(const VkDebugUtilsLabelEXT* l);
     void enc_update_buffer(VkBuffer b, VkDeviceSize o, VkDeviceSize n, const void* d);
     void enc_copy_buffer(VkBuffer s, VkBuffer d, uint32_t n, const VkBufferCopy* r);
+    void enc_viewport1(uint32_t f, uint32_t n, const VkViewport* p);
+    void enc_scissor1(uint32_t f, uint32_t n, const VkRect2D* p);
+    void enc_bic(int to_buffer, VkImage i, VkImageLayout l, VkBuffer b, uint32_t n, const VkBufferImageCopy* r);
+    void enc_copy_image(VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageCopy* c, const VkImageBlit* b, VkFilter f);
+    void enc_barrier1(VkPipelineStageFlags ss, VkPipelineStageFlags ds, VkDependencyFlags fl, uint32_t nm, const VkMemoryBarrier* m, uint32_t nb,
+                      const VkBufferMemoryBarrier* b, uint32_t ni, const VkImageMemoryBarrier* i);
 
     VkCommandBuffer cb_ = VK_NULL_HANDLE;
     bool loop_ = false;      // records instead of calling (loopback or thread)
@@ -249,6 +295,7 @@ private:
     size_t chunk_ = 0;
     uint32_t pending_ = 0;   // records not played yet (thread: queued since the last sync)
     uint64_t played_ = 0;
+    uint64_t start_ = 0;     // thread: the back end's record count when this Rec took it over (records before it belong to earlier submissions)
 };
 
 }  // namespace nxrt::nvn

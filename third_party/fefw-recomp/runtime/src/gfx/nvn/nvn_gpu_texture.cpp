@@ -1008,7 +1008,7 @@ void move_layout(Frame& f, TexGpu& g, VkImageLayout to) {
 // Copies buffer regions (already offset to the staging buffer) into every level of the image, then leaves it readable by shaders.
 void copy_regions_to_image(Frame& f, TexGpu& g, VkBuffer buf, const std::vector<VkBufferImageCopy>& regions) {
     move_layout(f, g, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    vkCmdCopyBufferToImage(f.cmd(), buf, g.img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, static_cast<uint32_t>(regions.size()), regions.data());
+    f.rec.copy_buffer_to_image(buf, g.img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, static_cast<uint32_t>(regions.size()), regions.data());
     move_layout(f, g, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 

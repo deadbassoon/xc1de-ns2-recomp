@@ -194,11 +194,11 @@ BufRef mirror_capture_bind(uint64_t gpu_address, uint64_t size, bool write, bool
 // [nvn] trace_gfx_wb (debug, issue 0011): each graphics storage write binding (shader, size) logged once; the written-back ones of at
 // most 64 B are then watched at every submit-time capture and their CPU-side changes logged. `host`: the binding's bytes in the pool.
 void mirror_gfx_write_probe(uint64_t gpu_address, uint64_t size, const char* hash, bool written_back, const uint8_t* host);
-void mirror_capture_update(VkCommandBuffer cb, uint64_t gpu_address, const void* data, uint32_t size);
+void mirror_capture_update(Rec& r, uint64_t gpu_address, const void* data, uint32_t size);   // through the replay's Rec (issue 0083)
 void mirror_capture_begin(Frame& f);
 std::shared_ptr<void> mirror_capture_take();          // game thread, in the submit call (null: no submit-time capture)
 void mirror_capture_set(std::shared_ptr<void> cap);   // render thread: the capture of the submission about to start
-void mirror_capture_end(VkCommandBuffer cb);
+void mirror_capture_end(Rec& r);   // through the replay's Rec (issue 0083)
 uint64_t mirror_capture_no_chunk_escapes();           // render thread: cumulative kEscNoChunk escape counter
 void vram_log_periodic();                             // thread-safe: periodic VRAM + pool copy usage log line
 uint64_t staging_overflow_count();                    // render thread: upload overflow allocations since start

@@ -1613,7 +1613,7 @@ void mirror_gfx_write_probe(uint64_t gpu_address, uint64_t size, const char* has
     }
 }
 
-void mirror_capture_update(VkCommandBuffer cb, uint64_t gpu_address, const void* data, uint32_t size) {
+void mirror_capture_update(Rec& r, uint64_t gpu_address, const void* data, uint32_t size) {
     if (!mirror_capture_on() || !size) return;
     MemoryPool* mp = nullptr;
     PoolGpu* pg = nullptr;
@@ -1637,7 +1637,7 @@ void mirror_capture_update(VkCommandBuffer cb, uint64_t gpu_address, const void*
         uint64_t c_lo = 0, c_hi = 0;
         mirror_chunk_bounds(m, ci, &c_lo, &c_hi);
         if (poff >= c_lo && end_off <= c_hi)
-            vkCmdUpdateBuffer(cb, m.chunks[ci].buffer, poff - c_lo, size, data);
+            r.update_buffer(m.chunks[ci].buffer, poff - c_lo, size, data);
     }
 }
 
@@ -1862,17 +1862,17 @@ void mirror_capture_begin(Frame& f) {
 }
 
 // End of a submission (no pass open): what its commands wrote into the copies goes back to the pools before its serial signals.
-void mirror_capture_end(VkCommandBuffer cb) {
+void mirror_capture_end(Rec& r) {
     if (g_cap_wb.empty()) return;
     std::sort(g_cap_wb.begin(), g_cap_wb.end(), [](const CapWrite& a, const CapWrite& b) { return a.m != b.m ? a.m < b.m : a.lo < b.lo; });
-    memory_barrier(cb);
+    memory_barrier(r);
     static std::vector<VkBufferCopy> wb_batch;
     wb_batch.clear();
     VkBuffer cur_src = VK_NULL_HANDLE, cur_dst = VK_NULL_HANDLE;
     auto emit_batch = [&] {
         for (size_t off = 0; off < wb_batch.size(); off += 64) {
             const uint32_t take = static_cast<uint32_t>(std::min<size_t>(64, wb_batch.size() - off));
-            vkCmdCopyBuffer(cb, cur_src, cur_dst, take, wb_batch.data() + off);
+            r.copy_buffer(cur_src, cur_dst, take, wb_batch.data() + off);
         }
         wb_batch.clear();
     };
@@ -1913,7 +1913,7 @@ void mirror_capture_end(VkCommandBuffer cb) {
     }
     emit_batch();
     g_cap_wb.clear();
-    memory_barrier(cb);
+    memory_barrier(r);
 }
 
 BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {

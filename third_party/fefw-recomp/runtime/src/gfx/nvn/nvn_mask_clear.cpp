@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "nvn_rec.h"
 #include "nxrt/log.h"
 #include "vk_gauges.h"
 
@@ -224,8 +225,54 @@ VkPipeline MaskClear::ds_pipeline_for(const VkFormat* color_formats, uint32_t co
     return pipe;
 }
 
+namespace {
+// Where the commands go: a command buffer directly, or the replay's Rec (inline: the same calls at once).
+struct CbOut {
+    VkCommandBuffer cb;
+    void bind(VkPipeline p) { vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p); }
+    void viewport(const VkViewport& v) { vkCmdSetViewport(cb, 0, 1, &v); }
+    void scissor(const VkRect2D& r) { vkCmdSetScissor(cb, 0, 1, &r); }
+    void stencil_write_mask(uint32_t m) { vkCmdSetStencilWriteMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, m); }
+    void stencil_reference(uint32_t v) { vkCmdSetStencilReference(cb, VK_STENCIL_FACE_FRONT_AND_BACK, v); }
+    void push(VkPipelineLayout l, uint32_t n, const void* d) { vkCmdPushConstants(cb, l, VK_SHADER_STAGE_FRAGMENT_BIT, 0, n, d); }
+    void draw3() { vkCmdDraw(cb, 3, 1, 0, 0); }
+};
+struct RecOut {
+    Rec& r;
+    void bind(VkPipeline p) { r.bind_pipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, p); }
+    void viewport(const VkViewport& v) { r.set_viewport(0, 1, &v); }
+    void scissor(const VkRect2D& s) { r.set_scissor(0, 1, &s); }
+    void stencil_write_mask(uint32_t m) { r.set_stencil_write_mask(VK_STENCIL_FACE_FRONT_AND_BACK, m); }
+    void stencil_reference(uint32_t v) { r.set_stencil_reference(VK_STENCIL_FACE_FRONT_AND_BACK, v); }
+    void push(VkPipelineLayout l, uint32_t n, const void* d) { r.push_constants(l, VK_SHADER_STAGE_FRAGMENT_BIT, 0, n, d); }
+    void draw3() { r.draw(3, 1, 0, 0); }
+};
+}  // namespace
+
 bool MaskClear::record_depth_stencil(VkCommandBuffer cb, const VkFormat* color_formats, uint32_t color_count, VkFormat depth_format, bool has_stencil,
                                      uint32_t sample_count, bool write_depth, float depth, uint32_t stencil_mask, uint32_t stencil_value, VkRect2D rect) {
+    CbOut o{cb};
+    return record_ds_to(o, color_formats, color_count, depth_format, has_stencil, sample_count, write_depth, depth, stencil_mask, stencil_value, rect);
+}
+bool MaskClear::record_depth_stencil(Rec& r, const VkFormat* color_formats, uint32_t color_count, VkFormat depth_format, bool has_stencil,
+                                     uint32_t sample_count, bool write_depth, float depth, uint32_t stencil_mask, uint32_t stencil_value, VkRect2D rect) {
+    RecOut o{r};
+    return record_ds_to(o, color_formats, color_count, depth_format, has_stencil, sample_count, write_depth, depth, stencil_mask, stencil_value, rect);
+}
+bool MaskClear::record(VkCommandBuffer cb, VkFormat color_format, uint32_t total_attachments, uint32_t attachment, uint32_t mask,
+                       uint32_t kind, const uint32_t value[4], VkRect2D rect, uint32_t sample_count) {
+    CbOut o{cb};
+    return record_to(o, color_format, total_attachments, attachment, mask, kind, value, rect, sample_count);
+}
+bool MaskClear::record(Rec& r, VkFormat color_format, uint32_t total_attachments, uint32_t attachment, uint32_t mask,
+                       uint32_t kind, const uint32_t value[4], VkRect2D rect, uint32_t sample_count) {
+    RecOut o{r};
+    return record_to(o, color_format, total_attachments, attachment, mask, kind, value, rect, sample_count);
+}
+
+template <class Out>
+bool MaskClear::record_ds_to(Out& o, const VkFormat* color_formats, uint32_t color_count, VkFormat depth_format, bool has_stencil,
+                             uint32_t sample_count, bool write_depth, float depth, uint32_t stencil_mask, uint32_t stencil_value, VkRect2D rect) {
     if (!dev_ || color_count > kMaxAttachments || depth_format == VK_FORMAT_UNDEFINED) return false;
     if (sample_count == 0 || (sample_count & (sample_count - 1)) != 0 || sample_count > 64) return false;
     stencil_mask &= 0xff;
@@ -241,17 +288,18 @@ bool MaskClear::record_depth_stencil(VkCommandBuffer cb, const VkFormat* color_f
     const float z = std::min(1.0f, std::max(0.0f, depth));
     const VkViewport vpt = {static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(w), static_cast<float>(h), z, z};
     const VkRect2D scissor = {{x0, y0}, {w, h}};
-    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
-    vkCmdSetViewport(cb, 0, 1, &vpt);
-    vkCmdSetScissor(cb, 0, 1, &scissor);
-    vkCmdSetStencilWriteMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, stencil_mask);
-    vkCmdSetStencilReference(cb, VK_STENCIL_FACE_FRONT_AND_BACK, stencil_value & 0xff);
-    vkCmdDraw(cb, 3, 1, 0, 0);
+    o.bind(pipe);
+    o.viewport(vpt);
+    o.scissor(scissor);
+    o.stencil_write_mask(stencil_mask);
+    o.stencil_reference(stencil_value & 0xff);
+    o.draw3();
     return true;
 }
 
-bool MaskClear::record(VkCommandBuffer cb, VkFormat color_format, uint32_t total_attachments, uint32_t attachment, uint32_t mask,
-                       uint32_t kind, const uint32_t value[4], VkRect2D rect, uint32_t sample_count) {
+template <class Out>
+bool MaskClear::record_to(Out& o, VkFormat color_format, uint32_t total_attachments, uint32_t attachment, uint32_t mask,
+                          uint32_t kind, const uint32_t value[4], VkRect2D rect, uint32_t sample_count) {
     if (!dev_) return false;
     if (total_attachments == 0 || total_attachments > kMaxAttachments || attachment >= total_attachments || kind > 2) return false;
     if (sample_count == 0 || (sample_count & (sample_count - 1)) != 0 || sample_count > 64) return false;
@@ -273,11 +321,11 @@ bool MaskClear::record(VkCommandBuffer cb, VkFormat color_format, uint32_t total
 
     const VkViewport vpt = {static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(w), static_cast<float>(h), 0.0f, 1.0f};
     const VkRect2D scissor = {{x0, y0}, {w, h}};
-    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
-    vkCmdSetViewport(cb, 0, 1, &vpt);
-    vkCmdSetScissor(cb, 0, 1, &scissor);
-    vkCmdPushConstants(cb, layout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, kPushBytes, pc);
-    vkCmdDraw(cb, 3, 1, 0, 0);
+    o.bind(pipe);
+    o.viewport(vpt);
+    o.scissor(scissor);
+    o.push(layout_, kPushBytes, pc);
+    o.draw3();
     return true;
 }
 

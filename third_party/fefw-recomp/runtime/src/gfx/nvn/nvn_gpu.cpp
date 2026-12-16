@@ -244,18 +244,21 @@ thread_local bool t_reporting_render_throw = false;
 // [nvn] test_throw_every = N (tests only): every Nth recorded submission and every Nth present throws std::bad_alloc, to check that
 // a failed render job costs a frame and nothing else.
 static const nxrt::ConfigValue<int64_t> g_test_throw_every{"nvn", "test_throw_every", 0};   // live
-void test_throw(std::atomic<uint64_t>& n) {
+bool test_throw_due(std::atomic<uint64_t>& n) {
     const int64_t every = g_test_throw_every;
-    if (every > 0 && (n.fetch_add(1) + 1) % static_cast<uint64_t>(every) == 0) throw std::bad_alloc();
+    return every > 0 && (n.fetch_add(1) + 1) % static_cast<uint64_t>(every) == 0;
+}
+void test_throw(std::atomic<uint64_t>& n) {
+    if (test_throw_due(n)) throw std::bad_alloc();
 }
 std::atomic<uint64_t> g_test_records{0}, g_test_presents{0};
 // [nvn] test_device_lost = N (tests only, issue 0081): the Nth batch submit idles the queue and then reports VK_ERROR_DEVICE_LOST, so the
 // device-lost path (report with checkpoints, every later submission skipped, deferred destroys run at once) runs without a real GPU fault.
 // The device is not lost: the report's checkpoints come from a healthy queue.
-bool test_device_lost_due() {
+bool test_device_lost_due() {   // the render thread and nvn-vk (issue 0083's async submit) count
     static const int64_t n = nxrt::config_get_int("nvn", "test_device_lost", 0);
-    static uint64_t k = 0;
-    return n > 0 && ++k == static_cast<uint64_t>(n);
+    static std::atomic<uint64_t> k{0};
+    return n > 0 && k.fetch_add(1) + 1 == static_cast<uint64_t>(n);
 }
 template <class Fn> struct OnExit { Fn fn; ~OnExit() { fn(); } };
 template <class Fn> OnExit<Fn> on_exit(Fn fn) { return OnExit<Fn>{std::move(fn)}; }
@@ -381,7 +384,25 @@ void after_flush(uint64_t serial) {
     if (g->flush_want_serial.load() > serial) g->flush_wanted.store(true);
 }
 
+// A batch submit failed: the device is lost (or out of memory). Logged once. Render thread or nvn-vk (async_submit_play).
+void submit_failed(VkResult r, const char* where) {
+    g->dev->note_device_lost(r, where);
+    // ONCE, not once per frame. A lost device makes every submit fail identically, and the retail log of one
+    // session with a lost device held 21,872 copies of this line over 556 seconds - which buries the frames that
+    // came BEFORE the loss, the ones that would say why it happened.
+    static std::atomic<bool> told{false};
+    if (!told.exchange(true)) {
+        NXLOG_E(kTag, "vkQueueSubmit2 failed (%d): the device is lost or out of memory", static_cast<int>(r));
+        if (const std::string why = device_fault_text(g->dev); !why.empty())
+            NXLOG_E(kTag, "device fault: %s", why.c_str());
+        NXLOG_E(kTag, "the GPU timeline can no longer be signalled: the device is gone. Restart the game.");
+        NXLOG_E(kTag, "nothing will be drawn again; the game keeps running (sound and logic are unaffected), so "
+                      "this is not a hang. Further submit failures are not logged.");
+    }
+}
+
 void flush_batch() {
+    rec_drain_submits();   // issue 0083: submissions nvn-vk still owes the queue go first
     if (g->batch.empty()) return;
     std::vector<VkCommandBufferSubmitInfo> cbi;
     cbi.reserve(g->batch.size() * 2);
@@ -423,21 +444,7 @@ void flush_batch() {
             r = VK_ERROR_DEVICE_LOST;
         }
     }
-    if (r != VK_SUCCESS) {
-        g->dev->note_device_lost(r, "nvn flush_batch(vkQueueSubmit2)");
-        // ONCE, not once per frame. A lost device makes every submit fail identically, and the retail log of one
-        // session with a lost device held 21,872 copies of this line over 556 seconds - which buries the frames that
-        // came BEFORE the loss, the ones that would say why it happened.
-        static std::atomic<bool> told{false};
-        if (!told.exchange(true)) {
-            NXLOG_E(kTag, "vkQueueSubmit2 failed (%d): the device is lost or out of memory", static_cast<int>(r));
-            if (const std::string why = device_fault_text(g->dev); !why.empty())
-                NXLOG_E(kTag, "device fault: %s", why.c_str());
-            NXLOG_E(kTag, "the GPU timeline can no longer be signalled: the device is gone. Restart the game.");
-            NXLOG_E(kTag, "nothing will be drawn again; the game keeps running (sound and logic are unaffected), so "
-                          "this is not a hang. Further submit failures are not logged.");
-        }
-    }
+    if (r != VK_SUCCESS) submit_failed(r, "nvn flush_batch(vkQueueSubmit2)");
     g->flushed = serial;
     g->flushed_pub.store(serial);
     after_flush(serial);
@@ -951,6 +958,62 @@ VkCommandBuffer end_prologue(Slot& s) {
     return vkEndCommandBuffer(c) == VK_SUCCESS ? c : VK_NULL_HANDLE;
 }
 
+// [nvn] replay_backend = thread (issue 0083, mt-replay A3): the end of a submission runs on nvn-vk as its last record (Rec::end_async):
+// vkEndCommandBuffer and the vkQueueSubmit2 that flush_batch would make for it alone ([nvn] submit_batch = 1), so the render thread does
+// not wait for the back end at the end of every submission. Everything else that uses the queue first waits for these (rec_drain_submits:
+// flush_batch, take_batch_for_present, Device::submit_once / wait_idle), so the queue order stays the recording order.
+struct AsyncSubmit {
+    VkCommandBuffer pro;     // the ended prologue ([nvn] tex_prologue), or null
+    uint64_t serial;         // signalled on the timeline
+    VkSemaphore wait_sem;    // the present_timeline wait flush_batch would add, or null
+    uint64_t wait_value;
+};
+// The serial of a submission whose end on nvn-vk dropped its commands (a record threw): the render thread resets, before its next
+// submission, the replay state that assumed they ran (as the catch of a synced end does at once).
+std::atomic<uint64_t> g_async_fault{0};
+void async_submit_play(VkCommandBuffer cb, const void* p) {
+    const AsyncSubmit& a = *static_cast<const AsyncSubmit*>(p);
+    VkCommandBufferSubmitInfo cbi[2] = {{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO}, {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO}};
+    uint32_t ncb = 0;
+    if (rec_take_fault()) {   // as the front's abort path: the commands go, an empty submission signals the serial (the pool reset frees cb)
+        NXLOG_E(kTag, "submission %llu: a record threw on nvn-vk: its commands are dropped, an empty submission signals it",
+                static_cast<unsigned long long>(a.serial));
+        g_async_fault.store(a.serial, std::memory_order_release);
+    } else if (const VkResult er = vkEndCommandBuffer(cb); er != VK_SUCCESS) {
+        NXLOG_E(kTag, "submission %llu: vkEndCommandBuffer failed (%d): an empty submission signals it", static_cast<unsigned long long>(a.serial),
+                static_cast<int>(er));
+    } else {
+        if (a.pro) cbi[ncb++].commandBuffer = a.pro;
+        cbi[ncb++].commandBuffer = cb;
+    }
+    VkSemaphoreSubmitInfo sig = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    sig.semaphore = g->timeline;
+    sig.value = a.serial;
+    sig.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    VkSemaphoreSubmitInfo wait_p = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    wait_p.semaphore = a.wait_sem;
+    wait_p.value = a.wait_value;
+    wait_p.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    VkSubmitInfo2 si = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+    si.commandBufferInfoCount = ncb;
+    si.pCommandBufferInfos = ncb ? cbi : nullptr;
+    si.waitSemaphoreInfoCount = a.wait_sem ? 1u : 0u;
+    si.pWaitSemaphoreInfos = a.wait_sem ? &wait_p : nullptr;
+    si.signalSemaphoreInfoCount = 1;
+    si.pSignalSemaphoreInfos = &sig;
+    VkResult r = g->dev->device_lost() ? VK_ERROR_DEVICE_LOST : VK_SUCCESS;
+    if (r == VK_SUCCESS) {
+        std::lock_guard<std::mutex> lk(g->dev->queue_mutex());
+        r = vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE);
+        if (r == VK_SUCCESS && test_device_lost_due()) {
+            vkQueueWaitIdle(g->dev->queue());
+            NXLOG_W(kTag, "[nvn] test_device_lost: this submit (nvn-vk) reports VK_ERROR_DEVICE_LOST (simulated: the queue was idled, the device is fine)");
+            r = VK_ERROR_DEVICE_LOST;
+        }
+    }
+    if (r != VK_SUCCESS) submit_failed(r, "nvn async submit(vkQueueSubmit2)");
+}
+
 uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint64_t serial = 0) {
     if (g->dev->device_lost()) {
         if (!serial) {
@@ -968,6 +1031,21 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
         }
         retire();
         return serial;
+    }
+    if (const uint64_t fs = g_async_fault.exchange(0, std::memory_order_acq_rel)) {
+        // A submission ended on nvn-vk without its commands (async_submit_play): what the synced end's catch does at once happens here,
+        // before the next recording. Submissions recorded between the two kept the replay's state of before (best effort: the front had
+        // moved on); replay_begin_submit resets the per-submission state anyway, this covers what lives across submissions (occlusion
+        // block resets, the open pass) and the dropped submission's timestamps (never written: not read).
+        NXLOG_W(kTag, "submission %llu was dropped on nvn-vk: replay state reset before submission %llu", static_cast<unsigned long long>(fs),
+                static_cast<unsigned long long>(g->reserved.load() + 1));
+        replay_abort_submit();
+        for (Slot& o : g->slots) {
+            if (o.serial != fs) continue;
+            o.timed = false;
+            o.gp_n = 0;
+            o.gp_labels.clear();
+        }
     }
     NXFT("replay");
     nxrt::HitchTimer ht_replay(nxrt::kHpRenderReplay);
@@ -1002,10 +1080,17 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
         s.cpu_t0 = ft::now_ns();
     }
     bool aborted = false;
+    // Issue 0083 (A3): in thread mode the submission ends on nvn-vk (async_submit_play) when nothing after the draw path needs the buffer
+    // on this thread: no GPU pass profiler tail ([prof] gpu_passes), no rec_hash (its per-submission compare needs the played stream whole
+    // at sub_end), one kernel submission per replay submission ([nvn] submit_batch = 1, the batch empty) and a serial to signal. The
+    // GPU-busy tail timestamp (qpool) is recorded through Rec.
+    static const bool async_on = nxrt::config_get_bool("nvn", "rec_async_end", true);   // debug key: false = A2's synced end
+    const bool async_end = async_on && f.rec.threaded() && !unsignalled && !g->gpool && !rechash::on() && !g->frame_batch && g->batch_max <= 1 &&
+                           g->batch.empty();
     try {
-        test_throw(g_test_records);
+        if (!async_end) test_throw(g_test_records);
         record(f);
-        f.rec.sync();   // [nvn] replay_backend = loopback / thread: what the draw path left in Rec reaches the buffer before its tail
+        if (!async_end) f.rec.sync();   // [nvn] replay_backend = loopback / thread: what the draw path left in Rec reaches the buffer before its tail
     } catch (const std::exception& e) {
         // An empty command buffer still signals the serial, so every wait for it (fences, the game's syncs, slot reuse) returns.
         NXLOG_E(kTag, "submission %llu: recording threw (%s): its commands are dropped, an empty submission signals it",
@@ -1023,6 +1108,29 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
         s.gp_n = 0;
         s.gp_labels.clear();
         aborted = true;
+    }
+    if (async_end && !aborted) {
+        // [nvn] test_throw_every with the end on nvn-vk: the throw happens there, in a record, where a real one would (the path above)
+        if (test_throw_due(g_test_records)) f.rec.test_throw_record();
+        if (g->qpool) f.rec.write_timestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g->qpool, qi + 1);
+        s.pro_final = end_prologue(s);   // the front's own pool: ended here, submitted by nvn-vk right before s.cb
+        AsyncSubmit a = {s.pro_final, serial, VK_NULL_HANDLE, 0};
+        if (g->present_timeline && g->batch_wait_present > g->present_completed && g->batch_wait_present > read_present_completed()) {
+            a.wait_sem = g->present_timeline;
+            a.wait_value = g->batch_wait_present;
+        }
+        f.rec.end_async(async_submit_play, &a, sizeof a);
+        s.serial = serial;
+        g->submitted = serial;
+        g->last_submitted.store(serial);
+        g->recording = 0;
+        g->flushed = serial;   // handed to nvn-vk, which submits in this order; waits on the timeline see it signal
+        g->flushed_pub.store(serial);
+        after_flush(serial);
+        g->batch_wait_present = 0;
+        g->ctr.submits.fetch_add(1);
+        g->ctr.submit_replay_ns.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()));
+        return serial;
     }
     if (g->gpool && !aborted) gpass_stamp(f, "tail", 0);
     if (g->qpool && !aborted) vkCmdWriteTimestamp(s.cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g->qpool, qi + 1);
@@ -1138,6 +1246,7 @@ void submit_recorded() {
 }
 
 bool take_batch_for_present(std::vector<VkCommandBuffer>* cmds, gfx::Renderer::SubmitPrefix* p, VkImage present_img) {
+    rec_drain_submits();   // issue 0083: the frame's submissions nvn-vk still owes go before the present's
     const bool merged = g && g->frame_batch && !g->batch.empty();
     if (!merged) {
         // The frame's draws go to the GPU on their own submission here. The present then copies the window texture they
@@ -1578,6 +1687,7 @@ bool bring_up(gfx::Device& dev, gfx::Renderer* rend, FrameLimiter* limiter, bool
         NXLOG_I(kTag, "submit_batch %s (%s)", gp->frame_batch ? "frame" : std::to_string(gp->batch_max).c_str(), how.c_str());
     }
     g = gp;
+    dev.set_queue_order_hook(&rec_drain_submits);   // issue 0083: submit_once / wait_idle after what nvn-vk owes the queue
     if (!dev.features().timeline_semaphore) {
         NXLOG_E(kTag, "the GPU has no timeline semaphores: the NVN back end cannot run");
         g = nullptr;
@@ -1686,6 +1796,7 @@ void tear_down() {
             std::lock_guard<std::mutex> l2(gp->pmu);
             gp->last_window = nullptr;
         }
+        rec_sync_active();   // issue 0083: nvn-vk has submitted everything and touches nothing below
         wait_serial_blocking(gp->submitted);
         retire();
         replay_shutdown();
@@ -1710,6 +1821,7 @@ void tear_down() {
     gp->qcv.notify_all();
     if (gp->th.joinable()) gp->th.join();
     gfx::Device& d = *gp->dev;
+    d.set_queue_order_hook(nullptr);
     vkDeviceWaitIdle(d.device());
     for (Slot& s : gp->slots) {
         for (auto& b : s.upload_overflow) d.destroy_buffer(b);

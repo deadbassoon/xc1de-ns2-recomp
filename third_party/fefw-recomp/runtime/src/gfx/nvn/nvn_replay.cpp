@@ -890,10 +890,11 @@ void rs_report() {
     if (rec_mode() == RecMode::Thread) {
         const RecStats rc = rec_stats();
         auto cms = [&](uint64_t a, uint64_t b) { return static_cast<double>(a - b) * us_per_cyc / 1000.0 / all_frames; };
-        NXLOG_I("nvn.rstats", "backend thread: syncs/frame %.1f (%.1f waited, %.3f ms/frame waiting), records/frame %.0f, publishes/frame %.1f, back end busy %.2f ms/frame",
+        NXLOG_I("nvn.rstats", "backend thread: syncs/frame %.1f (%.1f waited, %.3f ms/frame waiting), records/frame %.0f, publishes/frame %.1f, back end busy %.2f ms/frame, ended on the back end %.1f/frame",
                 static_cast<double>(rc.syncs - last_rec.syncs) * pf, static_cast<double>(rc.sync_waits - last_rec.sync_waits) * pf,
                 cms(rc.sync_wait_cyc, last_rec.sync_wait_cyc), static_cast<double>(rc.records - last_rec.records) * pf,
-                static_cast<double>(rc.publishes - last_rec.publishes) * pf, cms(rc.busy_cyc, last_rec.busy_cyc));
+                static_cast<double>(rc.publishes - last_rec.publishes) * pf, cms(rc.busy_cyc, last_rec.busy_cyc),
+                static_cast<double>(rc.async_ends - last_rec.async_ends) * pf);
         NXLOG_I("nvn.rstats", "backend thread: syncs/frame by direct site: %s", rec_sync_sites(all_frames, 12).c_str());
         last_rec = rc;
     }
@@ -1290,7 +1291,7 @@ void flush_rt_cpu_readback() {
             c.bufferOffset = off;
             c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
             c.imageExtent = {1, 1, 1};
-            vkCmdCopyImageToBuffer(F->cmd(), img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, g_rt_rb_buf.buffer, 1, &c);
+            F->rec.copy_image_to_buffer(img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, g_rt_rb_buf.buffer, 1, &c);
             any = true;
             defer_destroy([ref, off, bytes]() {
                 if (!g_rt_rb_buf || !g_rt_rb_buf.mapped || !ref || ref->destroyed.load() || !ref->mem) return;
@@ -1316,7 +1317,7 @@ void flush_rt_cpu_readback() {
         c.bufferOffset = lv0.linear_offset;
         c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         c.imageExtent = {lv0.width, lv0.height, lv0.depth};
-        vkCmdCopyImageToBuffer(F->cmd(), img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.buffer, 1, &c);
+        F->rec.copy_image_to_buffer(img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.buffer, 1, &c);
         any = true;
         defer_destroy([ref, rb, L]() mutable {
             if (rb && rb.mapped && ref && ref->mem && nxrt::mem::is_mapped(reinterpret_cast<uint64_t>(ref->mem), ref->storage_size)) {
@@ -1336,7 +1337,7 @@ void flush_rt_cpu_readback() {
         VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
         mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         mb.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-        vkCmdPipelineBarrier(F->cmd(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+        F->rec.pipeline_barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
     }
     g_rt_cpu_readback.clear();
 }
@@ -6753,7 +6754,7 @@ bool try_bypass_upscaled_output_compute(const ShaderInfo& cs, const ProgLayout& 
         c.srcSubresource = {tex_aspect(src), 0, 0, 1};
         c.dstSubresource = {tex_aspect(dst), 0, 0, 1};
         c.extent = {se.width, se.height, 1};
-        vkCmdCopyImage(F->cmd(), tex_image(src), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tex_image(dst), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+        F->rec.copy_image(tex_image(src), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tex_image(dst), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
     } else {
         VkImageBlit b = {};
         b.srcSubresource = {tex_aspect(src), 0, 0, 1};
@@ -6761,10 +6762,10 @@ bool try_bypass_upscaled_output_compute(const ShaderInfo& cs, const ProgLayout& 
         b.srcOffsets[1] = {static_cast<int32_t>(se.width), static_cast<int32_t>(se.height), 1};
         b.dstOffsets[1] = {static_cast<int32_t>(de.width), static_cast<int32_t>(de.height), 1};
         const VkFilter filter = (!tex_is_depth(src) && !vk_format_is_integer(tex_vk_format(src))) ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-        vkCmdBlitImage(F->cmd(), tex_image(src), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tex_image(dst), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
+        F->rec.blit_image(tex_image(src), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, tex_image(dst), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b,
                        filter);
     }
-    memory_barrier(F->cmd());
+    memory_barrier(F->rec);
     if (gpass_on()) gstamp("cs 0794->copy");
     counters().copies.fetch_add(1, std::memory_order_relaxed);
     TRACE("    cs %s bypassed -> direct copy %ux%u to t%u (%ux%u)", cs.hash.c_str(), se.width, se.height, dst->id, de.width, de.height);
@@ -6924,7 +6925,7 @@ void flush_pending_reports() {
     if (g_pending_reports.empty() || !F) return;
     constexpr VkQueryResultFlags kFlags = VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT;
     end_pass();
-    transfer_pre_barrier(F->cmd());
+    transfer_pre_barrier(F->rec);
 
     struct DstCopyItem { VkBuffer dst; VkDeviceSize src_off, dst_off, size; };
     struct PoolCopyItem { VkBuffer src, dst; VkDeviceSize src_off, dst_off; };
@@ -6944,7 +6945,7 @@ void flush_pending_reports() {
             regs.clear();
             for (; i < items.size() && items[i].dst == dst; ++i)
                 regs.push_back(VkBufferCopy{items[i].src_off, items[i].dst_off, items[i].size});
-            vkCmdCopyBuffer(F->cmd(), src_buf, dst, static_cast<uint32_t>(regs.size()), regs.data());
+            F->rec.copy_buffer(src_buf, dst, static_cast<uint32_t>(regs.size()), regs.data());
         }
         items.clear();
     };
@@ -6989,9 +6990,9 @@ void flush_pending_reports() {
             for (const PendingReport& r : g_pending_reports) {
                 if (r.query < 0) {
                     struct { uint64_t counter, timestamp; } rep = {0, r.timestamp};
-                    vkCmdUpdateBuffer(F->cmd(), r.copy.buffer, r.copy.offset, sizeof rep, &rep);
+                    F->rec.update_buffer(r.copy.buffer, r.copy.offset, sizeof rep, &rep);
                 } else if (!r.stamp_after) {
-                    vkCmdUpdateBuffer(F->cmd(), r.copy.buffer, r.copy.offset + 8, 8, &r.timestamp);
+                    F->rec.update_buffer(r.copy.buffer, r.copy.offset + 8, 8, &r.timestamp);
                 }
             }
         }
@@ -7001,7 +7002,7 @@ void flush_pending_reports() {
     if (has_stamp_after) {
         for (const PendingReport& r : g_pending_reports) {
             if (r.query >= 0 && r.stamp_after)
-                vkCmdCopyQueryPoolResults(F->cmd(), r.qp, static_cast<uint32_t>(r.query), 1, r.copy.buffer, r.copy.offset, 16, kFlags);
+                F->rec.copy_query_pool_results(r.qp, static_cast<uint32_t>(r.query), 1, r.copy.buffer, r.copy.offset, 16, kFlags);
         }
     }
     scratch_copies.clear();
@@ -7016,7 +7017,7 @@ void flush_pending_reports() {
             if (k + 1 < q_idx.size()) {
                 const PendingReport& rn = g_pending_reports[q_idx[k + 1]];
                 if (rn.qp == r0.qp && rn.query == r0.query) {
-                    vkCmdCopyQueryPoolResults(F->cmd(), r0.qp, static_cast<uint32_t>(r0.query), 1, r0.copy.buffer, r0.copy.offset, 8, kFlags);
+                    F->rec.copy_query_pool_results(r0.qp, static_cast<uint32_t>(r0.query), 1, r0.copy.buffer, r0.copy.offset, 8, kFlags);
                     ++k;
                     continue;
                 }
@@ -7044,7 +7045,7 @@ void flush_pending_reports() {
                     if (cm.copy.buffer != b0 || cm.copy.offset != pm.copy.offset + stride) uniform = false;
                 }
                 if (uniform) {
-                    vkCmdCopyQueryPoolResults(F->cmd(), r0.qp, static_cast<uint32_t>(r0.query), run_len, b0, r0.copy.offset, stride, kFlags);
+                    F->rec.copy_query_pool_results(r0.qp, static_cast<uint32_t>(r0.query), run_len, b0, r0.copy.offset, stride, kFlags);
                     k = run_end;
                     continue;
                 }
@@ -7058,7 +7059,7 @@ void flush_pending_reports() {
                 }
                 if (g_rep_scratch) {
                     const uint32_t first_q = static_cast<uint32_t>(r0.query);
-                    vkCmdCopyQueryPoolResults(F->cmd(), r0.qp, first_q, run_len, g_rep_scratch.buffer, static_cast<VkDeviceSize>(first_q) * 8, 8, kFlags);
+                    F->rec.copy_query_pool_results(r0.qp, first_q, run_len, g_rep_scratch.buffer, static_cast<VkDeviceSize>(first_q) * 8, 8, kFlags);
                     for (size_t m = k; m < run_end; ++m) {
                         const PendingReport& rm = g_pending_reports[q_idx[m]];
                         scratch_copies.push_back({rm.copy.buffer, static_cast<VkDeviceSize>(rm.query) * 8, rm.copy.offset, 8});
@@ -7069,25 +7070,25 @@ void flush_pending_reports() {
             }
             for (size_t m = k; m < run_end; ++m) {
                 const PendingReport& rm = g_pending_reports[q_idx[m]];
-                vkCmdCopyQueryPoolResults(F->cmd(), rm.qp, static_cast<uint32_t>(rm.query), 1, rm.copy.buffer, rm.copy.offset, 8, kFlags);
+                F->rec.copy_query_pool_results(rm.qp, static_cast<uint32_t>(rm.query), 1, rm.copy.buffer, rm.copy.offset, 8, kFlags);
             }
             k = run_end;
         }
     }
 
     if (!scratch_copies.empty() || has_stamp_after) {
-        transfer_post_barrier(F->cmd());
+        transfer_post_barrier(F->rec);
         emit_dst_copies(g_rep_scratch.buffer, scratch_copies);
         if (has_stamp_after) {
             for (const PendingReport& r : g_pending_reports) {
                 if (r.query >= 0 && r.stamp_after)
-                    vkCmdUpdateBuffer(F->cmd(), r.copy.buffer, r.copy.offset + 8, 8, &r.timestamp);
+                    F->rec.update_buffer(r.copy.buffer, r.copy.offset + 8, 8, &r.timestamp);
             }
         }
     }
 
     // 3. Batched copy -> pool write-back
-    transfer_post_barrier(F->cmd());
+    transfer_post_barrier(F->rec);
     pool_copies.clear();
     pool_copies.reserve(g_pending_reports.size());
     for (const PendingReport& r : g_pending_reports)
@@ -7110,9 +7111,9 @@ void flush_pending_reports() {
                 regs.push_back(VkBufferCopy{pc.src_off, pc.dst_off, 16});
             }
         }
-        vkCmdCopyBuffer(F->cmd(), src, dst, static_cast<uint32_t>(regs.size()), regs.data());
+        F->rec.copy_buffer(src, dst, static_cast<uint32_t>(regs.size()), regs.data());
     }
-    transfer_post_barrier(F->cmd());
+    transfer_post_barrier(F->rec);
     gstamp("report");
     g_pending_reports.clear();
     g_pending_rep_lo = UINT64_MAX;
@@ -7267,7 +7268,7 @@ void do_clear_color(const P_ClearColor& p) {
         // vkCmdClearAttachments ignores the colour write mask: a masked clear is a draw with that mask
         if (!g_mask_ready) { g_mask_ok = g_mask.init(device()); g_mask_ready = true; }
         const VkClearRect cr = full_rect();
-        if (g_mask_ok && g_mask.record(F->cmd(), P.color_fmt[p.target], P.ncolor, p.target, p.mask, p.kind, p.value, cr.rect, P.samples)) {
+        if (g_mask_ok && g_mask.record(F->rec, P.color_fmt[p.target], P.ncolor, p.target, p.mask, p.kind, p.value, cr.rect, P.samples)) {
             static bool noted = false;
             if (!noted) { noted = true; NXLOG_I("nvn.replay", "replay: ClearColor with a partial channel mask (first): rt%u mask %x, drawn with that colour write mask", p.target, p.mask); }
             counters().clears.fetch_add(1, std::memory_order_relaxed);
@@ -7303,7 +7304,7 @@ void do_clear_depth_stencil(const P_ClearDepthStencil& p) {
         // vkCmdClearAttachments has no stencil write mask: a masked stencil clear is a draw with that write mask (depth goes along)
         if (!g_mask_ready) { g_mask_ok = g_mask.init(device()); g_mask_ready = true; }
         const VkClearRect cr = full_rect();
-        if (g_mask_ok && g_mask.record_depth_stencil(F->cmd(), P.color_fmt, P.ncolor, P.depth_fmt, true, P.samples, p.depth_mask != 0, p.depth, p.stencil_mask,
+        if (g_mask_ok && g_mask.record_depth_stencil(F->rec, P.color_fmt, P.ncolor, P.depth_fmt, true, P.samples, p.depth_mask != 0, p.depth, p.stencil_mask,
                                                     static_cast<uint32_t>(p.stencil), cr.rect)) {
             static bool noted = false;
             if (!noted) { noted = true; NXLOG_I("nvn.replay", "replay: ClearDepthStencil with a partial stencil mask (first): mask %x, drawn with that stencil write mask", p.stencil_mask); }
@@ -7596,16 +7597,16 @@ void do_write_memory(uint64_t gpu_addr, const void* data, uint32_t size) {
     const bool had_barrier = end_pass(true);
     if (g_pending_write_mem) {
         const bool overlaps = g_wm_last_size && gpu_addr < g_wm_last_addr + g_wm_last_size && g_wm_last_addr < gpu_addr + size;
-        if (overlaps) transfer_post_barrier(F->cmd());
+        if (overlaps) transfer_post_barrier(F->rec);
     } else if (!had_barrier) {
-        transfer_pre_barrier(F->cmd());
+        transfer_pre_barrier(F->rec);
     }
     tsr_cache_clear();
     BufRef b = resolve_buffer(gpu_addr, size);
     if (b.ok) {
         gpu_wrote(gpu_addr, size, kWriteUpdate);
-        vkCmdUpdateBuffer(F->cmd(), b.buffer, b.offset, size, data);
-        mirror_capture_update(F->cmd(), gpu_addr, data, size);   // [nvn] mirror_capture: the same bytes into the copy
+        F->rec.update_buffer(b.buffer, b.offset, size, data);
+        mirror_capture_update(F->rec, gpu_addr, data, size);   // [nvn] mirror_capture: the same bytes into the copy
     } else {
         const VkBuffer dummy = dummy_buffer();
         if (!b.buffer || b.buffer == dummy) return;
@@ -7616,12 +7617,12 @@ void do_write_memory(uint64_t gpu_addr, const void* data, uint32_t size) {
             const BufRef s = (done == 0) ? b : resolve_buffer(gpu_addr + done, rem);
             const uint32_t take = static_cast<uint32_t>(std::min<uint64_t>(rem, s.avail)) & ~3u;
             if (!s.buffer || s.buffer == dummy || !take) break;
-            vkCmdUpdateBuffer(F->cmd(), s.buffer, s.offset, take, bytes + done);
+            F->rec.update_buffer(s.buffer, s.offset, take, bytes + done);
             done += take;
         }
         if (!done) return;
         gpu_wrote(gpu_addr, done, kWriteUpdate);
-        mirror_capture_update(F->cmd(), gpu_addr, data, done);
+        mirror_capture_update(F->rec, gpu_addr, data, done);
     }
     for (uint16_t& m : g_ubo_dirty_mask) m = 0xFFFF;
     if (!mirror_capture_on()) g_dirty |= kDescUbo;
@@ -8942,7 +8943,7 @@ void replay_end_submit(Frame& f) {
     end_pass();
     film_probe_flush(f);
     flush_rt_cpu_readback();
-    if (mirror_capture_on()) mirror_capture_end(F->cmd());   // GPU writes in the copies back to the pools before the serial signals
+    if (mirror_capture_on()) mirror_capture_end(F->rec);   // GPU writes in the copies back to the pools before the serial signals
     mirror_end_submit();
     if ((f.serial & 127) == 0 && !g_fb_clone.empty()) fb_sweep(f.serial);
     if ((f.serial & 127) == 0 && !g_vol3d.empty()) {   // 3D copies of 2D textures no submission used for kFbIdleSubmits are released

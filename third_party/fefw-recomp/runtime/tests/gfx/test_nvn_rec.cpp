@@ -3,12 +3,16 @@
 // type: the source memory is poisoned after the call, and the hash of what was played must equal the hash taken at the API (nvn_rec_hash's
 // loopback front/played targets), i.e. every pointer argument was copied, not referenced. No device: the volk pointers are counting stubs.
 // Thread mode (issue 0081): the same records through the back-end thread's queue; chunk recycling over many rounds; drop and the
-// unsynced-call count.
+// unsynced-call count. Issue 0083: end_async (the submission ends on the back end) and the buffer switch in the stream.
 #include <stdexcept>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
 
 #include "nvn_rec.h"
 #include "nvn_rec_hash.h"
@@ -45,6 +49,8 @@ void install_stubs() {
     STUB(vkCmdPushDescriptorSetWithTemplateKHR); STUB(vkCmdPushConstants); STUB(vkCmdBeginRendering); STUB(vkCmdPipelineBarrier2);
     STUB(vkCmdClearAttachments); STUB(vkCmdClearColorImage); STUB(vkCmdClearDepthStencilImage); STUB(vkCmdBeginDebugUtilsLabelEXT);
     STUB(vkCmdUpdateBuffer); STUB(vkCmdCopyBuffer);
+    STUB(vkCmdCopyQueryPoolResults); STUB(vkCmdWriteTimestamp); STUB(vkCmdSetViewport); STUB(vkCmdSetScissor); STUB(vkCmdCopyBufferToImage);
+    STUB(vkCmdCopyImageToBuffer); STUB(vkCmdCopyImage); STUB(vkCmdBlitImage); STUB(vkCmdPipelineBarrier);
 }
 
 const VkCommandBuffer kCb = reinterpret_cast<VkCommandBuffer>(static_cast<uintptr_t>(0xC0FFEE00));
@@ -126,6 +132,8 @@ void value_records() {
     check_one("end_rendering", [](Rec& r) { r.end_rendering(); });
     check_one("query", [](Rec& r) { r.begin_query_indexed(h<VkQueryPool>(5), 3, 0, 0); });
     check_one("checkpoint", [](Rec& r) { static const char m[] = "pass"; r.set_checkpoint(m); });
+    check_one("copy_query", [](Rec& r) { r.copy_query_pool_results(h<VkQueryPool>(6), 4, 3, h<VkBuffer>(7), 64, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT); });
+    check_one("timestamp", [](Rec& r) { r.write_timestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, h<VkQueryPool>(8), 9); });
 }
 
 void pointer_records() {
@@ -232,6 +240,43 @@ void pointer_records() {
     });
     check_one("update_buffer", [](Rec& r) { uint64_t d[3] = {1, 2, 3}; r.update_buffer(h<VkBuffer>(80), 8, sizeof d, d); poison(d); r.sync(); });
     check_one("copy_buffer", [](Rec& r) { VkBufferCopy c[2] = {{0, 16, 8}, {32, 64, 4}}; r.copy_buffer(h<VkBuffer>(81), h<VkBuffer>(82), 2, c); poison(c); r.sync(); });
+    // issue 0083 (A3)
+    check_one("viewport1", [](Rec& r) { VkViewport v[2] = {{0, 0, 64, 32, 0.5f, 0.5f}, {8, 8, 16, 16, 0, 1}}; r.set_viewport(0, 2, v); poison(v); r.sync(); });
+    check_one("scissor1", [](Rec& r) { VkRect2D s[1] = {{{4, 4}, {60, 28}}}; r.set_scissor(0, 1, s); poison(s); r.sync(); });
+    check_one("buffer_to_image", [](Rec& r) {
+        VkBufferImageCopy c[2] = {};
+        c[0].bufferOffset = 256; c[0].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; c[0].imageExtent = {64, 32, 1};
+        c[1].bufferOffset = 8448; c[1].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 1, 0, 1}; c[1].imageExtent = {32, 16, 1};
+        r.copy_buffer_to_image(h<VkBuffer>(83), h<VkImage>(84), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 2, c);
+        poison(c); r.sync();
+    });
+    check_one("image_to_buffer", [](Rec& r) {
+        VkBufferImageCopy c = {};
+        c.bufferOffset = 64; c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; c.imageExtent = {1, 1, 1};
+        r.copy_image_to_buffer(h<VkImage>(85), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, h<VkBuffer>(86), 1, &c);
+        poison(c); r.sync();
+    });
+    check_one("copy_image", [](Rec& r) {
+        VkImageCopy c = {};
+        c.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; c.extent = {1920, 1080, 1};
+        r.copy_image(h<VkImage>(87), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, h<VkImage>(88), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+        poison(c); r.sync();
+    });
+    check_one("blit_image", [](Rec& r) {
+        VkImageBlit b = {};
+        b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        b.srcOffsets[1] = {1920, 1080, 1}; b.dstOffsets[1] = {3840, 2160, 1};
+        r.blit_image(h<VkImage>(89), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, h<VkImage>(90), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
+        poison(b); r.sync();
+    });
+    check_one("barrier1", [](Rec& r) {
+        VkMemoryBarrier m = {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        m.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; m.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+        VkImageMemoryBarrier i = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        i.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; i.newLayout = VK_IMAGE_LAYOUT_GENERAL; i.image = h<VkImage>(91); i.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        r.pipeline_barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &m, 0, nullptr, 1, &i);
+        poison(m); poison(i); r.sync();
+    });
 }
 
 NXTEST(value_records_hash_equal_after_play) {
@@ -380,4 +425,137 @@ NXTEST(thread_direct_call_while_records_are_pending_is_counted) {
     vkCmdDraw(kCb, 4, 1, 0, 0);       // after the sync: in order
     CHECK_EQ(rechash::loop_check().unsynced, u0 + 1);
     r.end();
+}
+
+// Issue 0083 (A3): end_async queues the submission's end as a control record and returns at once; the next Rec's records follow in the
+// same stream (the buffer switch is a record too). The end runs after every record before it and before any of the next submission's,
+// with the first submission's buffer; it runs (and sees the fault) after a record that threw; a drop of the next submission keeps it.
+namespace {
+std::atomic<uint64_t> g_end_runs{0}, g_end_calls_at{0}, g_end_tag{0};
+std::atomic<uintptr_t> g_end_cb{0};
+std::atomic<bool> g_end_fault{false};
+void end_player(VkCommandBuffer cb, const void* p) {
+    g_end_cb = reinterpret_cast<uintptr_t>(cb);
+    g_end_fault = rec_take_fault();
+    g_end_calls_at = g_calls.load();
+    g_end_tag = *static_cast<const uint64_t*>(p);
+    ++g_end_runs;
+}
+const VkCommandBuffer kCb2 = reinterpret_cast<VkCommandBuffer>(static_cast<uintptr_t>(0xC0FFEE80));
+}  // namespace
+
+NXTEST(thread_end_async_runs_in_stream_order) {
+    setup();
+    rechash::sub_begin(kCb, 8);
+    const uint64_t before = g_calls, runs0 = g_end_runs;
+    {
+        Rec r;
+        r.reset(kCb, RecMode::Thread);
+        for (uint32_t i = 0; i < 100; ++i) r.draw(i, 1, 0, 0);
+        uint64_t tag = 42;
+        r.end_async(end_player, &tag, sizeof tag);
+        poison(tag);
+        CHECK(!r.threaded());
+    }   // ~Rec does not wait for the back end
+    Rec r2;
+    r2.reset(kCb2, RecMode::Thread);
+    for (uint32_t i = 0; i < 50; ++i) r2.draw(i, 1, 0, 0);
+    rec_drain_submits();
+    CHECK_EQ(g_end_runs.load(), runs0 + 1);
+    CHECK_EQ(g_end_tag.load(), 42u);   // the payload was copied
+    CHECK(g_end_cb.load() == reinterpret_cast<uintptr_t>(kCb));
+    CHECK_EQ(g_end_calls_at.load(), before + 100);   // after the 100 records before it, before any of the next submission
+    CHECK(!g_end_fault.load());
+    r2.sync();
+    CHECK_EQ(g_calls.load(), before + 150);
+    r2.end();
+}
+
+NXTEST(thread_end_async_after_a_record_that_threw) {
+    setup();
+    rechash::sub_begin(kCb, 9);
+    const uint64_t before = g_calls, runs0 = g_end_runs;
+    {
+        Rec r;
+        r.reset(kCb, RecMode::Thread);
+        g_throw_next = true;
+        for (uint32_t i = 0; i < 40; ++i) r.draw(i, 1, 0, 0);
+        uint64_t tag = 7;
+        r.end_async(end_player, &tag, sizeof tag);
+    }
+    Rec r2;
+    r2.reset(kCb2, RecMode::Thread);
+    for (uint32_t i = 0; i < 10; ++i) r2.draw(i, 1, 0, 0);
+    bool threw = false;
+    try {
+        r2.sync();   // the fault belonged to the first submission: its end took it
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(!threw);
+    CHECK_EQ(g_end_runs.load(), runs0 + 1);
+    CHECK(g_end_fault.load());
+    CHECK_EQ(g_calls.load(), before + 10);   // the first threw, its other 39 were skipped; the next submission's 10 played
+    r2.end();
+}
+
+NXTEST(thread_drop_after_end_async_keeps_the_earlier_submission) {
+    setup();
+    rechash::sub_begin(kCb, 10);
+    const uint64_t before = g_calls, runs0 = g_end_runs;
+    {
+        Rec r;
+        r.reset(kCb, RecMode::Thread);
+        for (uint32_t i = 0; i < 100; ++i) r.draw(i, 1, 0, 0);
+        uint64_t tag = 9;
+        r.end_async(end_player, &tag, sizeof tag);
+    }
+    Rec r2;
+    r2.reset(kCb2, RecMode::Thread);
+    for (uint32_t i = 0; i < 10; ++i) r2.draw(i, 1, 0, 0);   // not published (fewer than [nvn] rec_publish)
+    r2.drop();
+    CHECK_EQ(g_end_runs.load(), runs0 + 1);
+    CHECK_EQ(g_calls.load(), before + 100);   // all of the earlier submission, none of the dropped one
+    r2.reset(kCb2, RecMode::Thread);
+    r2.draw(1, 1, 0, 0);
+    r2.sync();
+    CHECK_EQ(g_calls.load(), before + 101);
+    r2.end();
+}
+
+// Issue 0083: many short submissions that end on the back end, with pauses that let nvn-vk go to sleep between them. nvn-vk once slept on
+// the 0 -> 1 edge of "a submission is open": a whole submission (open, records, end_async's close) between its check and its wait left it
+// asleep with that submission's end unplayed, and every drain hung (the first boot froze, run 20261216-083201). A stall fails the test
+// after 30 s instead of hanging the suite.
+NXTEST(thread_end_async_many_short_submissions_never_stall) {
+    setup();
+    rechash::sub_begin(kCb, 11);
+    const uint64_t runs0 = g_end_runs, before = g_calls;
+    std::atomic<bool> done{false};
+    std::thread dog([&done] {
+        for (int i = 0; i < 300 && !done.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        if (!done.load()) {
+            std::fprintf(stderr, "thread_end_async_many_short_submissions_never_stall: stalled (nvn-vk asleep with records queued)\n");
+            std::_Exit(3);
+        }
+    });
+    constexpr uint32_t kSubs = 3000;
+    for (uint32_t i = 0; i < kSubs; ++i) {
+        Rec r;
+        r.reset(i & 1 ? kCb2 : kCb, RecMode::Thread);
+        r.draw(i, 1, 0, 0);
+        uint64_t tag = i;
+        r.end_async(end_player, &tag, sizeof tag);
+        if (i % 3 == 0) std::this_thread::yield();
+        if (i % 50 == 0) {
+            rec_drain_submits();
+            std::this_thread::sleep_for(std::chrono::microseconds(200 + (i % 7) * 100));   // nvn-vk goes to sleep
+        }
+    }
+    rec_drain_submits();
+    done = true;
+    dog.join();
+    CHECK_EQ(g_end_runs.load(), runs0 + kSubs);
+    CHECK_EQ(g_calls.load(), before + kSubs);
+    CHECK_EQ(g_end_tag.load(), kSubs - 1);
 }
