@@ -522,17 +522,12 @@ void stream_check(uint64_t w) {
     const uint32_t room = rd<uint32_t>(w + 4);
     std::lock_guard<std::mutex> g(g_mu);
     // Tripwire (review round 6): the heap covers rules::kPool streams of kStreamSize; count the distinct W's drawn (an upper bound of
-    // those alive: a W's death is not seen). One I line per new W with the count, a W line when it passes kPool.
+    // those alive: a W's death is not seen, so it only grows: a diagnostic, it changes no state). One I line per new W, a W line past kPool.
     if (g_w_seen.insert(w).second) {
         const size_t n = g_w_seen.size();
         if (n > g_w_high) g_w_high = n;
-        if (rules::w_over_budget(n) && !g_stream_bad) {   // fail closed: later W's get the game's size, the ring drops to 1.5x for good
-            g_stream_bad = true;
-            if (g_pool_main) wr<uint32_t>(g_pool_main + kStreamSizeVar, kGameStreamSize);
-            publish_dense();
-        }
         pool_line(rules::w_over_budget(n), "grass pool: instance stream 0x%llx drawn for the first time (%zu distinct so far, high-water %zu, the heap covers %u)%s",
-                  static_cast<unsigned long long>(w), n, g_w_high, rules::kPool, rules::w_over_budget(n) ? ": MORE than the heap was sized for (stream size back to the game's, the ring falls back)" : "");
+                  static_cast<unsigned long long>(w), n, g_w_high, rules::kPool, rules::w_over_budget(n) ? ": MORE than the heap was sized for (diagnostic only)" : "");
     }
     if (room >= kStreamSize / 2) return;
     if (!g_stream_bad)

@@ -523,3 +523,18 @@ Debug mode on, `[xc1de] grass_distance = 4`, `grass_dense_max = 2.5`, `[memory] 
      If a fixed table or a provable maximum N exists, size `kHeapExtra` = N x 18 MiB + margin and say so in the comment with the
      addresses. If no bound can be proven, say so in the issue and stop: the main session decides with the user.
   No game runs (the user is in a meeting); build, unit tests, check.ps1, commit, report.
+- 2026-12-15 (xc1de-feature, review round 8, no game runs): (1) The round-7 #2 fallback is reverted: the distinct-W count in `stream_check` is a
+  diagnostic only (I line per new W with the lifetime count/high-water, a W line past `kPool`, no state change, no size write-back).
+  Round 7 #1 (second creator call fails closed) and #3 (`is_mapped` before the W is recorded) stay. Build ok, unit OK, check.ps1 ok.
+  (2) **The bound on W's alive, from the lift (F:\Games\XB\build\lift\main): not proven; what is.** Chain: W = [[ctx+8]+0x10] is made
+  only by f_71006dd980 (the object at ctx+8, W via fn 0x775b70/0x775bb0 at 0x6dd9e0), whose only caller is the ctx constructor
+  f_710067c320 (c_0019.cpp:58459 calls it from f_7100675c50; ctx stored at renderer+0x88 = 136), whose only caller is the renderer
+  constructor f_7100675c50 (only caller f_7100653ab0, 0x3b40-byte renderer, c_0019.cpp:20931), whose only caller is f_7100653d50
+  (c_0019.cpp:21163), which makes the renderer only `if ([owner+56] == 0)` and stores it there. So **one W per ctx, one ctx per
+  renderer, one renderer per owner object** (guard on owner+56). f_7100653d50 is queued as a job by f_7100653d10 (c_0000.cpp:62769,
+  inside f_7100039350, a module's init method reached only through a virtual call / the module table, entries 2157/2158), so the
+  number of owner objects, and whether owner+56 is cleared when a renderer is torn down and made again, is not visible statically (no
+  direct callers; the vtable lives in data). The count of W's alive is therefore at most the number of owner objects alive (x1 each),
+  and I cannot prove that is 1 from the lift. Runtime evidence only: W high-water 1 over 3 area changes (run 20261215-182128). The
+  arena comment's "at most 2" is about X (drawing + retiring), not W. `kHeapExtra` stays kPool x 18 MiB + 4 MiB. Stopped here for the
+  main session and the user to decide (a vtable scan of the NSO data for the owner's class would settle the owner count).
