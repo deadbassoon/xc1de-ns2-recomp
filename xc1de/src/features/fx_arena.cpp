@@ -52,6 +52,7 @@
 // (The teardown main+0x6d9470 is reached by direct calls only, so hooking it would need a new entry hook site and a re-lift.)
 #include "features/fx_arena.h"
 #include "features/fx_arena_rules.h"
+#include "features/mem_partitions.h"
 
 #include <algorithm>
 #include <atomic>
@@ -309,6 +310,7 @@ void frame_begin(uint64_t ctx, uint64_t x) {
 }
 
 void wrap_draw(::Ctx *c) {
+    xc1de_mem::frame();   // the heap probe (issue 0066), off unless [memory] heap_probe > 0
     // The same loads the thunk and f_710067a1f0 make right after, unconditionally (only X may be 0).
     const uint64_t r = rd<uint64_t>(c->x[0] + kRendererOff);
     const uint64_t ctx = rd<uint64_t>(r + kCtxOff);

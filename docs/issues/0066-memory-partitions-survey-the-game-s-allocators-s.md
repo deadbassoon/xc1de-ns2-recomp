@@ -123,6 +123,20 @@ Addresses are main-relative.
 Ranking by how close to full: only the in-object pools have numbers, and they are the ones that ran full. The type-1 heaps are
 sized for the console (12 GiB S2 with ~9 GiB for the app) and the PC grants more (10.5 GiB); whether any of them runs near full
 in Gaur Plain / battle / cutscene is the probe's first question.
+### Measurement plan (leg 2, runs not done yet; one run per scene, same DLL, `-DebugMode -Set memory.heap_probe=5`, `xc1de.fps=120`)
+Read from the log: `grep xc1de.mem` -> the first `heap table` (sizes, all scenes), the last `heap summary` and the `peak grew` lines.
+Every scene runs >= 90 s after the place is reached so one 60 s summary lands there. Check the place first (shot / `mpfmap` line).
+1. **Title**: `agent-run.ps1 -DebugMode -Seconds 90 -Set memory.heap_probe=5` (no script, no save): the table at boot and the baseline.
+2. **Colony 9**: `-Save colony9-shadow-tree -Script tests\tt\perf_rotate.tt -Seconds 150` (residential district, chapter 4; the fixture
+   is slot 02 on disk but stored as load-menu slot 1 by the fixture mechanism; `colony9-commercial-1022` is the daytime alternative).
+3. **Gaur Plain**: `-Save gaur-plain -Script tests\tt\perf_rotate.tt -Seconds 150` with `xc1de.grass_distance=1`, then once with
+   `grass_distance=4` (the dense-grass case; 0064's pools and stream are the other users of the heap there).
+4. **Battle**: no fixture or script reaches one yet. New `tests/tt/battle_0066.tt`: load `gaur-plain`, walk forward (as walk_grass.tt)
+   to the nearest monster, press A to attack, then `@sleep` 60 s of auto-attack; the place check is a shot mid-fight. If the walk
+   needs a user-saved spot, ask the user for a fixture "Gaur Plain next to a monster" (a gap to add to fixtures.tsv).
+5. **Cutscene**: `-Script tests\tt\event_theater_0026.tt -Seconds 420` (Event Theater, the opening cutscene, from the title; it
+   is the heaviest effect scene known).
+Decision rule: a heap whose scene peak reaches >= 80% of its size is a part-2 candidate; the summary table goes into Evidence.
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
@@ -172,7 +186,16 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
-None added (investigation only). **Proposed probe** for xc1de-feature: debug key `[memory] heap_probe` (seconds between samples,
+**`[memory] heap_probe`** (debug key, seconds between samples, 0 = off; in `kDebugKeys`, documented in key-docs.tsv). Module
+`xc1de/src/features/mem_partitions.cpp` (+ `mem_partitions_rules.h`, the decoding, unit-tested), channel `xc1de.mem`. Read-only,
+no hook, no re-lift, no guest call. Sampled from the effect renderer's frame begin (fx_arena's `wrap_draw`), so it needs
+`xc1de.fx_arena_kb` > 0 (the default). Log: the whole table at the first sample (`heap N type T parent P base size count used peak`),
+`peak grew:` lines (>= 1 MiB), a `heap summary, fullest first` every 60 s with the SDK malloc live bytes (main+0xbfb248).
+Deviations from the investigator's proposal: (a) no mallinfo through vtable+0x88 (it is a guest call: the probe stays call-free);
+the type-1 peak is the max of size - topsize, an upper bound (a hole below the top counts as used, so it never under-reports);
+(b) no summary at exit (no exit hook; the 60 s summary is the last word, so a scene needs >= 60 s or read the `peak grew` lines);
+(c) the mapped-ceiling counter main+0xc1b6c0 is logged raw (units unconfirmed). Promote or remove when 0066 resolves.
+Original proposal text, for reference: debug key `[memory] heap_probe` (seconds between samples,
 0 = off, in `kDebugKeys`), module `xc1de/src/features/mem_partitions.cpp`, channel `xc1de.mem`. Read-only, no hook, no re-lift:
 on the game thread's frame begin (the callback fx_arena uses), every N s: table = [main+0xc28798]; for each set bit of the
 bitmap at table+0xac000, entry = table + i*0x560: alloc obj [e+0x30], base [e+0x38], size [e+0x40], count [e+0x48], parent
@@ -194,3 +217,4 @@ ranked summary (peak / size) every 60 s and at exit. Grass pool, effect arena an
 - 2026-12-15 14:15: status new -> triaged
 - 2026-12-15 14:26: status triaged -> in-progress; branch  -> feature/memory-partitions
 - 2026-12-15 (xc1de-investigator): part 1 survey, static only (game runs held by the coordinator). Heap manager mapped (512-entry table at [main+0xc28798]; type 1 = dlmalloc over a fixed block, type 3 = unenforced budget over SDK malloc); tree with sizes and creation sites in Evidence; SDK malloc ceiling = RT svc_total_memory (10.5 GiB S2), the 4.4 s MapPhysicalMemory warning is malloc measuring it. No scene measured. Next: xc1de-feature writes the `[memory] heap_probe` probe, then one run per scene; part 2 mechanism proposed in Fix (create-site entryhook on 0x9bb3c0 + shared kernel-region reserve).
+- 2026-12-15 (xc1de-feature, leg 1): merged dev; built the heap probe (`[memory] heap_probe`, mem_partitions.cpp/_rules.h, unit test) and wrote the per-scene plan under Evidence. Build ok, check.ps1 ok. No game run (machine time held for 0064). Next leg: the runs of the plan, then part 2.

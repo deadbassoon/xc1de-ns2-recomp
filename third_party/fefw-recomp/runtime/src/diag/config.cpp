@@ -125,6 +125,7 @@ constexpr const char* kDebugKeys[][2] = {
     {"xc1de", "grass_trace"},     // issue 0032 (features/gfx_ns2.cpp: the thread of each wrapped map slot)
     {"xc1de", "grass_draw_ab"},   // issue 0060 (features/grass_draw.cpp: lifted and host grass draw compared per call)
     {"xc1de", "grass_hold_s"},    // issue 0037 (features/gfx_ns2.cpp: grass held as if the enlarged effect arena were late)
+    {"memory", "heap_probe"},     // issue 0066 (features/mem_partitions.cpp: the game heap manager's high-water marks)
 };
 
 bool is_debug_key(const std::string& id) {
