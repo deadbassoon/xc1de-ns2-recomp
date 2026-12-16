@@ -19,11 +19,14 @@ param(
     [Parameter(Mandatory = $true)][string]$LiftDir,
     [Parameter(Mandatory = $true)][string]$OutFile,
     [string]$Demangler = '',   # llvm-cxxfilt; found on PATH or in the dev toolchain when empty
-    [string[]]$Modules = @('main', 'sdk', 'subsdk0', 'subsdk1', 'subsdk2', 'subsdk3', 'rtld')
+    [string[]]$Modules = @('main', 'sdk', 'subsdk0', 'subsdk1', 'subsdk2', 'subsdk3', 'rtld'),
+    # Our own names (issue 0069, docs/re/README.md): merged in, and they win over a dynsym name at the same address.
+    [string]$SymbolsFile = ''
 )
 $ErrorActionPreference = 'Stop'
 if (-not [System.IO.Path]::IsPathRooted($LiftDir)) { $LiftDir = Join-Path (Get-Location).Path $LiftDir }
 if (-not [System.IO.Path]::IsPathRooted($OutFile)) { $OutFile = Join-Path (Get-Location).Path $OutFile }
+if (-not $SymbolsFile) { $SymbolsFile = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'xc1de\re\symbols.tsv' }
 if (-not (Test-Path -LiteralPath $LiftDir)) { throw "lift dir not found: $LiftDir" }
 
 if (-not $Demangler) {
@@ -69,13 +72,32 @@ if ($Demangler -and $mangled.Count) {
     for ($i = 0; $i -lt $mangled.Count; $i++) { $demangled[$mangled[$i]] = ([string]$out[$i]).Trim() }
 }
 
+# Our names (xc1de/re/symbols.tsv: address, module, kind, name, note, issue): they replace what the dynsym says at the same
+# address and module, and are added where it says nothing.
+$ours = 0
+if ($SymbolsFile -and (Test-Path -LiteralPath $SymbolsFile)) {
+    $mine = @{}
+    foreach ($line in [System.IO.File]::ReadLines($SymbolsFile)) {
+        if (-not $line.Trim() -or $line.StartsWith('#')) { continue }
+        $c = $line.Split([char]9)
+        if ($c.Count -lt 4 -or $c[0] -notmatch '^0x[0-9a-fA-F]+$') { throw "bad line in ${SymbolsFile}: $line" }
+        $mine[('{0:x}-{1}' -f [Convert]::ToUInt64($c[0].Substring(2), 16), $c[1])] = [pscustomobject]@{
+            Addr = [Convert]::ToUInt64($c[0].Substring(2), 16); Module = $c[1]; Name = ($c[3] -replace '[\t\r\n ]', '_') }
+    }
+    $kept = [System.Collections.Generic.List[object]]::new()
+    foreach ($s in $syms) { if (-not $mine.ContainsKey(('{0:x}-{1}' -f $s.Addr, $s.Module))) { $kept.Add($s) } }
+    foreach ($o in $mine.Values) { $o | Add-Member -NotePropertyName Ours -NotePropertyValue $true; $kept.Add($o) }
+    $ours = $mine.Count
+    $syms = $kept
+}
+
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutFile) | Out-Null
 $tab = [char]9
 $sorted = $syms | Sort-Object Addr
 $sw = [System.IO.StreamWriter]::new($OutFile, $false, [System.Text.Encoding]::ASCII)
 try {
     foreach ($s in $sorted) {
-        $name = if ($demangled.ContainsKey($s.Name)) { $demangled[$s.Name] } else { $s.Name }
+        $name = if ($s.Ours) { $s.Name } elseif ($demangled.ContainsKey($s.Name)) { $demangled[$s.Name] } else { $s.Name }
         # A tab or a newline inside a name would break the three-column format; take them out rather than crash.
         $name = $name -replace '[\t\r\n]', ' '
         $sw.Write(('0x{0:x16}' -f $s.Addr) + $tab + $s.Module + $tab + $name)
@@ -83,4 +105,4 @@ try {
     }
 } finally { $sw.Dispose() }
 $kb = [math]::Round((Get-Item -LiteralPath $OutFile).Length / 1KB, 1)
-Write-Host ("guest symbols: {0} names -> {1} ({2} KB)" -f $sorted.Count, $OutFile, $kb)
+Write-Host ("guest symbols: {0} names ({3} ours) -> {1} ({2} KB)" -f $sorted.Count, $OutFile, $kb, $ours)

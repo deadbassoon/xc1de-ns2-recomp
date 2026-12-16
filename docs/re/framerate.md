@@ -1,0 +1,31 @@
+# Frame limiter, 120 fps, UI lerp, dynamic resolution, job waits
+
+Built from: the header comments of `xc1de/src/features/{framerate,ui_lerp,main_spin,dynres}.cpp`, issues 0035, 0053 (via main_spin.cpp), 0022 / 0031 (via 0035). Conventions: [README.md](README.md).
+Open: 0054's frame-builder survey (a per-function profile, not a map) is not harvested; the 70 readers of the nominal rate other than the three below.
+
+## Timing and the limiter [read] (framerate.cpp, found 2026-12-09)
+
+- The game steps on measured wall time (not interval x period as XC2): dt = `main+0x9b1020` = `[*(main+0xbfb4a8) + 0x2f9c]`, written each frame by `0x9b5118` as GetSystemTick() since the frame's start stamp, clamped to 1/30; it drives the fixed 30 Hz tick `0x9735e0`. Timer vtable `0xbcad30` (slots +0x88 / +0x98 / +0xa0). Frame function `0x9c7ec0`.
+- The limiter `0x979680` (device vtable `0xbcae08`, slot +0xe0) waits until elapsed >= period x interval x 0.997; period = device virtual slot +0xc8 = `0x98ba00` = constant 1/60 (the port replaces it with 1/N, `kNs2DeviceVtSlot = 0xbcae08 + 0xc8`). Callers of the period: the limiter (lr `0x97972c`, `0x9797b0`) and the frame-budget load meter `0x9790d0` (device slot +0x108; lr `0x979120 / 0x979138`).
+- Nominal frame rate int `main+0xbf8660` (30 in the image, 60 set at boot by `0x973570` from `0x71c0`) and vsync interval int `0xbf8658` (-1 in the image; 1 at 60, 2 at 30). About 70 functions read the rate via `0x973560`, nearly all only compare with 30 / 60; `0x7995c0` stores fps and 1/fps (a per-frame system); `0x79fdd8` scales by fps/30.
+- The limiter loop busy-waits (62 % of main's wall time at 60 fps, 0054); the loop's elapsed time is in v8; when the interval is 0 it compares with 2 x period. `[xc1de] limiter_wait` sleeps from inside it (main_spin.cpp). [read] (0053)
+- Job system wait `0x9b1ba0` also busy-waits (~20 % of main's time at 120 fps, 0047 leg 2); see app-components.md. [measured]
+- 120 fps load crash (2026-12-09): a vtable `0xbba3d8` object's update (slot +0x18, `0x68fd40 -> 0x6900a0 -> 0x6902c0`) walks 0x24-byte box nodes at `[obj+0x178]`; the buffer `[obj+0x158]` (ctor `0x68def0`, factory `0x68dabc` passes `[resource+0xc8]`; init slot +0x10 `0x68e270 -> 0x68e280` sets `[obj+0x178]` at `0x68f00c`)
+  is freed by the resource layers' pass `0x6771a0 -> 0x679700` (guest-83, VammManager::FreeMemoryPages) before the delete: 0.7 ms later at 60 fps, 34 ms (one tick) later at 120 fps, so 3 updates run on freed memory (alias region). The 120 fps load guard skips those updates and wraps UnmapPhysicalMemory / UnmapMemory. [measured / read]
+- Film cap: `[xc1de] cutscene_fps` = 0 on 2.0.0 (the 60 fps cap applies to retail 3.0.1).
+
+## UI above 30 Hz [read + measured] (ui_lerp.cpp)
+
+- Layout animations step on the 30 Hz tick (setters write a ring indexed by device `+0x1a9`); the UI draws every frame. At 116 fps a node's drawn matrix and colour change every 4 frames. ui_lerp keeps each node's last two tick values and lerps over one tick of host time (snap over 0.25). The colour is never checked against the snap.
+- 2D renderer GPU data is double buffered: `node+0x4d8[[main+0xc101a0]]`, flipped every present by `0x75f470`; the UI's draw lists swap on the 30 Hz tick (0027). UI write index `main+0xc10360` (0/1 at 30 fps, 0/1/2 otherwise), read index `0xbf7c18`.
+
+## Dynamic resolution (0035, dynres.cpp)
+
+- Controller D: 0x48-byte object at `[renderer+0x9d8]` (renderer = `[main+0xc0fd10]`, getter `0x675bb0`). Ctor `0x65c280`, update `0x65c520` (once a frame, from `0x67806c`), apply `0x65c2d0`, consumer `0x70b040` (per view, from `0x679298`); parser `0x672540` (key table `0xbf4738`, jump table `0xa0d910`). [read]
+- lib_nx.ini: `red_sclX/Y` -> renderer +0x12ac/+0x12b0, `red_hdsclX/Y` -> +0x12c0/+0x12c4; `red_Auto` -> D+0 (byte), `red_AtRate` -> D+4, `red_AtMaxX/Y` -> D+0x14/+0x18, `red_AtMinX/Y` -> D+0x1c/+0x20. **The game rewrites D.auto itself**: `0x70ae20` (top of the consumer) sets 1 for render modes 0 and 3 (`0x70afa4`, `0x70b024`), 0 for mode 2 (`0x70afe0`), mode 1 fixed 0.5 scale, on a change of the view's cached mode (view+0x74c) vs renderer +0x39e8; component virtual `0x39640` calls setter `0x656180 -> 0x67c180` with 1 (`0x39774`). So no ini value holds the top rung.
+- On NS2 (byte `renderer+0x3a6a` == 1) apply takes the table path: scale = s x 0.75 x {1.333, 1.267, 1.167, 1.067, 1.0}[level] (`0xa0d67c`) = 1.0 / 0.95 / 0.875 / 0.8 / 0.75 (1280 / 1216 / 1120 / 1024 / 960 wide); red_AtMax/AtMin are unused. Step-down threshold = constant 84.0 (`0x65c56c`, when +0x3a6a == 1 and bit 0 of +0x3a6c clear); red_AtRate (97) only sets step-ups: 0.92x97 = 89.2 and 0.85x97 = 82.45 (`0x65c304-0x65c32c`, constants `0xa05b08`).
+  Forced lowest rung: level 4 while renderer+0x3944 != 0 (`0x65c33c-0x65c354`; setter `0x6564d0`). D+0x44 = "fixed level" switch (update skips the measuring and applies D+0x38, clamped 0..4; only the ctor writes it, 0); D+0x45 skips both counters (writers `0x1ea664 / 0x32c680`, cleared `0x1ea6e0 / 0x32c1d8`); counter D+0x3c, level D+0x38 (0 = top).
+- The meter: `0x972d90` = device vtable `0xbcae08` slot +0x108 = `0x9790d0`: load % = T / (period x interval) x 100 + 3, period slot +0xc8, interval `[0xbf8658]` (0 -> 2). T = `[[gfx+0x6020]+0x5ce8]`, the GPU frame timer (methods `0x7752f0` begin, `0x7753b0` end; ReportCounter(TIMESTAMP) at frame begin `0x7704d0 -> 0x7707a8` and end `0x7708d0 -> 0x770938`, a ring of slots, a few frames old).
+  **Runtime answer is not GPU time**: RT nvn_replay.cpp:8257-8291 writes `timestamp_ns()` when the replay thread reaches the op (api_device.cpp:215), so T = the replay thread's time between the frame's first and last op. [read]
+- Rules (update `0x65c520`): load >= 84: counter += 2 per frame, level down at counter >= 5 (3 frames); load < 89.2: counter -= 1, at -90 level up one rung (two if load < 82.45). At 120 fps the budget is 8.33 ms; the top rung holds only while T < 6.75 ms. With the runtime's ladder lock rungs 0-3 draw at the top size, only rung 4 relieves load: a ~1 Hz swing (0022 run G pairs every 0.83-0.99 s). [read, matches measured]
+- [measured] 0035: replay 5.0 ms / frame (max 5.6), GPU bimodal 4.7 / 6.3 ms (run `work\sandbox\next-perf\runs\20261213-111138`).

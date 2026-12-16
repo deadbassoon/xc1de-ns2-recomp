@@ -1,0 +1,117 @@
+# Our names for lifted guest functions and globals (issue 0069). docs/re/README.md says how to add a line.
+# Columns, tab-separated: address<TAB>module<TAB>kind<TAB>name<TAB>note<TAB>issue
+#   address  full guest VA, 0x + 10 hex digits (main+0x6aa520 is 0x71006aa520); module is main (the only one so far)
+#   kind     fn | global | vtable
+#   name     what a thread dump / profile / crash report shows; Class::method style, no spaces, no tabs
+#   note     one line: what it does (details: the docs/re page)
+#   issue    the issue number(s) that established it, e.g. 0060
+# Sorted by address, one line per address. tools/ci/check.ps1 checks it; tools/build/guest-symbols.ps1 merges it into
+# the names sidecar (ours win over a dynsym name at the same address).
+0x71000076f0	main	fn	sdk::MallocStub	malloc stub	0066
+0x7100007760	main	fn	sdk::FreeStub	free stub	0066
+0x7100047be0	main	fn	app::MakeComponentH	component 0 (H) factory	0064
+0x7100160ad0	main	fn	heap::CreateDefaultHeaps	default heaps incl. the 1024 MiB type 1	0066
+0x71006367e0	main	fn	film::CopyPicture	copies the player's newest picture into a ring slot	0027
+0x7100653b20	main	fn	render::HandleDtor	renderer handle destructor	0064
+0x7100653d50	main	fn	render::MakeRendererJob	job that makes the renderer	0064
+0x710065c280	main	fn	dynres::ControllerCtor	dynamic-resolution controller D constructor	0035
+0x710065c2d0	main	fn	dynres::Apply	applies rung to scale	0035
+0x710065c520	main	fn	dynres::Update	dynamic-resolution update, once a frame	0035
+0x7100672540	main	fn	render::LibNxIniParser	lib_nx.ini key parser	0035
+0x7100675bb0	main	fn	render::GetRenderer	returns [main+0xc0fd10], the renderer singleton	0032
+0x7100675c50	main	fn	render::RendererCtor	renderer constructor	0064
+0x71006768e0	main	fn	render::RendererDtor	renderer destructor	0064
+0x710067c320	main	fn	render::CtxCtor	render ctx constructor	0064
+0x710067c570	main	fn	render::CtxTeardown	render ctx teardown, deletes X	0064
+0x710067d790	main	fn	render::AcquireX	owner's acquire: makes X or takes a ref	0064
+0x710067d800	main	fn	render::ReleaseX	owner's release: drops a ref, tears X down at 1	0064
+0x710069e080	main	fn	grass::MaterialTableInit	allocates [M+0x38] from the material table	0037
+0x710069e670	main	fn	grass::MapGrassDestroy	map grass destroy then release X	0064
+0x710069ee60	main	fn	grass::GridTeardown	frees every cell into X's pool	0064
+0x710069f7c0	main	fn	grass::GridUpdate	grid update each frame, zeroes group counts	0064
+0x710069f8e0	main	fn	grass::BuildMaterialParams	builds 12 floats per grass material, hands fade range to shader	0037
+0x710069fa40	main	fn	grass::AllocGrassList	grass list allocator, writes through arena base+offset unchecked	0026
+0x710069fc60	main	fn	grass::GridWalkGroups	walks one group per frame, reads group radius	0037
+0x71006a00c0	main	fn	grass::FrameBuilder	frame builder: calls the grass draws per group	0057
+0x71006a0970	main	fn	grass::PoolFree	cell pool free: merge physical neighbours, append at tail	0037
+0x71006a1030	main	fn	grass::PoolSplit	cell pool node split	0037
+0x71006a2fc0	main	fn	grass::CellWalkKind2	cell placement for kind-2 groups	0037
+0x71006a3ba0	main	fn	grass::CellWalkKind3	cell placement for kind-3 groups (dense ring: radius forced to 50 at 0x6a3c6c)	0037
+0x71006a46e0	main	fn	grass::CellGridBitmap	grid inside the 0x2000 cell bitmap	0037
+0x71006a6d80	main	fn	grass::LayerBvhCull	layer BVH cull vs (r+dist)^2	0037
+0x71006a79a0	main	fn	grass::DrawLists	per-frame list builder under the frame builder	0037
+0x71006a87e0	main	fn	grass::DrawList	billboard/effect list draw (crash site of 0026)	0026
+0x71006a9240	main	fn	grass::DrawListB	grass draw sibling	0057
+0x71006aa520	main	fn	grass::DrawDenseGroup	dense grass group draw, host replacement in grass_draw.cpp	0060
+0x71006ac5c0	main	fn	grass::DrawListC	grass draw sibling	0057
+0x71006c4450	main	fn	map::StreamDtor	M vtable slot 0 destructor	0032
+0x71006c44c0	main	fn	map::UnloadAll	M unload all foliage	0032
+0x71006c45e0	main	fn	map::StreamDeletingDtor	M vtable slot 1 deleting destructor	0032
+0x71006c47e0	main	fn	map::StreamSlot8	M vtable slot 8, thunk to UnloadAll	0032
+0x71006c5a00	main	fn	map::StreamUpdate	map streaming object M vtable slot 2, per-frame update (game loop thread)	0032
+0x71006c6520	main	fn	map::StreamSlot3	M vtable slot 3, can stream out	0032
+0x71006ce890	main	fn	map::UnloadFoliage	unload one foliage model F, frees its block	0032
+0x71006ced60	main	fn	map::FoliageFrame	per-frame foliage update, calls the material builder	0037
+0x71006d0e50	main	fn	map::FoliageLoadDone	foliage chunk load-complete callback (table 0xbf5580 entry 3)	0032
+0x71006d8920	main	fn	render::XCtor	X constructor (entry hook site)	0064
+0x71006d9470	main	fn	render::XTeardown	X teardown (entry hook site)	0064
+0x71006d94f0	main	fn	render::XArenaReset	per-frame reset of X's effect arena offset	0026
+0x71006dd980	main	fn	render::MakeS	maker of S, which makes W	0064
+0x71006dda00	main	fn	render::FreeS	frees S and W	0064
+0x710070ae20	main	fn	dynres::ModeChanged	rewrites D.auto on a render-mode change	0035
+0x710070b040	main	fn	dynres::Consumer	per-view consumer of the dynamic-resolution scale	0035
+0x710072fb40	main	fn	map::StreamPoolFree	frees a block into M's stream pool	0032
+0x7100742660	main	fn	grass::FoliageInit	foliage model grass setup, stores chunk buffer at [F+0x30]	0032
+0x7100742a40	main	fn	grass::FoliageTeardown	counterpart of FoliageInit	0032
+0x7100742de0	main	fn	grass::LayerVisit	per-frame layer visit, returns [F+0x48]	0037
+0x710075b2a0	main	fn	gfx::CreateHeaps	graphics system heaps' creator (entry hook site)	0066
+0x710075b6f0	main	fn	gfx::BufferAlloc	allocates into a buffer object (W storage)	0064
+0x710075f2d0	main	fn	gfx::GraphicsInit	graphics system init, builds the heap config	0066
+0x7100775b70	main	fn	gfx::WriterCtor	frame instance writer W constructor	0064
+0x7100775bb0	main	fn	gfx::WriterInit	W storage init (size, half)	0064
+0x7100775c50	main	fn	gfx::WriterPtr	W write pointer [W+0x18]+[W+0x10]+[W+8]	0057
+0x71007ac570	main	fn	film::NodeDraw	film layout node draw	0027
+0x71007ac890	main	fn	film::NodeDrawVirtual	film layout node draw virtual (vtable 0xbbc998)	0027
+0x7100966fe0	main	fn	sdk::Malloc	SDK malloc (main+0x76f0 is its stub)	0066
+0x7100973570	main	fn	timing::SetNominalFps	sets nominal fps and vsync interval at boot	0053
+0x71009790d0	main	fn	timing::LoadMeter	frame-budget load meter (slot +0x108)	0035
+0x7100979680	main	fn	timing::FrameLimiter	the frame limiter (device vtable slot +0xe0)	0053
+0x7100982c40	main	fn	map::ChunkInflate	chunk decompressor, zlib (entry hook site)	0032
+0x7100982de0	main	fn	map::ChunkZstd	chunk decompressor, other codec (entry hook site)	0032
+0x710098ba00	main	fn	timing::PeriodVirtual	returns 1/60 (device vtable slot +0xc8)	0053
+0x710099ce50	main	fn	app::MakeOwner	owner O factory	0064
+0x71009a8c48	main	fn	app::MakeFramework	framework object maker	0064
+0x71009a8d20	main	fn	app::MakeParentProcess	parent process object maker	0064
+0x71009b1ba0	main	fn	job::WaitJobDone	job system wait until a job is done (busy wait)	0053
+0x71009b5118	main	fn	timing::FrameDt	writes dt each frame from GetSystemTick	0053
+0x71009b6f00	main	fn	app::MakeRootProcess	root process object maker	0064
+0x71009b9d00	main	fn	heap::Free	free, finds the heap by address	0066
+0x71009ba740	main	fn	heap::ManagerInit	heap manager table made from a static bootstrap mspace	0066
+0x71009bb3c0	main	fn	heap::Create	heap create	0066
+0x71009bbae0	main	fn	heap::Destroy	heap destroy	0066
+0x71009bc9a0	main	fn	heap::AllocByHandle	heap alloc by handle	0066
+0x71009bca60	main	fn	heap::FreeX0	free used for X0 (game heap free)	0064
+0x71009bd720	main	fn	heap::AllocSizeHandle	heap alloc (size, handle)	0066
+0x71009c6290	main	fn	heap::CreateRoots	creates the root heaps R_a, R_b, R_c	0066
+0x71009c6760	main	fn	app::EngineRun	engine run, contains the frame loop	0064
+0x71009c7ec0	main	fn	app::FrameFunction	main loop frame function	0053
+0x71009d1360	main	fn	libm::sinf	sinf import stub	0060
+0x71009d1370	main	fn	libm::cosf	cosf import stub	0060
+0x7100b81830	main	vtable	app::TitleAppVtable	app "title" class vtable	0064
+0x7100b83af8	main	vtable	app::ComponentHVtable	component 0 (H) vtable	0064
+0x7100bb9f58	main	vtable	render::RendererVtable	renderer vtable	0064
+0x7100bbaef8	main	vtable	map::StreamVtable	map streaming object M vtable	0032
+0x7100bbc998	main	vtable	film::NodeVtable	film layout node vtable	0027
+0x7100bcae08	main	vtable	timing::DeviceVtable	device vtable: +0xc8 period, +0xe0 limiter, +0x108 load meter	0053
+0x7100bcc108	main	vtable	app::OwnerVtable	owner O vtable	0064
+0x7100bcd6f0	main	vtable	heap::Type1Vtable	type 1 (dlmalloc) heap object vtable	0066
+0x7100bcd9c8	main	vtable	heap::Type3Vtable	type 3 (soft budget) heap object vtable	0066
+0x7100bce538	main	global	grass::AxisPtr	pointer to the global axis (4 floats) used by the dense draw	0060
+0x7100bf60d8	main	global	render::InstanceStreamSize	u32 0x600000: frame instance stream size, read once when W is made	0064
+0x7100bf8658	main	global	timing::VsyncInterval	int vsync interval (-1 image, 1 at 60 fps)	0053
+0x7100bf8660	main	global	timing::NominalFps	int nominal frame rate (30 image, 60 boot)	0053
+0x7100bfb248	main	global	heap::SdkMallocLiveBytes	SDK malloc live-bytes counter	0066
+0x7100bfb4a0	main	global	app::Owner	global: the owner O (this stored by its ctor)	0064
+0x7100c0fd10	main	global	render::RendererSingleton	global: pointer to the renderer	0032
+0x7100c10360	main	global	film::UiWriteIndex	s32 UI write index, advances on the 30 Hz tick	0027
+0x7100c28798	main	global	heap::Table	pointer to the heap table (512 entries x 0x560)	0066

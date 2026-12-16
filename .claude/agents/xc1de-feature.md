@@ -46,3 +46,6 @@ You implement exactly one issue of the XC1 DE NS2 recomp. The prompt names the i
 Your cost is turns x context. Chain commands, cap output (`| tail`), wait on background jobs once instead of polling,
 read big files only in `rg -n` + offset/limit slices, read `summary.json` not raw logs. Past ~100 turns without
 fix-ready: write state into the issue's History and report, so a fresh agent can continue from the issue file.
+
+## Reverse engineering (docs/re)
+Before reading the lift, read the pages in `docs/re/` for the area (README lists them) and `xc1de/re/symbols.tsv`: an address you need may already be named. A confirmed address, layout or behaviour you establish goes into the page and (functions, globals) `symbols.tsv` in the same branch, in the fact format of `docs/re/README.md` (confidence + issue number; where it contradicts a recorded fact, keep both). `tools\ci\check.ps1` checks the table.

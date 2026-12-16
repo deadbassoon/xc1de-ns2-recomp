@@ -25,6 +25,9 @@ edit are the issue file (and its plan, if it has one), on the issue's branch in 
 - Stop when the cause is found with evidence, or when the next step needs the user (a repro in game: say exactly what
   to do and what to capture) or a probe.
 
+## Reverse engineering (docs/re)
+Read the `docs/re/` pages for the area (and `xc1de/re/symbols.tsv`) before re-deriving an address or layout. Findings you confirm go into the page and, for functions/globals, `symbols.tsv` (fact format in `docs/re/README.md`: confidence + issue number; keep both sides of a conflict) in the same commit as the issue file.
+
 ## Finish
 Write into the issue: Evidence (what you looked at), Root cause (or the narrowed hypotheses with their evidence), the
 proposed Fix and its regression check, or the needs-info request. Add a History line. Commit the issue file

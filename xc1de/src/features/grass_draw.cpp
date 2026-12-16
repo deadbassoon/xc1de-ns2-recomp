@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// RE notes for this area (addresses, layouts, what is known and open): docs/re/grass.md
 // Issue 0060: the dense grass group's per-frame draw, main+0x6aa520 (XC1 DE NS2 2.0.0), in host code.
 //
 // The function (2088 instructions, called once per frame and grass group from fn 0x6a00c0 on the frame builder) writes one 0x38-byte

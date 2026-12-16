@@ -79,6 +79,10 @@ An issue is **resolved** only when all of these hold:
 6. **Soak** for intermittent issues (crash, freeze, garble, anything seen less than every time): the issue's `soak:`
    threshold (e.g. `3 sessions`, `2 h`) passed without a recurrence. Until then it stays `verifying`.
 7. **Only the user resolves.** A recurrence with the same signature reopens it, with the new evidence.
+8. **What was reverse engineered is recorded** (issue 0069): a confirmed address, struct layout or behaviour goes into the matching
+   [docs/re](re/README.md) page (fact, confidence, issue number) and, for a function or global worth seeing in dumps, a line in
+   `xc1de/re/symbols.tsv`, in the same branch. Issues keep the long evidence; the page keeps the result. Conflicts with an existing fact
+   are recorded beside it, not overwritten.
 
 Features use the same rules; their "root cause" is the design note (what was built and why), and their regression
 check proves the feature works (and keeps working).

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// RE notes for this area (addresses, layouts, what is known and open): docs/re/framerate.md
 // The game's dynamic-resolution controller, held at its top rung (issue 0035).
 //
 // The controller D is a 0x48-byte object at [renderer+0x9d8], renderer = [main+0xc0fd10]. Its update (main+0x65c520, once a frame,
