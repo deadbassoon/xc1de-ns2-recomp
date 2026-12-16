@@ -583,3 +583,16 @@ Debug mode on, `[xc1de] grass_distance = 4`, `grass_dense_max = 2.5`, `[memory] 
   `rules::w_over_budget` helper and its unit test are removed (the constant is not in the rules header); `pool_reserve_all_or_nothing`
   now checks the real need (36 fits, 35 does not). Build ok, unit OK, check.ps1 below. No runs; the post-meeting smoke and pool_grass.tt run
   (expect `reserved 36 MiB ... 114 -> 136 MiB`) are pending.
+- 2026-12-15 (main session): review round 9 (`/code-review medium`, on f862e27): two findings, no code change.
+  1. u16 list count at cap 2.5 unmeasured on a full-grass map (repeat of rounds 1/2/4). **Now measurable:** the `gaur-plain`
+     fixture exists (dev 4859512, chapter 4, dense grass). Settle it by measurement in the run leg: one run on gaur-plain at x2.5
+     (`-Save gaur-plain`, perf_rotate.tt or a walk, grass_probe on, grass_extra_mb=96) recording the per-call instance maximum of the
+     dense draw. Under ~55k: cap 2.5 holds, record it under Evidence and in the gfx_ns2.cpp comment. Over: lower the cap to the
+     largest factor that stays under ~55k there, measured.
+  2. The gap between `dense_ring_ok()` turning false and the watcher re-applying the radius (~100 ms + next map update): **argued
+     away.** A ring larger than its pool only fills in late: 0037 ran radius 150 with the game's pool dry in 39k of 75k samples,
+     far cells filled in as others freed, no crash, 115.8 fps (0057 issue lines 29, 144 on c83c5b2; gfx_ns2.cpp:1123). The pool's
+     allocator returns no cell when empty; nothing writes past it. No memory at risk, a brief visual delay at most, and only in the
+     already-degraded state (every set kept).
+  Run leg after the user's meeting (on f862e27 or later): pool_grass.tt x2.5 with grass_extra_mb=96 (expect `reserved 36 MiB`,
+  114 -> 136 MiB, W high-water 1), the gaur-plain measurement above, grass_extra_mb=0 with debug (1.5x line), 60 s no-site smoke.
