@@ -6,7 +6,7 @@
 
 namespace xc1de_pose_blend {
 
-// [xc1de] native_blend (default 0) and the debug key [xc1de] native_blend_check. Checks main's code, the pose vtable and the
+// [xc1de] native_blend (default 0) and the debug key [xc1de] native_blend_check. Checks main's code, its constant and the
 // processor (FMA) first; the function is reached by an indirect call only, so no re-lift is needed.
 void install(uint64_t main_base);
 

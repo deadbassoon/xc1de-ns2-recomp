@@ -30,7 +30,6 @@ constexpr const char *kTag = "xc1de.anim";
 constexpr uint64_t kFn = 0x19e20, kFnEnd = 0x1b0c4;   // pacibsp .. retab (+4)
 constexpr uint64_t kFnHash = 0x8fc4804cd31ad7b8ull;   // FNV-1a 64 of that code
 constexpr uint64_t kSinf = 0x9d1360, kAcosf = 0x9d1390;   // main's import stubs (SDK sinf, acosf)
-constexpr uint64_t kVtableSlot = 0xb82678;            // slot 1 of the pose vtable main+0xb82670
 constexpr uint64_t kRow = 0xa07490;                   // (0, 0, 0, 1)
 constexpr size_t kMaxBones = 4096;
 constexpr uint64_t kBone = xc1de_pose_blend::kBone, kLocal = xc1de_pose_blend::kLocal;
@@ -202,8 +201,7 @@ void install(uint64_t main_base) {
     const bool on = nxrt::config_get_bool("xc1de", "native_blend", false);
     g_check = nxrt::config_get_bool("xc1de", "native_blend_check", false);
     if (!on && !g_check) return;   // the default: the game's own code, nothing registered
-    if (!nxrt::mem::is_mapped(main_base + kFn, kFnEnd - kFn) || !nxrt::mem::is_mapped(main_base + kVtableSlot, 8) ||
-        !nxrt::mem::is_mapped(main_base + kRow, 16)) {
+    if (!nxrt::mem::is_mapped(main_base + kFn, kFnEnd - kFn) || !nxrt::mem::is_mapped(main_base + kRow, 16)) {
         NXLOG_W(kTag, "pose blend: main+0x%llx is not mapped: not armed", static_cast<unsigned long long>(kFn));
         return;
     }
@@ -211,9 +209,10 @@ void install(uint64_t main_base) {
     for (const uint8_t *p = hp(main_base + kFn), *end = hp(main_base + kFnEnd); p != end; ++p) h = (h ^ *p) * 0x100000001b3ull;
     float row[4];
     std::memcpy(row, hp(main_base + kRow), 16);
-    if (h != kFnHash || rd<uint64_t>(main_base + kVtableSlot) != main_base + kFn || row[0] != 0.0f || row[1] != 0.0f || row[2] != 0.0f ||
+    // The vtable slot (main+0xb82678) is relocated by the guest's loader after this runs: it is not compared here.
+    if (h != kFnHash || row[0] != 0.0f || row[1] != 0.0f || row[2] != 0.0f ||
         row[3] != 1.0f || std::signbit(row[0]) || std::signbit(row[1]) || std::signbit(row[2])) {
-        NXLOG_W(kTag, "pose blend: main+0x%llx is not the expected code or vtable slot (another build?): not armed",
+        NXLOG_W(kTag, "pose blend: main+0x%llx is not the expected code or constant (another build?): not armed",
                 static_cast<unsigned long long>(kFn));
         return;
     }
