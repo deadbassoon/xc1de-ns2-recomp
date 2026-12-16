@@ -201,6 +201,67 @@ xc1de.fps=120,nvn.replay_stats=600` (place checked before numbers; compare us/dr
   builder on some configuration. Record replay ms, us/draw, builder ms, the driver share (sampler:
   `prof.sample_hz=500`, `prof.sample_out`) in this file.
 
+### Gate G0 result (2026-12-15/16, xc1de-investigator): **GO for Stage A** [measured]
+Runs: DLL dev@75edcb6 clean (`C:\...\xc1de-ns2-recomp\build\rt`, the installed build; dev@70869d4 differs in docs only),
+reference ini, fixture film-0027 (Colony 9, place checked: 2 `mpfmap/ma0101` loads per run), `tests/tt/perf_rotate.tt`,
+sandbox `F:\Games\XB\work\sandbox\mt-replay-plan\runs\<stamp>`, all PASS, errors 0. Settings off default besides the
+reference ini (all -Set): `debug.enabled=1`, `xc1de.fps=120`, `nvn.replay_stats=600`, `prof.sample_hz=500`,
+`prof.sample_window_s=10`, `prof.sample_out=<tag>.folded`; **P** = the pending prerequisite keys
+`nvn.push_uniforms=1,nvn.ubo_only_rebind=1` (0049 item 3, not default yet) and `memory.ww_hot_cold=1,memory.vamm_run_reserve=1`
+(0050, not default yet); pinned = `sched.host_cpus=<mask>` + process affinity set by a scratch watcher 65 ms after start
+(the runtime logged `host_cpus X: using processors X of X`). `render_place` and `pick` on their defaults (`auto`), so the
+runtime placed threads as it would on a CPU with that many processors. Measured turns only (PERF_MEASURE..PERF_END,
+log ~154-176 s; sampler windows t160+t170). Compilers were checked before each start (one cmake/ninja build was waited
+out before the first run); other agents' sandbox games ran between runs (the agent-run lock), never during one.
+
+| run | variant | replay ms (rstats) | draws/f | us/draw | render thread ms (hitch `replay`) | builder ms: other + submit + sync = chain (its present wait) | builder - render | driver in replay: % of wall = ms (% of replay) | nvn-render busy % (limiter spin) |
+|---|---|---|---|---|---|---|---|---|---|
+| 234750 | unpinned, dev defaults **(console cores pushed to the frequency CCD: see note 1)** | 5.27-5.66 | 1800-1870 | 2.95 | 5.6-5.7 | 5.2 + 2.0 + 0.6-0.9 = 7.8-8.1 (1.2-1.3) | +2.2 | 20.6 % = 1.9 ms (37 %) | 65.9 (5.2) |
+| 002500 | unpinned, dev defaults (rerun: console cores 1554, nvn-render placed on processors 0-1) | 4.11-4.34 | 1800-1880 | 2.3 | 4.4 | 5.1 + 1.85-1.88 (poll 1.76-1.80) + 0.22-0.27 = 7.2 (1.6) | +2.8 | 18.1 % = 1.6 ms (38 %) | 57.7 (6.8) |
+| 235111 | unpinned, P | 3.88-4.03 | 1785-1895 | 2.16 | 4.2 | 5.2-5.5 + 0.24 + 0.3-0.5 = 5.8-6.3 (2.7-3.1) | +1.6 to +2.1 | 15.7 % = 1.4 ms (36 %) | 53.4 (5.5) |
+| 001544 | `fff` (6c12t, V-cache CCD), P | 3.90-4.13 | 1680-1840 | 2.3 | 4.2-4.4 | 3.75-4.9 + 0.2 + 0.3-0.95 = 4.2-6.0 (3.3-4.7) | -0.1 to +1.6 | 16.8 % = 1.5 ms (38 %) | 55.1 (6.3) |
+| 000003 | `fff000` (6c12t, frequency CCD, 32 MB L3: the common 6-core stand-in), P | 5.35-5.66 | 1780-1875 | 3.0 | 5.7 | 5.1-5.3 + 0.25 + 0.55-0.7 = 5.95-6.25 (2.9-3.1) | **+0.25 to +0.55** | 21.5 % = 2.0 ms (37 %) | 69.4 (5.9) |
+| 000458 | `ff000` (4c8t, frequency CCD), P | 5.94-6.26 | 1790-1875 | 3.35 | 6.3-6.4 | 5.5-5.6 + 0.28 + 0.5-0.85 = 6.3-6.75 (2.6-2.7) | **0 to +0.4** | 23.0 % = 2.1 ms (36 %) | 76.3 (5.9) |
+| 000822 | `55` (4c4t, V-cache CCD, console core model off: < 6 processors), P | 3.66-3.92 | 1650-1875 | 2.15 | 4.0-4.1 | 3.5-3.8 + 0.15 + 0.02-0.08 = 3.65-4.05 (4.6-5.0) | **-0.4 to 0: render thread is the limit** | 14.6 % = 1.3 ms (35 %) | 52.2 (7.1) |
+
+Builder chain = `nvn.gprof` frame - present - acquire (wall time of guest-83, its waits for other guest threads included:
+`guestWait` 0.7-2.2 ms in the hitch lines); render thread = the hitch line's `replay` (its `present` 2.6-4.6 ms is limiter +
+vkQueuePresent). Driver = sampler samples of nvn-render with an `nvoglv64` frame under `run_list`, as % of the thread's
+wall samples, times the frame time (method reproduces 0047's R2: 25.5 % here vs 25.9 % there).
+
+Notes.
+1. [measured] Run 234750: `sched: console cores in processor slot 0 of 1 (mask fff000)` and `render_place = auto: no free
+   physical core ... reserved by other nxrt processes 3ffc`: some other nxrt process held the V-cache slot at 23:47 (no other
+   game was running; not identified), so the "unpinned" run put the console cores on the frequency CCD and left nvn-render to
+   Windows. It is a frequency-CCD run with defaults, not the unpinned baseline; 002500 is the rerun.
+2. [measured] **fps and 1% low are contaminated** and not used: 11-32 frames over 2x the median per 10 s (worst 42-124 ms,
+   1% low 25-39) in every run except `55` (3 per window, 1% low 99-100), one `fff` window (95.8) and the rerun 002500
+   (10 per window, 1% low 85-90). Hitch median 8.5-8.6 ms
+   (not display-capped; swapchain 1920x1080 SDR, the displays were off). OBS/GameSentenceMiner were attached per the overnight
+   brief; that `55` (console core model off) is the clean one is noted, not explained [guess: coincidence of capture timing;
+   worth one A/B in 0038 or 0055].
+3. [measured] The driver share of the replay is stable at **35-38 %** in every configuration (0047 R2: 36 %); in ms it scales
+   with the core: 1.3-1.5 ms on the V-cache CCD, 1.9-2.1 ms on the frequency CCD. Top callers unchanged: begin_draw, ensure_pass,
+   run_list (barriers), bind_sets, set_dynamic_state, end_pass; alloc_set + build_set fell from 5.1 % (R2) to 1.4 % with
+   push_uniforms/ubo_only_rebind (P).
+4. [measured] Against the plan's "expected numbers" row for the prerequisites (replay ~4.9-5.2 ms): on the V-cache CCD with the
+   render thread placed the replay is already **3.9-4.1 ms (2.15-2.3 us/draw, R2 3.7)**; on the frequency CCD 5.4-6.3 ms
+   (3.0-3.35 us/draw). The builder fell less: its chain is 5.8-6.3 ms unpinned and on the frequency CCD, 3.7-6.0 on `fff`/`55`.
+   Unpinned, P against dev defaults (235111 vs 002500): builder chain 7.2 -> 5.8-6.3 ms (write-watch poll 1.8 -> 0.15 ms),
+   replay 4.2 -> 3.95 ms (2.3 -> 2.16 us/draw). With today's defaults the builder leads by 2.8 ms everywhere unpinned.
+
+**Decision: GO for Stage A (A0, then A1/A2, gate G1 after A2's numbers).** The gate's condition holds on four of the
+configurations: the render thread is the limit on `55` and within 0.55 ms of the builder on `fff000`, `ff000` and in one
+`fff` window. On `fff000`, the closest stand-in for the 120 fps / 6-core target, both chains are ~6 ms: a 6-core CPU at
+~0.7x this core's single-thread speed has both at ~8.6 ms, i.e. at the 120 fps line, and Stage A's 1.6-1.7 ms (driver
+2.0 ms minus encoding ~0.3-0.4) takes the render thread off it. Caveats that go into the A-series briefs:
+- Stage A alone raises no frame rate where the builder is the longer chain (unpinned here, `fff000` by 0.3-0.5 ms): the
+  builder work (0054/0055, 0063 for the set misses, the 0049/0050 default flips) stays the parallel priority, and G1 must be
+  judged on 1% low and busy ms, not on fps at the cap.
+- `55` (4 hardware threads) is where the render thread limits, but it has no spare hardware thread for a back end: A5's
+  `auto` rule must leave A off below 6 hardware threads unless a `55`-type run shows a gain (plan risk row 4).
+- The P keys are part of the measured state; G1's comparison runs must use the same key set (or their new defaults).
+
 **Stage A**
 - A0. New probe `[nvn] rec_hash` (debug key): a running hash per submission over every `vkCmd*` the replay issues
   (function id + argument bytes, handles included), logged every N presents and on demand; plus rstats `vk calls/frame`.
@@ -281,3 +342,10 @@ progress), gate G0, and only then the issue for A0.
 Open questions for the user: (1) accept "A before B, B only past gate G1"? (2) is a 120 fps target on 6-core CPUs the
 goal, or 60 fps on 4-core ones? The second gets nothing from this series (0047: no thread to spare) and would end it
 at G0.
+2026-12-14 (user): (1) yes, A before B; (2) 120 fps on 6-core CPUs.
+2026-12-16: **gate G0 run: GO** (section "Gate G0 result": 7 runs, 6 configurations; render thread within 0.55 ms of the
+builder or ahead of it on `fff000`, `ff000`, `55`, one `fff` window; driver 35-38 % of the replay = 1.3-2.1 ms). A0 brief
+filed as `docs/issues/NEW-rec-hash.md` (to be numbered on dev). Next: A0 (xc1de-feature), then A1/A2; the builder items
+(0054/0055, 0063, the 0049/0050 default flips) stay in parallel, since unpinned the builder still leads by 1.6-2.8 ms.
+Open for the user (not blocking A0): whether the P keys (`push_uniforms`, `ubo_only_rebind`, `ww_hot_cold`,
+`vamm_run_reserve`) become defaults before A2's measurements (A2/G1 must use the same key set as G0).
