@@ -244,9 +244,12 @@ thread_local bool t_reporting_render_throw = false;
 // [nvn] test_throw_every = N (tests only): every Nth recorded submission and every Nth present throws std::bad_alloc, to check that
 // a failed render job costs a frame and nothing else.
 static const nxrt::ConfigValue<int64_t> g_test_throw_every{"nvn", "test_throw_every", 0};   // live
-void test_throw(std::atomic<uint64_t>& n) {
+bool test_throw_due(std::atomic<uint64_t>& n) {
     const int64_t every = g_test_throw_every;
-    if (every > 0 && (n.fetch_add(1) + 1) % static_cast<uint64_t>(every) == 0) throw std::bad_alloc();
+    return every > 0 && (n.fetch_add(1) + 1) % static_cast<uint64_t>(every) == 0;
+}
+void test_throw(std::atomic<uint64_t>& n) {
+    if (test_throw_due(n)) throw std::bad_alloc();
 }
 std::atomic<uint64_t> g_test_records{0}, g_test_presents{0};
 // [nvn] test_device_lost = N (tests only, issue 0081): the Nth batch submit idles the queue and then reports VK_ERROR_DEVICE_LOST, so the
@@ -965,6 +968,9 @@ struct AsyncSubmit {
     VkSemaphore wait_sem;    // the present_timeline wait flush_batch would add, or null
     uint64_t wait_value;
 };
+// The serial of a submission whose end on nvn-vk dropped its commands (a record threw): the render thread resets, before its next
+// submission, the replay state that assumed they ran (as the catch of a synced end does at once).
+std::atomic<uint64_t> g_async_fault{0};
 void async_submit_play(VkCommandBuffer cb, const void* p) {
     const AsyncSubmit& a = *static_cast<const AsyncSubmit*>(p);
     VkCommandBufferSubmitInfo cbi[2] = {{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO}, {VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO}};
@@ -972,6 +978,7 @@ void async_submit_play(VkCommandBuffer cb, const void* p) {
     if (rec_take_fault()) {   // as the front's abort path: the commands go, an empty submission signals the serial (the pool reset frees cb)
         NXLOG_E(kTag, "submission %llu: a record threw on nvn-vk: its commands are dropped, an empty submission signals it",
                 static_cast<unsigned long long>(a.serial));
+        g_async_fault.store(a.serial, std::memory_order_release);
     } else if (const VkResult er = vkEndCommandBuffer(cb); er != VK_SUCCESS) {
         NXLOG_E(kTag, "submission %llu: vkEndCommandBuffer failed (%d): an empty submission signals it", static_cast<unsigned long long>(a.serial),
                 static_cast<int>(er));
@@ -1025,6 +1032,21 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
         retire();
         return serial;
     }
+    if (const uint64_t fs = g_async_fault.exchange(0, std::memory_order_acq_rel)) {
+        // A submission ended on nvn-vk without its commands (async_submit_play): what the synced end's catch does at once happens here,
+        // before the next recording. Submissions recorded between the two kept the replay's state of before (best effort: the front had
+        // moved on); replay_begin_submit resets the per-submission state anyway, this covers what lives across submissions (occlusion
+        // block resets, the open pass) and the dropped submission's timestamps (never written: not read).
+        NXLOG_W(kTag, "submission %llu was dropped on nvn-vk: replay state reset before submission %llu", static_cast<unsigned long long>(fs),
+                static_cast<unsigned long long>(g->reserved.load() + 1));
+        replay_abort_submit();
+        for (Slot& o : g->slots) {
+            if (o.serial != fs) continue;
+            o.timed = false;
+            o.gp_n = 0;
+            o.gp_labels.clear();
+        }
+    }
     NXFT("replay");
     nxrt::HitchTimer ht_replay(nxrt::kHpRenderReplay);
     const auto t0 = std::chrono::steady_clock::now();
@@ -1066,7 +1088,7 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
     const bool async_end = async_on && f.rec.threaded() && !unsignalled && !g->gpool && !rechash::on() && !g->frame_batch && g->batch_max <= 1 &&
                            g->batch.empty();
     try {
-        test_throw(g_test_records);
+        if (!async_end) test_throw(g_test_records);
         record(f);
         if (!async_end) f.rec.sync();   // [nvn] replay_backend = loopback / thread: what the draw path left in Rec reaches the buffer before its tail
     } catch (const std::exception& e) {
@@ -1088,6 +1110,8 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
         aborted = true;
     }
     if (async_end && !aborted) {
+        // [nvn] test_throw_every with the end on nvn-vk: the throw happens there, in a record, where a real one would (the path above)
+        if (test_throw_due(g_test_records)) f.rec.test_throw_record();
         if (g->qpool) f.rec.write_timestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g->qpool, qi + 1);
         s.pro_final = end_prologue(s);   // the front's own pool: ended here, submitted by nvn-vk right before s.cb
         AsyncSubmit a = {s.pro_final, serial, VK_NULL_HANDLE, 0};

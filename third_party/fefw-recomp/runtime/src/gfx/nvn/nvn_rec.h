@@ -107,6 +107,10 @@ public:
     void sync() {
         if (pending_) play();
     }
+    // Tests only ([nvn] test_throw_every, issue 0083): a record that throws std::bad_alloc where it plays (nvn-vk in thread mode).
+    void test_throw_record() {
+        alloc(8, +[](VkCommandBuffer, const void*) { throw std::bad_alloc(); });
+    }
     uint64_t records_played() const { return played_; }
     uint32_t pending() const { return pending_; }
 
