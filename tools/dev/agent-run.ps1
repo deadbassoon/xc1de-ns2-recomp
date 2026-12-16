@@ -144,7 +144,7 @@ try {
     if (Test-GameRunning) { throw 'xc1de_boot.exe started meanwhile: not starting.' }
 
     # ---- issue 0085: the sandboxes stay bounded (old runs and unused sandboxes go), and no run starts on a full drive ----
-    & (Join-Path $PSScriptRoot 'sandbox-prune.ps1') -Install $Install -Except $Topic
+    try { & (Join-Path $PSScriptRoot 'sandbox-prune.ps1') -Install $Install -Except $Topic } catch { Write-Warning "sandbox-prune failed: $_" }
     $freeGB = (Get-PSDrive -Name (Split-Path -Qualifier $sandRoot).TrimEnd(':')).Free / 1GB
     if ($freeGB -lt 10) { throw ("{0:n1} GB free on the install's drive: not starting (a run writes up to a few GB; see tools\dev\sandbox-prune.ps1)" -f $freeGB) }
 

@@ -58,6 +58,12 @@ No automated check (it deletes on the real install drive). Runs:
 2. `-WhatIf -MinFreeGB 500 -MinAgeHours 2`: 129 runs listed oldest first, none younger than 2 h, warning that the rest is outside the sandboxes.
 3. agent-run smoke `sandbox-prune\runs\20261216-101453` (60 s): `sandbox-prune: 0 runs and 0 sandboxes removed; F: free 126.3 -> 126.3 GB`,
    PASS. `tools\ci\check.ps1`: ok.
+4. Review (`/code-review medium`): three findings, fixed: (1) a file in use made `rmdir` write to stderr, which throws under common.ps1's
+   `Stop` in PS 5.1 and would have refused the run: rmdir runs under `Continue`, Test-Path judges, agent-run catches a prune failure as a
+   warning; (2) the space step ignored `-Except`; (3) the space step could only delete runs: a sandbox with no young run now goes whole there
+   too (dumps, traces), and the warning says how much `work\sandbox` still holds. Checks: a fake install on C: with a locked file in a
+   10-day-old run: the sandbox is listed as skipped, exit 0; `-WhatIf -MinFreeGB 500 -MinAgeHours 2 -Except rec-a3`: 12 sandboxes, rec-a3
+   untouched.
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
