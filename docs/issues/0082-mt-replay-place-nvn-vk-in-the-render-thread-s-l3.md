@@ -2,12 +2,12 @@
 id: 0082
 title: MT replay: place nvn-vk in the render thread's L3 domain (cross-CCD record traffic)
 type: feature
-status: new
+status: triaged
 severity: S3
 area: fps
 found_in: dev@75edcb6
 branch:
-plan:
+plan: docs/plans/mt-replay.md
 reports: []
 soak:
 ---
@@ -36,8 +36,19 @@ Proposed: `host_place.cpp`'s placer also places `nvn-vk` (key, e.g. `[sched] vk_
 render thread's core (minus the console cores' physical cores when there is room), ideal = a free core there; log it. Measure A B A B unpinned
 (inline vs thread) with `[sched] place_log = 1` to confirm where nvn-vk runs before and after. Part of A5's policy (plan docs/plans/mt-replay.md).
 
+## Pointers (triage, main session)
+- Placer: `RT/src/kernel/host_place.cpp:145` `place()` (render thread only, `[sched] render_place`), `:201` `placer()`: polls the
+  registry every 2 s and **exits once nvn-render is placed** (~2-4 s after the first NVN device). nvn-vk starts lazily at the first
+  thread-mode `Rec::reset` (`RT/src/gfx/nvn/nvn_rec.cpp` `backend()`), so the placer can miss it: the back end placing itself from
+  `Backend::run()` (it knows when it starts) against the render thread's current affinity / ideal processor is likely simpler. Pick helpers:
+  `host_place_pick.h` (`pick_render_core`, L3 domains: `l3_domains()` at `host_place.cpp:60`).
+- Measuring: 0081's Regression check items 5-7 (perf_rotate, `-Save film-0027`, A B A B, `nvn.replay_stats=600`: `backend thread:` rstats
+  line). OBS/GameSentenceMiner may be attached: use the CPU-side numbers (us/draw, front ms/frame), not fps.
+- Out of bounds: the default `[nvn] replay_backend` stays `inline`; `render_place`'s existing modes keep their behaviour; the guest
+  scheduler (`sched.cpp`).
+
 ## Repro
-1.
+1. perf_rotate with `nvn.replay_backend=thread, sched.place_log=1`: where nvn-vk runs vs nvn-render (CCD).
 
 ## Expected / Actual
 - Expected:
@@ -63,3 +74,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-16 06:24: new
+- 2026-12-16 07:10: triaged (main session): S3 fps, next: fix (xc1de-feature); pointers added
