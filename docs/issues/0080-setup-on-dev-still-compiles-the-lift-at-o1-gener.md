@@ -2,11 +2,11 @@
 id: 0080
 title: Setup on dev still compiles the lift at -O1 generic: the -O2 + build-CPU change (e2a10ba) never reached dev
 type: bug
-status: triaged
+status: in-progress
 severity: S3
 area: setup
 found_in: dev@75edcb6
-branch:
+branch: feature/setup-opt
 plan:
 reports: []
 soak:
@@ -63,3 +63,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-16 04:13: new
 - 2026-12-16 04:13: status new -> triaged
+- 2026-12-16 04:14: status triaged -> in-progress; branch  -> feature/setup-opt
