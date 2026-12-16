@@ -4,6 +4,7 @@
 // loopback front/played targets), i.e. every pointer argument was copied, not referenced. No device: the volk pointers are counting stubs.
 // Thread mode (issue 0081): the same records through the back-end thread's queue; chunk recycling over many rounds; drop and the
 // unsynced-call count.
+#include <stdexcept>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -20,9 +21,13 @@ using namespace nxrt::nvn;
 
 namespace {
 std::atomic<uint64_t> g_calls{0};   // the stubs run on the back end's thread in thread mode
+std::atomic<bool> g_throw_next{false};   // the next stub call throws (a record that throws while it plays)
 template <class F> struct StubOf;
 template <class... A> struct StubOf<void (VKAPI_PTR*)(A...)> {
-    static void VKAPI_CALL f(A...) { ++g_calls; }
+    static void VKAPI_CALL f(A...) {
+        if (g_throw_next.exchange(false)) throw std::runtime_error("stub threw");
+        ++g_calls;
+    }
 };
 #define STUB(N) N = &StubOf<PFN_##N>::f
 void install_stubs() {
@@ -313,21 +318,53 @@ NXTEST(thread_many_rounds_recycle_chunks_in_order) {
     CHECK_EQ(rechash::loop_check().mismatches, 0u);
 }
 
-// drop() in thread mode plays what is queued (into the buffer the caller discards) and returns only when the back end is done with it.
-NXTEST(thread_drop_waits_for_the_back_end) {
+// drop() in thread mode skips what the back end has not played (those records may name objects the unwind destroyed) and returns only
+// when the back end is done with the buffer. Fewer than [nvn] rec_publish (32) records are never published before the drop: none plays.
+NXTEST(thread_drop_skips_unplayed_records) {
     setup();
     rechash::sub_begin(kCb, 5);
     Rec r;
     r.reset(kCb, RecMode::Thread);
     const uint64_t before = g_calls;
-    for (uint32_t i = 0; i < 500; ++i) r.draw(i, 1, 0, 0);
+    for (uint32_t i = 0; i < 20; ++i) r.draw(i, 1, 0, 0);
     r.drop();
-    CHECK_EQ(g_calls.load(), before + 500);
+    CHECK_EQ(g_calls.load(), before);
+    for (uint32_t i = 0; i < 500; ++i) r.draw(i, 1, 0, 0);   // published every 32: some may have played, never more than were queued
+    r.drop();
+    const uint64_t mid = g_calls;
+    CHECK(mid <= before + 500);
     r.reset(kCb, RecMode::Thread);   // the abort path's re-begin
     r.draw(1, 1, 0, 0);
     r.sync();
-    CHECK_EQ(g_calls.load(), before + 501);
+    CHECK_EQ(g_calls.load(), mid + 1);
     r.end();
+}
+
+// A record that throws on nvn-vk does not end the process: the back end skips the rest, the front's next sync throws once (the
+// submission's catch drops it), and the records after that play.
+NXTEST(thread_record_that_throws_is_reported_on_the_front) {
+    setup();
+    rechash::sub_begin(kCb, 7);
+    Rec r;
+    r.reset(kCb, RecMode::Thread);
+    const uint64_t before = g_calls;
+    g_throw_next = true;
+    for (uint32_t i = 0; i < 100; ++i) r.draw(i, 1, 0, 0);
+    bool threw = false;
+    try {
+        r.sync();
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+    CHECK_EQ(g_calls.load(), before);   // the first record threw, the other 99 were skipped
+    r.drop();                           // the abort path: does not throw again
+    r.reset(kCb, RecMode::Thread);
+    r.draw(1, 1, 0, 0);
+    r.sync();
+    CHECK_EQ(g_calls.load(), before + 1);
+    r.end();
+    rechash::sub_end(0);
 }
 
 NXTEST(thread_direct_call_while_records_are_pending_is_counted) {

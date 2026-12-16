@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <stdexcept>
 #include <string>
 #include <thread>
 
@@ -103,9 +104,25 @@ public:
         ++st_publishes_;
         if (!active_.load(std::memory_order_relaxed)) activate(true);
     }
-    // Publishes, then waits until the back end has played everything. Counts one sync.
-    void wait() {
+    // Publishes, then waits until the back end has played everything. Counts one sync. A record that threw while it played (the back
+    // end skips the rest up to here) throws on the front, where the submission's catch drops it (`rethrow`), or is logged (end / drop).
+    void wait(bool rethrow = true) {
         publish();
+        wait_played();
+        if (fault_.load(std::memory_order_acquire)) {
+            fault_.store(false, std::memory_order_relaxed);
+            if (rethrow) throw std::runtime_error("nvn-vk: a record threw while it played");
+            NXLOG_E("nvn.rec", "nvn-vk: a record threw while it played; the records after it up to this sync were skipped");
+        }
+    }
+    // The abort path: the queued records that have not played yet are skipped (they may name objects the unwind destroyed), then waits.
+    void discard() {
+        discard_to_.store(queued_, std::memory_order_release);
+        wait(false);
+    }
+
+private:
+    void wait_played() {
         ++st_syncs_;
         if (played_.load(std::memory_order_acquire) >= queued_) return;
         ++st_waits_;
@@ -117,6 +134,8 @@ public:
         }
         st_wait_cyc_ += __rdtsc() - t0;
     }
+
+public:
     // Only while the back end has played everything: the buffer the following records go into.
     void set_target(VkCommandBuffer cb) { cb_.store(cb, std::memory_order_release); }
     void activate(bool on) {
@@ -196,7 +215,13 @@ private:
                 if (rpos_ < end) {
                     const uint64_t* p = rd_->w.get() + rpos_;
                     const auto* h = reinterpret_cast<const rec_detail::Hdr*>(p);
-                    h->play(cb, p + 2);
+                    if (played >= discard_to_.load(std::memory_order_acquire) && !fault_.load(std::memory_order_relaxed)) {
+                        try {
+                            h->play(cb, p + 2);
+                        } catch (...) {   // reported by the front's next wait; this thread must not end the process
+                            fault_.store(true, std::memory_order_release);
+                        }
+                    }
                     rpos_ += h->words;
                     ++played;
                     continue;
@@ -233,6 +258,8 @@ private:
     std::atomic<uint64_t> busy_cyc_{0};
     alignas(64) std::atomic<VkCommandBuffer> cb_{VK_NULL_HANDLE};
     std::atomic<uint32_t> active_{0};
+    std::atomic<uint64_t> discard_to_{0};   // records before this index are skipped (drop)
+    std::atomic<bool> fault_{false};        // a record threw: skip until the front's wait reports it
 };
 
 Backend* g_backend = nullptr;   // render thread creates it at the first thread-mode reset
@@ -344,7 +371,10 @@ void Rec::reset(VkCommandBuffer cb, RecMode mode) {
 }
 
 void Rec::drop() {
-    if (thr_) sync();   // played into the buffer the caller is about to discard
+    if (thr_) {   // what has not played is skipped; returns once the back end no longer uses the buffer the caller discards
+        backend().discard();
+        played_ += pending_;
+    }
     for (size_t i = 0; i <= chunk_ && i < chunks_.size(); ++i) chunks_[i].used = 0;
     chunk_ = 0;
     pending_ = 0;
@@ -353,7 +383,10 @@ void Rec::drop() {
 
 void Rec::end() {
     if (!thr_) return;
-    sync();
+    backend().wait(false);   // after the last sync in the submission's try: a fault here is logged, not thrown
+    rechash::set_pending(false);
+    played_ += pending_;
+    pending_ = 0;
     backend().activate(false);
 }
 

@@ -81,8 +81,8 @@ public:
     // A new command buffer and the mode (loopback / thread only for the replay's submissions). Loopback: pending records are dropped (the
     // abort path). Thread: the back end first finishes what it holds (drop() before resetting the buffer's pool), then this Rec owns it.
     void reset(VkCommandBuffer cb, RecMode mode = RecMode::Inline);
-    // The abort path, before the command buffer's pool is reset: loopback drops the pending records; thread waits until the back end has
-    // played them (into the buffer about to be discarded), so it no longer uses the buffer.
+    // The abort path, before the command buffer's pool is reset: loopback drops the pending records; thread skips the ones the back end
+    // has not played yet (they may name objects the unwind destroyed) and waits until it no longer uses the buffer. Never throws.
     void drop();
     // The end of the submission's recording (after its last sync): the back end may sleep until the next one.
     void end();

@@ -221,6 +221,11 @@ inline int targets(VkCommandBuffer cb, uint32_t id, Rec** ts, bool* lock) {
     return 0;
 }
 
+struct MainLock {
+    bool held = false;
+    ~MainLock() { if (held) g_main_lock.clear(std::memory_order_release); }
+};
+
 // The 10 s summary and the log trigger (render thread only).
 struct Stats {
     uint64_t total = 0, subs = 0, calls = 0, fn[kMaxFn] = {};
@@ -235,11 +240,12 @@ struct Stats {
     PFN_##NAME real_##NAME;                                                                       \
     uint32_t id_##NAME;                                                                           \
     void VKAPI_CALL shim_##NAME SIG {                                                             \
-        Rec* ts_[2];                                                                              \
-        bool lk_ = false;                                                                         \
-        const int nt_ = targets(cb, id_##NAME, ts_, &lk_);                                        \
-        for (int k_ = 0; k_ < nt_; ++k_) { Rec* r_ = ts_[k_]; r_->begin(id_##NAME); BODY }       \
-        if (lk_) g_main_lock.clear(std::memory_order_release);                                    \
+        {                                                                                         \
+            Rec* ts_[2];                                                                          \
+            MainLock lk_;   /* released even if BODY throws */                                    \
+            const int nt_ = targets(cb, id_##NAME, ts_, &lk_.held);                               \
+            for (int k_ = 0; k_ < nt_; ++k_) { Rec* r_ = ts_[k_]; r_->begin(id_##NAME); BODY }   \
+        }                                                                                         \
         if (cb == kFrontCb) return;                                                               \
         real_##NAME CALL;                                                                         \
     }                                                                                             \
