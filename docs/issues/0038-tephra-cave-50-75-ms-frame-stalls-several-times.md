@@ -2,7 +2,7 @@
 id: 0038
 title: Tephra Cave: 50-75 ms frame stalls several times per 10 s (1% low 24-35 fps)
 type: bug
-status: verifying
+status: reopened
 severity: S2
 area: fps
 found_in: dev@ec43153
@@ -206,3 +206,11 @@ long enough to see several stalls (at least 3 minutes measured). Tools: hitch li
   sessions with GSM/OBS capturing; resolve if the 1% low stays near the clean numbers. Possible follow-up: document the setting
   for players who capture the window (README / launcher hint), and whether the 9 residual ~80 ms present stalls matter.
 - 2026-12-14 09:43: status triaged -> verifying; soak  -> 2 sessions
+- 2026-12-15 22:30 (main session): **recurred** in the user's play at dev 75edcb6 (after the 0060/0064 re-lift). With GSM/OBS open,
+  `work\logs\play-1797400043.log` (~25 min): median 1% low 61, 114 of 153 windows with a frame over 40 ms, 74 stalls with
+  `acquire` (= the slot-fence wait) 38-75 ms, ~3/min. With GSM/OBS closed, `play-1797401997.log` (~7 min): median 1% low 101,
+  7 of 42 windows, 4 such stalls (~0.6/min), two of them 102 / 107 ms. Same signature as this issue's Root cause (GPU finishes
+  our queue-0 work late; runtime-side fixes refuted 2026-12-14: more images, present modes, present_decouple). Open questions for
+  the user: is NVIDIA "Vulkan/OpenGL present method = Prefer layered on DXGI Swapchain" still set for xc1de_boot.exe (the soak
+  had passed with it), and is GSM's OBS source still a WGC Window Capture (Fix part 1: Game Capture)? Soak not passed: reopened.
+- 2026-12-15 22:33: status verifying -> reopened
