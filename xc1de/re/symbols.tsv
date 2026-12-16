@@ -9,6 +9,7 @@
 # the names sidecar (ours win over a dynsym name at the same address).
 0x71000076f0	main	fn	sdk::MallocStub	malloc stub	0066
 0x7100007760	main	fn	sdk::FreeStub	free stub	0066
+0x7100019b80	main	fn	anim::UpdatePose	update-list class vtable 0xb82628 slot +24, run by worker pass C (0x9b4400); calls the pose blend 0x19e20; 63 % of pass C	0077
 0x7100047be0	main	fn	app::MakeComponentH	component 0 (H) factory	0064
 0x7100160ad0	main	fn	heap::CreateDefaultHeaps	default heaps incl. the 1024 MiB type 1	0066
 0x71006367e0	main	fn	film::CopyPicture	copies the player's newest picture into a ring slot	0027
@@ -76,9 +77,11 @@
 0x71007ac890	main	fn	film::NodeDrawVirtual	film layout node draw virtual (vtable 0xbbc998)	0027
 0x7100966fe0	main	fn	sdk::Malloc	SDK malloc (main+0x76f0 is its stub)	0066
 0x7100969a40	main	fn	sdk::VammPagesMap	SDK malloc region pages: maps 1 MiB per AllocateMemoryPages, adds to main+0xc1b6c0	0066
+0x7100972b50	main	fn	timing::LimiterCall	called by FrameTick after the worker passes; calls the device limiter 0x979680	0077
 0x7100973570	main	fn	timing::SetNominalFps	sets nominal fps and vsync interval at boot	0053
 0x71009790d0	main	fn	timing::LoadMeter	frame-budget load meter (slot +0x108)	0035
 0x7100979680	main	fn	timing::FrameLimiter	the frame limiter (device vtable slot +0xe0)	0053
+0x71009797c0	main	fn	timing::LimiterSyncJob	run by the limiter on the render worker (0x9b31a0): 0x75f520 -> nvnSyncWait, then 0x9736d0(2)	0077
 0x7100982c40	main	fn	map::ChunkInflate	chunk decompressor, zlib (entry hook site)	0032
 0x7100982de0	main	fn	map::ChunkZstd	chunk decompressor, other codec (entry hook site)	0032
 0x710098ba00	main	fn	timing::PeriodVirtual	returns 1/60 (device vtable slot +0xc8)	0053
@@ -86,8 +89,24 @@
 0x71009a6c40	main	fn	heap::AllocFailHook	allocation failure hook: an empty ret in this build	0066
 0x71009a8c30	main	fn	app::ParentInitSlot	parent process init slot (data 0xbccca8): makes the framework (call at 0x9a8c48, ctor 0x9a7040)	0064
 0x71009a8d20	main	fn	app::MakeParentProcess	parent process object maker	0064
+0x71009b08c0	main	fn	job::CurrentWorkerIndex	worker index of the calling thread (worker +424 thread handle, +416 index)	0077
+0x71009b1070	main	fn	job::RenderWorkerIndex	worker that runs the render job: 3 with more than 2 workers	0077
+0x71009b1340	main	fn	job::Post	queue a job and signal the workers' events	0077
 0x71009b1ba0	main	fn	job::WaitJobDone	job system wait until a job is done (busy wait)	0053
+0x71009b2840	main	fn	job::AddEntry	add an entry to a job: x1 function, x3 argument, x5 worker (1-based)	0077
+0x71009b31a0	main	fn	job::RunOnWorkerAndWait	one-entry job on a given worker, posted and waited for (the limiter's sync job)	0077
+0x71009b3460	main	fn	job::Create	make a job with n entries, returns its id	0077
+0x71009b41e0	main	fn	frame::RenderJob	the render job (G+0x2478) on guest-83: optional start spin until G+432 bit 5, then app::Render 0x9c7e40	0077
+0x71009b42a0	main	fn	frame::WorkerPassA	worker pass A: vtable +16 of every object in the worker's update list	0077
+0x71009b4320	main	fn	frame::WorkerPassB	worker pass B: vtable +24 while vtable +48 returns 0; saves the stop point at G+832+i*8	0077
+0x71009b4400	main	fn	frame::WorkerPassC	worker pass C: vtable +24 while vtable +48 returns 1 (animation, renderer, fx objects); main waits for it at 0x9b4ad8	0077
+0x71009b4950	main	fn	frame::RunWorkerPasses	posts and waits for worker passes A, B, C (B and C skipped at nominal 30 fps); from FrameTick at 0x9b50c4	0077
+0x71009b4c60	main	fn	frame::PostFrameJobs	posts the job list at G+0x24c8 (12-byte records)	0077
+0x71009b4cd0	main	fn	frame::ReleaseRenderJob	sets G+432 bit 5; without ParallelRender waits for the render job and runs 0x9b4950	0077
+0x71009b4d40	main	fn	frame::PostRenderJob	posts the render job unless paused	0077
+0x71009b4d80	main	fn	frame::WaitRenderJob	waits for the render job (lr 0x9b4ddc), then the frame jobs (lr 0x9b4e1c)	0077
 0x71009b4fc0	main	fn	timing::FrameTick	function containing the per-frame dt write at 0x9b5118 (GetSystemTick since the frame's start stamp)	0053
+0x71009b5ee0	main	fn	job::RunQueuedJobs	runs queued jobs on the calling thread (workers and the waits)	0077
 0x71009b69a0	main	fn	heap::CopyRootConfig	copies the root heap config to main+0xc260b0	0066
 0x71009b6f00	main	fn	app::MakeRootProcess	root process object maker	0064
 0x71009b7f30	main	fn	heap::Type1Create	type 1 (dlmalloc mspace) create over a fixed block	0066
@@ -112,6 +131,9 @@
 0x71009c6290	main	fn	heap::CreateRoots	creates the root heaps R_a, R_b, R_c	0066
 0x71009c64c0	main	fn	heap::Shutdown	destroys the root heaps and frees R_b block	0066
 0x71009c6760	main	fn	app::EngineRun	engine run, contains the frame loop	0064
+0x71009c77b0	main	fn	frame::SetParallelRender	sets main+0x1344770 (1 at boot, from 0x5a00)	0077
+0x71009c77d0	main	fn	frame::ParallelRender	this frame's copy main+0x1344771: render job posted before the app walk 0x9c7b80	0077
+0x71009c7e40	main	fn	app::Render	body of the render job (runs on guest-83)	0077
 0x71009c7ec0	main	fn	app::FrameFunction	main loop frame function	0053
 0x71009d1360	main	fn	libm::sinf	sinf import stub	0060
 0x71009d1370	main	fn	libm::cosf	cosf import stub	0060
@@ -130,6 +152,7 @@
 0x7100bf8660	main	global	timing::NominalFps	int nominal frame rate (30 image, 60 boot)	0053
 0x7100bfb248	main	global	heap::SdkMallocLiveBytes	SDK malloc live-bytes counter	0066
 0x7100bfb4a0	main	global	app::Owner	global: the owner O (this stored by its ctor)	0064
+0x7100bfb4a8	main	global	job::g_System	pointer to the job/frame system object G (workers, update lists, job ids at +0x2478..0x2484)	0077
 0x7100c0fd10	main	global	render::RendererSingleton	global: pointer to the renderer	0032
 0x7100c1012c	main	global	gfx::GpuHeapId	u32 id of the 114 MiB GPU heap (heap 16)	0064
 0x7100c10360	main	global	film::UiWriteIndex	s32 UI write index, advances on the 30 Hz tick	0027
@@ -138,3 +161,4 @@
 0x7100c260b0	main	global	heap::RootConfig	root heap config copy made by 0x9b69a0	0066
 0x7100c26d70	main	global	heap::MparamsMagic	dlmalloc mparams (magic 0x520e9848)	0066
 0x7100c28798	main	global	heap::Table	pointer to the heap table (512 entries x 0x560)	0066
+0x7101344770	main	global	frame::g_ParallelRender	byte: render job overlaps main's app walk (1); +1 is this frame's copy	0077
