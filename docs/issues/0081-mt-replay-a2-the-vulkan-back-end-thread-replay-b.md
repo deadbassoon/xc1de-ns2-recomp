@@ -131,6 +131,28 @@ quoted per run (besides the agent-run/launch.env ones every run has).
    name a pass (`checkpoints: stage 0x1: pass 3840x2160 c1:37 d:129`); the game ran on for 22 s (guest frames logged), no hang, no crash.
    Verdict FAIL by design (a device-lost report).
 
+5. **Performance, perf_rotate A B A B** (`-Save film-0027`, `-DebugMode`, reference ini, same DLL both sides: A = inline (= dev's stream: inline
+   records the same calls, 0078), B = `nvn.replay_backend=thread`; settings off default `xc1de.fps=120, nvn.replay_stats=600` (+ the backend key on
+   B); no compiler running at each start; OBS attached: CPU-side numbers only; place checked (2 `mpfmap/ma0101` loads, PERF_END reached).
+   us/draw = replay ms/frame / draws over the rstats windows inside PERF_MEASURE..PERF_END ("replay" = the front, sync waits included):
+   | DLL | run A (inline) | run B (thread) | run A | run B | A mean | B mean | B - A |
+   |---|---|---|---|---|---|---|---|
+   | 8b222db (A2, move_layout direct: 138 syncs/frame) | `054453` 2.187 | `054804` 2.249 | `055128` 2.058 | `055453` 2.261 | 2.12 | 2.255 | **+0.13 (worse)** |
+   | 2930090 (+ move_layout through Rec: 23.5 syncs/frame) | `061137` 2.117 | `061502` 2.040 | `061828` 2.105 | `062154` 2.019 | 2.111 | 2.030 | **-0.081 (-3.8 %)** |
+   Final DLL, per frame: front 3.87 -> 3.72 ms (-0.15 ms); back end busy 2.16-2.21 ms; syncs 23.5 (all wait: the back end trails by a few
+   records), front waiting 0.11-0.12 ms; 16.0k records, 655 publishes. Sync sites per frame (the A3 list): `nvn_replay.cpp:6927`
+   (`report_from_query`, transfer_pre_barrier) 12.8, `:7601` (copy pre-barrier) 2.0, `:7306` (masked depth clear) 2.0, `:1293` 2.0,
+   `nvn_gpu_texture.cpp:1011` (copy_regions_to_image) 1.4-1.7, DLSS `api_dlss_replay.cpp:445` / `:747` 1.0 each, `nvn_replay.cpp:6756` 1.0.
+   hitch mean fps / 1% low (2 windows each, display-bound at ~100-106 fps with OBS): no difference beyond noise.
+   **Result: far below the plan's -1.0 ms.** The driver time does leave the front (2.2 ms on the back end), but encoding ~16k records costs the
+   front almost as much: in the first round's 4-core pair (below) the same DLL gained 0.86 ms/frame with every thread on one CCD, so the likely
+   cost is cache-line traffic of the record ring between the two CCDs (nvn-vk is placed by Windows): issue 0082.
+6. **4-core stand-in** (`sched.host_cpus=ff000` + process affinity 0xff000 set by a watcher ~0.1 s after the process appeared; DLL 8b222db, 138
+   syncs/frame): A `055818` 2.903 us/draw (front 5.34 ms), B `060144` 2.462 (front 4.48 ms): **-0.44 us/draw, -0.86 ms/frame front**; but hitch
+   mean fps 102.3 -> 98.4 and 1% low 22.0 -> 13.3 (2 windows each): the back end competes with the guest threads for 4 cores (the plan's
+   expectation: no gain or a loss in frame rate on 4 cores). For A5's policy: thread off (or yield) on <= 4 cores.
+   RESULTS-PINNED
+
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 - `[nvn] replay_backend = thread` (debug key, `kDebugKeys`, `config/keys.tsv`): the A2 mode itself; stays a debug key until A5's policy.
@@ -143,9 +165,20 @@ quoted per run (besides the agent-run/launch.env ones every run has).
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Default settings: play 10 minutes (Colony 9, a battle, a cutscene): picture and frame rate as before (inline is unchanged; the only default
+   change is the prologue's own command pool).
+2. Debug mode (`[debug] enabled = 1`) + `[nvn] replay_backend = thread`: the same scenes look the same, no crash or stall; the log has
+   `nvn.rec: replay_backend = thread`. Optional: `[nvn] rec_hash = 600` -> `nvn.rechash: loopback:` lines show 0 mismatches, 0 unsynced.
 
 ## History
 - 2026-12-16 04:57: new
 - 2026-12-16 04:57: status new -> triaged
 - 2026-12-16 04:57: status triaged -> in-progress; branch  -> feature/rec-thread
+- 2026-12-16 06:30 (xc1de-feature): implemented (commits db9b604..2930090 + docs). Thread mode works: 0 mismatches / 0 unsynced over all five
+  guard scripts, no new VUID, device-lost path reports a pass. Perf: -0.08 us/draw (-0.15 ms front) unpinned, far below the plan's -1.0 ms;
+  one CCD (ff000) -0.86 ms front but lower fps. Follow-up filed: 0082 (nvn-vk placement in the render thread's L3 domain).
+  **Open decisions for the user** (none blocking review): (a) keep the `move_layout` conversion (commit 2930090, strictly A3's kind of work, 138 ->
+  23.5 syncs/frame) in this branch or move it to A3; (b) whether A3 (convert the remaining sites + move the submit) is still worth doing before
+  0082 shows whether the cross-CCD hypothesis holds: the plan's G1-style decision; (c) the issue number 0082 was taken on this branch: renumber
+  on merge if dev has an 0082.
+
