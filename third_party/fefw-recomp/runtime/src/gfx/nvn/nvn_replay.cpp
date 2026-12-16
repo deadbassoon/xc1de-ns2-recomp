@@ -728,13 +728,13 @@ void draw_occ_frame_begin(VkCommandBuffer cb) {
 bool draw_occ_begin(uint32_t* q) {
     if (!g_docc_on || !g_trace || !F || g_docc_pool == VK_NULL_HANDLE || g_docc_used >= kDrawOccMax) return false;
     *q = g_docc_used++;
-    vkCmdBeginQuery(F->cmd(), g_docc_pool, *q, device().features().occlusion_query_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+    F->rec.begin_query(g_docc_pool, *q, device().features().occlusion_query_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
     return true;
 }
 void draw_occ_end(uint32_t q) {
-    vkCmdEndQuery(F->cmd(), g_docc_pool, q);
+    F->rec.end_query(g_docc_pool, q);
     static bool told = false;
-    if (!told) { told = true; NXLOG_I(kTag, "draw_occ: queries recorded on command buffer %p", static_cast<void*>(F->cmd())); }
+    if (!told) { told = true; NXLOG_I(kTag, "draw_occ: queries recorded on command buffer %p", static_cast<void*>(F->rec.handle())); }
     g_docc_list.push_back({g_trace_n, q});
 }
 struct DrawOccScope {
@@ -5982,10 +5982,10 @@ bool quad_split_draw(uint32_t quads, const std::vector<uint32_t>& corner, uint32
     std::memcpy(vbuf.ptr, grid.verts.data(), grid.verts.size());
     std::memcpy(ibuf.ptr, grid.idx.data(), grid.idx.size() * 4);
     const VkDeviceSize off = vbuf.offset;
-    vkCmdBindVertexBuffers(F->cmd(), static_cast<uint32_t>(at.stream), 1, &vbuf.buffer, &off);
+    F->rec.bind_vertex_buffers(static_cast<uint32_t>(at.stream), 1, &vbuf.buffer, &off);
     if (at.stream < 16) { g_bound_vb[at.stream].valid = false; g_vb_dirty_mask |= static_cast<uint16_t>(1u << at.stream); }
     bind_index_buffer_cached(ibuf.buffer, ibuf.offset, VK_INDEX_TYPE_UINT32);
-    vkCmdDrawIndexed(F->cmd(), ni, 1, 0, 0, base_instance);
+    F->rec.draw_indexed(ni, 1, 0, 0, base_instance);
     g_dirty |= kVb;   // the next draw binds the game's own vertex buffers again
     static int told = 0;
     if (told < 8) { ++told; NXLOG_I(kTag, "quad_split: %u quads into %u triangles (n = %d)", quads, ni / 3, split); }
@@ -6198,7 +6198,7 @@ void snapshot_instances(uint32_t first_instance, uint32_t instances) {
         if (!u) continue;
         std::memcpy(u.ptr, host, static_cast<size_t>(bytes));
         const VkDeviceSize off = u.offset, size = bytes, vstride = stride;
-        vkCmdBindVertexBuffers2(F->cmd(), b, 1, &u.buffer, &off, &size, &vstride);
+        F->rec.bind_vertex_buffers2(b, 1, &u.buffer, &off, &size, &vstride);
         g_bound_vb[b].valid = false;
         g_vb_dirty_mask |= static_cast<uint16_t>(1u << b);
         g_snap_bytes += bytes;
@@ -6228,7 +6228,7 @@ void do_draw_arrays(const P_DrawArrays& p) {
     if (conv == PrimConversion::None) {
         TRACE("    vertices %u instances %u first %u", p.count, p.instance_count, p.first);
         if (g_trace) trace_dump_geometry(p.mode, p.count, false, 0, 0, static_cast<int32_t>(p.first), p.base_instance);
-        auto geo = [&] { vkCmdDraw(F->cmd(), p.count, inst, p.first, p.base_instance); };
+        auto geo = [&] { F->rec.draw(p.count, inst, p.first, p.base_instance); };
         if (g_earlyz_pending) { earlyz_prepass_begin(*g_pl); geo(); earlyz_prepass_end(*g_pl); }   // [nvn] earlyz: the depth pre-pass first
         {
             DrawOccScope docc_scope;   // [nvn] draw_occ: samples this draw passes (reported after the frame)
@@ -6245,7 +6245,7 @@ void do_draw_arrays(const P_DrawArrays& p) {
         if (idx.empty()) return;
         if (!bind_u32_indices(idx)) return;
         const uint32_t n = static_cast<uint32_t>(idx.size());
-        auto geo = [&] { vkCmdDrawIndexed(F->cmd(), n, inst, 0, 0, p.base_instance); };
+        auto geo = [&] { F->rec.draw_indexed(n, inst, 0, 0, p.base_instance); };
         if (g_earlyz_pending) { earlyz_prepass_begin(*g_pl); geo(); earlyz_prepass_end(*g_pl); }   // [nvn] earlyz: the depth pre-pass first
         {
             DrawOccScope docc_scope;   // [nvn] draw_occ: samples this draw passes (reported after the frame)
@@ -6472,7 +6472,7 @@ void do_draw_elements(const P_DrawElements& p) {
         if (!bind_u32_indices(idx)) return;
         const uint32_t n = static_cast<uint32_t>(idx.size());
         const uint32_t inst = std::max<uint32_t>(1, p.instance_count);
-        auto geo = [&] { vkCmdDrawIndexed(F->cmd(), n, inst, 0, p.base_vertex, p.base_instance); };
+        auto geo = [&] { F->rec.draw_indexed(n, inst, 0, p.base_vertex, p.base_instance); };
         if (g_earlyz_pending) { earlyz_prepass_begin(*g_pl); geo(); earlyz_prepass_end(*g_pl); }   // [nvn] earlyz: the depth pre-pass first
         {
             DrawOccScope docc_scope;   // [nvn] draw_occ: samples this draw passes (reported after the frame)
@@ -6483,7 +6483,7 @@ void do_draw_elements(const P_DrawElements& p) {
         BufRef br = resolve_read(p.index_address, static_cast<uint64_t>(p.count) * isz, kReadIndex);
         bind_index_buffer_cached(br.buffer, br.offset, vk_index_type(static_cast<int>(p.type)));
         const uint32_t inst = std::max<uint32_t>(1, p.instance_count);
-        auto geo = [&] { vkCmdDrawIndexed(F->cmd(), p.count, inst, 0, p.base_vertex, p.base_instance); };
+        auto geo = [&] { F->rec.draw_indexed(p.count, inst, 0, p.base_vertex, p.base_instance); };
         if (g_earlyz_pending) { earlyz_prepass_begin(*g_pl); geo(); earlyz_prepass_end(*g_pl); }   // [nvn] earlyz: the depth pre-pass first
         {
             DrawOccScope docc_scope;   // [nvn] draw_occ: samples this draw passes (reported after the frame)
@@ -6565,7 +6565,7 @@ void draw_indirect_cpu(const P_DrawIndirect& p, PrimConversion conv, uint32_t is
         const std::vector<uint32_t>& idx = convert_prim_indices(conv, in);
         if (idx.empty() || !bind_u32_indices(idx)) continue;
         DrawOccScope docc_scope;   // [nvn] draw_occ: samples this draw passes (reported after the frame)
-        vkCmdDrawIndexed(F->cmd(), static_cast<uint32_t>(idx.size()), instances, 0, base_vertex, base_instance);
+        F->rec.draw_indexed(static_cast<uint32_t>(idx.size()), instances, 0, base_vertex, base_instance);
         drew = true;
     }
     if (drew) {
@@ -6604,14 +6604,14 @@ void do_draw_indirect(const P_DrawIndirect& p) {
         BufRef cb = held_or_pool(p.count_address, 4, kOutIndirect, false);
         const uint32_t stride = static_cast<uint32_t>(p.stride ? p.stride : cmd_size);
         DrawOccScope docc_scope;   // one query covers the whole multi-draw
-        if (indexed) vkCmdDrawIndexedIndirectCount(F->cmd(), ib.buffer, ib.offset, cb.buffer, cb.offset, p.max_count, stride);
-        else vkCmdDrawIndirectCount(F->cmd(), ib.buffer, ib.offset, cb.buffer, cb.offset, p.max_count, stride);
+        if (indexed) F->rec.draw_indexed_indirect_count(ib.buffer, ib.offset, cb.buffer, cb.offset, p.max_count, stride);
+        else F->rec.draw_indirect_count(ib.buffer, ib.offset, cb.buffer, cb.offset, p.max_count, stride);
     } else if (indexed) {
         DrawOccScope docc_scope;   // [nvn] draw_occ: samples this draw passes (reported after the frame)
-        vkCmdDrawIndexedIndirect(F->cmd(), ib.buffer, ib.offset, 1, 20);
+        F->rec.draw_indexed_indirect(ib.buffer, ib.offset, 1, 20);
     } else {
         DrawOccScope docc_scope;   // [nvn] draw_occ: samples this draw passes (reported after the frame)
-        vkCmdDrawIndirect(F->cmd(), ib.buffer, ib.offset, 1, 16);
+        F->rec.draw_indirect(ib.buffer, ib.offset, 1, 16);
     }
     rs_mark(kRsCall);
     counters().draws.fetch_add(1, std::memory_order_relaxed);
@@ -6636,14 +6636,14 @@ void do_draw_xfb(const P_DrawXfb& p) {
     if (prim_conversion(static_cast<int>(p.mode)) != PrimConversion::None) { note_unsupported("DrawTransformFeedback of a quad/polygon/line-loop primitive"); return; }
     const uint32_t slot = it->second;
     end_pass();
-    memory_barrier(F->cmd());   // the section's writes (feedback buffer, counter) before the vertex fetch and the indirect read
+    memory_barrier(F->rec);   // the section's writes (feedback buffer, counter) before the vertex fetch and the indirect read
     VkPrimitiveTopology topo;
     if (!begin_draw(static_cast<int>(p.mode), false, 0, &topo)) { counters().draws_skipped.fetch_add(1); return; }
     earlyz_refuse_indirect("DrawTransformFeedback");   // [nvn] earlyz: only the direct paths issue the pre-pass geometry
     uint32_t stride = g_key_attr_count ? S.stream[g_key_binding[0]].stride : 0;
     for (uint32_t b = 0; !stride && b < 16; ++b) stride = S.stream[b].stride;
     if (!stride) { note_unsupported("DrawTransformFeedback with no vertex stream stride"); counters().draws_skipped.fetch_add(1); return; }
-    vkCmdDrawIndirectByteCountEXT(F->cmd(), 1, 0, g_xfb_counter.buffer, static_cast<VkDeviceSize>(slot) * kXfbSlotBytes, 0, stride);
+    F->rec.draw_indirect_byte_count(1, 0, g_xfb_counter.buffer, static_cast<VkDeviceSize>(slot) * kXfbSlotBytes, 0, stride);
     rs_mark(kRsCall);
     counters().draws.fetch_add(1, std::memory_order_relaxed);
     g_pass_draws++;
