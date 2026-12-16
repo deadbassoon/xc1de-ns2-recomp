@@ -11,6 +11,8 @@
 
   Refuses while any xc1de_boot.exe runs (the user's game or another agent's run).  -Wait <s> waits for another run and for a sandbox game to end (never for a game outside work\sandbox: the user's). One run at a time machine-wide (a lock
   file), with the 25 s gap after the previous exit that the runtime's lazy unmapping needs.
+  Before each run, under the lock, tools\dev\sandbox-prune.ps1 removes runs older than 3 days, sandboxes unused as long, and the oldest
+  runs while the drive has under 60 GB free (issue 0085); a run refuses to start with under 10 GB free.
 
 .EXAMPLE
   powershell -File tools\dev\agent-run.ps1 -Seconds 60
@@ -140,6 +142,11 @@ try {
         if ($wait -gt 0) { Write-Host ("agent-run: waiting {0:n0} s after the previous run's exit" -f $wait); Start-Sleep -Seconds ([math]::Ceiling($wait)) }
     }
     if (Test-GameRunning) { throw 'xc1de_boot.exe started meanwhile: not starting.' }
+
+    # ---- issue 0085: the sandboxes stay bounded (old runs and unused sandboxes go), and no run starts on a full drive ----
+    & (Join-Path $PSScriptRoot 'sandbox-prune.ps1') -Install $Install -Except $Topic
+    $freeGB = (Get-PSDrive -Name (Split-Path -Qualifier $sandRoot).TrimEnd(':')).Free / 1GB
+    if ($freeGB -lt 10) { throw ("{0:n1} GB free on the install's drive: not starting (a run writes up to a few GB; see tools\dev\sandbox-prune.ps1)" -f $freeGB) }
 
     # ---- sandbox: links to the install's read-only files, copies of what a run writes ----
     $links = @('xc1de_boot.exe', 'xc1de_boot.names') + (Get-ChildItem -LiteralPath $Install -Filter '*.dll' | Where-Object { $_.Name -ne 'xc1de_rt.dll' } | ForEach-Object { $_.Name })
