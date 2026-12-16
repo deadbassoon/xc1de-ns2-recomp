@@ -146,11 +146,12 @@ uint64_t pick_auto(const SchedInfo& si, std::string* why) {
     return 0;
 }
 
-void place(const ThreadRecord& r, const std::string& how, const SchedInfo& si) {
+// Returns the affinity applied (0: none, the thread is left to Windows).
+uint64_t place(const ThreadRecord& r, const std::string& how, const SchedInfo& si) {
     HANDLE h = OpenThread(THREAD_SET_INFORMATION | THREAD_QUERY_INFORMATION, FALSE, r.host_tid);
     if (!h) {
         NXLOG_W("sched", "render_place: cannot open %s (tid %u): error %lu", r.name.c_str(), r.host_tid, GetLastError());
-        return;
+        return 0;
     }
     const int before = ideal_of(h);
     uint64_t aff = si.pool;
@@ -162,7 +163,7 @@ void place(const ThreadRecord& r, const std::string& how, const SchedInfo& si) {
         if (!core) {
             NXLOG_I("sched", "render_place = auto: no free physical core for %s (%s): left to Windows (ideal processor %d)", r.name.c_str(), why.c_str(), before);
             CloseHandle(h);
-            return;
+            return 0;
         }
         aff = core;
         ideal = low_bit(core);
@@ -187,7 +188,7 @@ void place(const ThreadRecord& r, const std::string& how, const SchedInfo& si) {
     if (!aff || ideal < 0) {
         NXLOG_W("sched", "render_place = %s: nothing to apply", how.c_str());
         CloseHandle(h);
-        return;
+        return 0;
     }
     SetThreadAffinityMask(h, static_cast<DWORD_PTR>(aff));
     PROCESSOR_NUMBER pn{};
@@ -200,10 +201,11 @@ void place(const ThreadRecord& r, const std::string& how, const SchedInfo& si) {
     NXLOG_I("sched", "render_place = %s: %s (tid %u) ideal processor %d -> %d, affinity %llx%s", how.c_str(), r.name.c_str(), r.host_tid, before, ideal_of(h),
             (unsigned long long)aff, dedicated ? " (dedicated core, above_normal)" : "");
     CloseHandle(h);
+    return aff;
 }
 
-// nvn-vk: `how` is [sched] vk_place; `render_ideal` the render thread's processor (-1 when it is not known).
-void place_vk(const ThreadRecord& r, const std::string& how, int render_ideal, const SchedInfo& si) {
+// nvn-vk: `how` is [sched] vk_place; `render_aff` the affinity the placer gave the render thread (0: left to Windows).
+void place_vk(const ThreadRecord& r, const std::string& how, uint64_t render_aff, const SchedInfo& si) {
     HANDLE h = OpenThread(THREAD_SET_INFORMATION | THREAD_QUERY_INFORMATION, FALSE, r.host_tid);
     if (!h) return;
     const int before = ideal_of(h);
@@ -211,11 +213,6 @@ void place_vk(const ThreadRecord& r, const std::string& how, int render_ideal, c
     int ideal = -1;
     std::string why = "mask";
     if (how == "auto") {
-        if (render_ideal < 0) {
-            NXLOG_I("sched", "vk_place = auto: the render thread's processor is unknown: %s left to Windows", r.name.c_str());
-            CloseHandle(h);
-            return;
-        }
         DWORD_PTR proc = 0, sys = 0;
         GetProcessAffinityMask(GetCurrentProcess(), &proc, &sys);
         PlaceInput in;
@@ -226,7 +223,12 @@ void place_vk(const ThreadRecord& r, const std::string& how, int render_ideal, c
         in.allowed = static_cast<uint64_t>(proc);
         if (!config_get_str("sched", "host_cpus", "").empty()) in.allowed &= si.pool | console_phys_of(si);
         in.reserved = g_registry.others();
-        const VkPlace v = pick_vk_place(in, 1ull << render_ideal, &why);
+        const VkPlace v = pick_vk_place(in, render_aff, &why);
+        if (!v.aff) {
+            NXLOG_I("sched", "vk_place = auto: %s (%s)", r.name.c_str(), why.c_str());
+            CloseHandle(h);
+            return;
+        }
         aff = v.aff;
         ideal = v.ideal;
     } else {
@@ -242,14 +244,17 @@ void place_vk(const ThreadRecord& r, const std::string& how, int render_ideal, c
     PROCESSOR_NUMBER pn{};
     pn.Number = static_cast<BYTE>(ideal);
     SetThreadIdealProcessorEx(h, &pn, nullptr);
-    NXLOG_I("sched", "vk_place = %s: %s (tid %u) ideal processor %d -> %d, affinity %llx; render thread on processor %d (%s)", how.c_str(), r.name.c_str(),
-            r.host_tid, before, ideal_of(h), (unsigned long long)aff, render_ideal, why.c_str());
+    NXLOG_I("sched", "vk_place = %s: %s (tid %u) ideal processor %d -> %d, affinity %llx; render thread affinity %llx (%s)", how.c_str(), r.name.c_str(),
+            r.host_tid, before, ideal_of(h), (unsigned long long)aff, (unsigned long long)render_aff, why.c_str());
     CloseHandle(h);
 }
 
 void placer(std::string how, std::string vk, bool log) {
     std::unordered_set<uint32_t> done, vk_done;
-    const bool want_vk = vk != "off" && config_get_str("nvn", "replay_backend", "inline") == "thread";
+    std::string backend = config_get_str("nvn", "replay_backend", "inline");
+    for (char& ch : backend) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));   // as nvn_rec's rec_mode() reads it
+    const bool want_vk = vk != "off" && backend == "thread";
+    uint64_t render_aff = 0;   // what place() gave nvn-render (0: left to Windows)
     bool logged = false;
     for (int i = 0; i < (want_vk ? 900 : 60); i++) {     // nvn-vk starts at the first thread-mode submission, which can be minutes in
         Sleep(2000);
@@ -259,18 +264,10 @@ void placer(std::string how, std::string vk, bool log) {
         if (i == 0) g_registry.hold(console_phys_of(si));       // tell other nxrt processes which cores the console cores use
         if (how != "off")
             for (const ThreadRecord& r : recs)
-                if (r.name == "nvn-render" && done.insert(r.host_tid).second) place(r, how, si);
-        if (want_vk) {
-            int render_ideal = -1;
+                if (r.name == "nvn-render" && done.insert(r.host_tid).second) render_aff = place(r, how, si);
+        if (want_vk)
             for (const ThreadRecord& r : recs)
-                if (r.name == "nvn-render")
-                    if (HANDLE h = OpenThread(THREAD_QUERY_INFORMATION, FALSE, r.host_tid)) {
-                        render_ideal = ideal_of(h);
-                        CloseHandle(h);
-                    }
-            for (const ThreadRecord& r : recs)
-                if (r.name == "nvn-vk" && render_ideal >= 0 && (how == "off" || !done.empty()) && vk_done.insert(r.host_tid).second) place_vk(r, vk, render_ideal, si);
-        }
+                if (r.name == "nvn-vk" && (how == "off" || !done.empty()) && vk_done.insert(r.host_tid).second) place_vk(r, vk, render_aff, si);
         if (log && !logged && i >= 14) {        // ~30 s in: the game's threads and the runtime's pools exist
             logged = true;
             std::string line;
