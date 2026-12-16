@@ -6,8 +6,8 @@
 // (the high address in use; an upper bound), of a type-3 heap = max bytes in use. The SDK malloc's live bytes and ceiling are logged
 // with the summary. The probe reads while the game thread runs other threads' allocations: a torn read gives a wrong sample, never a
 // fault: every load is checked with is_mapped and then copied with ReadProcessMemory on our own process (a heap torn down between the
-// check and the copy drops the sample instead of faulting the game; no exception is involved, an SEH __try is not honoured in this
-// DLL's build). The decoding drops a sample whose heap changed while it was read, and the peak only
+// check and the copy drops the sample instead of faulting the game; no exception is involved: a `__try { memcpy }` has no handler
+// in this DLL's build, a fault is only caught inside a called function, see nxrt::mem::guarded_copy, issue 0070). The decoding drops a sample whose heap changed while it was read, and the peak only
 // counts plausible values (mem_partitions_rules.h). frame() takes a try-lock: a second calling thread skips its sample.
 #include "features/mem_partitions.h"
 #include "features/mem_partitions_rules.h"
@@ -37,8 +37,9 @@ bool g_first = true;
 std::mutex g_mu;   // frame() is not re-entrant: the globals above assume one sampling thread at a time
 
 // ReadProcessMemory on our own process: the kernel does the copy and returns false for memory that is not there, instead of
-// raising an access violation. (An SEH-guarded copy was tried first: in this DLL's build the __try is not honoured, the access
-// violation reached the crash filter and ended the process, run 20261215-210539; so no exception may be relied on here.)
+// raising an access violation. (An SEH-guarded copy was tried first: a `__try` around an intrinsic memcpy has no handler in clang-cl
+// without /EHa, so the access violation reached the crash filter, run 20261215-210539; issue 0070. nxrt::mem::guarded_copy
+// now does it right, but this probe stays on the syscall, off the game's hot path.)
 bool guarded_copy(void *dst, const void *src, size_t n) {
     SIZE_T got = 0;
     return ReadProcessMemory(GetCurrentProcess(), src, dst, n, &got) && got == n;

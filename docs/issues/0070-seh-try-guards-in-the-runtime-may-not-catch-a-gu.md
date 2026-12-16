@@ -2,7 +2,7 @@
 id: 0070
 title: SEH __try guards in the runtime may not catch: a guarded read of unmapped memory crashed the game (0066); check cheats safe_read, tt_game guarded_copy, stackwalk, nvn_tex_edit, nvn_texprep
 type: bug
-status: in-progress
+status: fix-ready
 severity: S3
 area: runtime
 found_in: dev@34e3e61
@@ -161,3 +161,5 @@ is needed; tt_game's @poke can be smoke-checked with any existing tt script that
   9-variant scratch test (/EHsc, ThinLTO, /EHa, with and without VEHs). Inert guards: tt_game.cpp:40 and :179 only; stackwalk,
   nvn_tex_edit, nvn_texprep work; cheats safe_read has no `__try`. Fix proposed: `nxrt::mem::guarded_copy` (noinline callee in
   `__try`) + unit test. Next: xc1de-feature.
+- 2026-12-16 00:05: implemented (xc1de-feature); build ok, check.ps1 ok, smoke PASS; status -> fix-ready
+- 2026-12-15 23:57: status in-progress -> fix-ready
