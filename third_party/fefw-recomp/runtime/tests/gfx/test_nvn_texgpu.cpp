@@ -161,7 +161,7 @@ bool read_back(Device& dev, Texture* t, const TexLayout& L, std::vector<uint8_t>
             r.imageExtent = {lv.width, lv.height, lv.depth};
             regions.push_back(r);
         }
-        vkCmdCopyImageToBuffer(f.cb, gpu::tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.buffer, static_cast<uint32_t>(regions.size()),
+        vkCmdCopyImageToBuffer(f.cmd(), gpu::tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.buffer, static_cast<uint32_t>(regions.size()),
                                regions.data());
         if (prev != VK_IMAGE_LAYOUT_UNDEFINED) gpu::tex_transition(t, f, prev);
     });
@@ -809,7 +809,7 @@ NXTEST(download_render_target_after_clear) {
             VkClearColorValue c = {};
             std::memcpy(c.float32, rgba, sizeof rgba);
             const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            vkCmdClearColorImage(f.cb, gpu::tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &c, 1, &range);
+            vkCmdClearColorImage(f.cmd(), gpu::tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &c, 1, &range);
             gpu::tex_transition(t, f, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
             gpu::tex_mark_gpu_written(t);
         });
@@ -1198,7 +1198,7 @@ bool read_back_tight(Device& dev, Texture* t, const std::vector<be::PreparedLeve
             r.imageExtent = {table[l].width, table[l].height, table[l].depth};
             regions.push_back(r);
         }
-        vkCmdCopyImageToBuffer(f.cb, gpu::tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.buffer, static_cast<uint32_t>(regions.size()),
+        vkCmdCopyImageToBuffer(f.cmd(), gpu::tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb.buffer, static_cast<uint32_t>(regions.size()),
                                regions.data());
         if (prev != VK_IMAGE_LAYOUT_UNDEFINED) gpu::tex_transition(t, f, prev);
     });
