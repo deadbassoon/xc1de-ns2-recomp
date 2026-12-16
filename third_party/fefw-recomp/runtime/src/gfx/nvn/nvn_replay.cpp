@@ -45,7 +45,6 @@
 #include "nvn_format.h"
 #include "nvn_mask_clear.h"
 #include "nvn_gpu_internal.h"
-#include "nvn_rec_hash.h"
 #include "nvn_capture_order.h"
 #include "nvn_replay_stats.h"
 #include "nvn_tess_gen.h"
@@ -284,7 +283,7 @@ inline void invalidate_bound_state() {
 }
 inline void bind_index_buffer_cached(VkBuffer buf, VkDeviceSize off, VkIndexType type) {
     if (g_bound_ib_cb == F->rec.handle() && g_bound_ib_buf == buf && g_bound_ib_off == off && g_bound_ib_type == type) return;
-    vkCmdBindIndexBuffer(F->cmd(), buf, off, type);
+    F->rec.bind_index_buffer(buf, off, type);
     g_bound_ib_cb = F->rec.handle();
     g_bound_ib_buf = buf;
     g_bound_ib_off = off;
@@ -4023,7 +4022,7 @@ void push_set0(VkPipelineBindPoint bp, const ProgLayout& pl, const VkWriteDescri
     PushedSet0& ps = g_pushed0;
     if (bp != VK_PIPELINE_BIND_POINT_GRAPHICS || !lean_on() || count > 32) {
         if (bp == VK_PIPELINE_BIND_POINT_GRAPHICS) ps.cb = VK_NULL_HANDLE;
-        vkCmdPushDescriptorSetKHR(F->cmd(), bp, pl.layout, 0, count, writes);
+        F->rec.push_descriptor_set(bp, pl.layout, 0, count, writes);
         return;
     }
     const bool same_state = ps.cb == F->rec.handle() && (ps.layout == pl.layout || ps.compatible_with(pl)) && ps.count == count;
@@ -4050,15 +4049,14 @@ void push_set0(VkPipelineBindPoint bp, const ProgLayout& pl, const VkWriteDescri
         if (pl.templates[0] && count == pl.set_binding_idx[0].size() && vkCmdPushDescriptorSetWithTemplateKHR) {
             VkDescriptorBufferInfo bufs[32];
             for (uint32_t i = 0; i < count; ++i) bufs[i] = *writes[i].pBufferInfo;
-            rechash::note_template_buffers(bufs, count);   // [nvn] rec_hash: what the template's data is (no-op when off)
-            vkCmdPushDescriptorSetWithTemplateKHR(F->cmd(), pl.templates[0], pl.layout, 0, bufs);
+            F->rec.push_descriptor_set_with_template(pl.templates[0], pl.layout, 0, bufs, count);   // tells [nvn] rec_hash what the data is
             return;
         }
     } else {
         ++g_lean_push_delta;
         g_lean_push_writes += nchg;
     }
-    vkCmdPushDescriptorSetKHR(F->cmd(), bp, pl.layout, 0, nchg, changed);
+    F->rec.push_descriptor_set(bp, pl.layout, 0, nchg, changed);
 }
 
 void bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp) {
@@ -4108,7 +4106,7 @@ void bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp) {
             if (!to_bind[i]) { ++i; continue; }
             uint32_t j = i + 1;
             while (j <= kPoolSet && to_bind[j]) ++j;
-            vkCmdBindDescriptorSets(F->cmd(), bp, pl.layout, i, j - i, to_bind + i, 0, nullptr);
+            F->rec.bind_descriptor_sets(bp, pl.layout, i, j - i, to_bind + i, 0, nullptr);
             i = j;
         }
     } else {
@@ -4116,7 +4114,7 @@ void bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp) {
             if (!ds[i]) { ++i; continue; }
             uint32_t j = i + 1;
             while (j <= kPoolSet && ds[j]) ++j;
-            vkCmdBindDescriptorSets(F->cmd(), bp, pl.layout, i, j - i, ds + i, 0, nullptr);
+            F->rec.bind_descriptor_sets(bp, pl.layout, i, j - i, ds + i, 0, nullptr);
             i = j;
         }
     }
@@ -5579,7 +5577,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
         RsScope rs(kRsBind);
         xfb_end_in_pass();     // the pipeline cannot change while feedback is active; the byte counter carries the position over
         if (!g_bound_pipeline) { g_pushed0.cb = VK_NULL_HANDLE; invalidate_bound_state(); }   // something else bound graphics state since: what set 0 holds is not known
-        vkCmdBindPipeline(F->cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, g_pipe);
+        F->rec.bind_pipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, g_pipe);
         ++g_sub_pipe_binds;
         g_bound_pipeline = g_pipe;
     }
@@ -5594,11 +5592,11 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
                     g_xfb_counter = gfx::Buffer();
             }
             const VkDeviceSize size = std::min<VkDeviceSize>(S.xfb[0].size ? S.xfb[0].size : xb.avail, xb.avail) & ~static_cast<VkDeviceSize>(3);
-            vkCmdBindTransformFeedbackBuffersEXT(F->cmd(), 0, 1, &xb.buffer, &xb.offset, &size);
+            F->rec.bind_transform_feedback_buffers(0, 1, &xb.buffer, &xb.offset, &size);
             VkBuffer cbuf = g_xfb_counter.buffer;
             const VkDeviceSize coff = static_cast<VkDeviceSize>(g_xfb_cur) * kXfbSlotBytes;
-            if (g_xfb_have_counter && cbuf) vkCmdBeginTransformFeedbackEXT(F->cmd(), 0, 1, &cbuf, &coff);
-            else vkCmdBeginTransformFeedbackEXT(F->cmd(), 0, 0, nullptr, nullptr);
+            if (g_xfb_have_counter && cbuf) F->rec.begin_transform_feedback(0, 1, &cbuf, &coff);
+            else F->rec.begin_transform_feedback(0, 0, nullptr, nullptr);
             g_xfb_began = true;
         } else {
             note_unsupported("transform feedback into an address outside every pool");
@@ -5648,7 +5646,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
         tessgen::TessPush push = {};
         std::memcpy(push.outer, S.tess_outer, sizeof push.outer);
         std::memcpy(push.inner, S.tess_inner, sizeof push.inner);
-        vkCmdPushConstants(F->cmd(), pl->layout, pl->push_stages, 0, std::min<uint32_t>(pl->push_bytes, sizeof push), &push);
+        F->rec.push_constants(pl->layout, pl->push_stages, 0, std::min<uint32_t>(pl->push_bytes, sizeof push), &push);
         static std::set<const ShaderInfo*> logged;
         if (logged.insert(g_gen_tcs).second)
             NXLOG_I(kTag, "tessellation draw: evaluation shader %s drawn with pass-through control shader %s, patch size %u, levels %g %g %g %g / %g %g",
@@ -5709,7 +5707,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
                 if (!((vchg_mask >> b) & 1u)) { ++b; continue; }
                 uint32_t e = b + 1;
                 while (e < 16 && ((vchg_mask >> e) & 1u)) ++e;
-                vkCmdBindVertexBuffers2(F->cmd(), b, e - b, vbuf + b, voff + b, vsize + b, vstride + b);
+                F->rec.bind_vertex_buffers2(b, e - b, vbuf + b, voff + b, vsize + b, vstride + b);
                 g_vb_bound_in_cb = true;
                 b = e;
             }
@@ -5718,7 +5716,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
             // the pipeline's vertex binding strides are dynamic: a command buffer that never bound a vertex buffer must still bind one
             VkBuffer dummy = dummy_buffer();
             VkDeviceSize off = 0, size = 65536, stride = 0;
-            vkCmdBindVertexBuffers2(F->cmd(), 0, 1, &dummy, &off, &size, &stride);
+            F->rec.bind_vertex_buffers2(0, 1, &dummy, &off, &size, &stride);
             g_bound_vb[0] = {dummy, off, size, stride, 0, 0, true};
             g_vb_bound_in_cb = true;
         }
@@ -5735,7 +5733,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
     ++g_rs.draws;
     ++g_split_since;          // [nvn] split_draws
     if (g_occ_lazy >= 0) {    // [nvn] occ_in_pass: the one draw of an occlusion-counter window; its pass is open and nothing ends it before the draw
-        vkCmdBeginQuery(F->cmd(), g_occ_pool, static_cast<uint32_t>(g_occ_lazy), device().features().occlusion_query_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+        F->rec.begin_query(g_occ_pool, static_cast<uint32_t>(g_occ_lazy), device().features().occlusion_query_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
         g_occ_active = g_occ_lazy;
         g_occ_lazy = -1;
         g_occ_in_pass = true;
