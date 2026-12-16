@@ -780,10 +780,10 @@ bool vb_clobber_trace_on() {
     return on;
 }
 bool snap_track_on() { return cpu_snapshot_on() && !mirror_capture_on(); }   // snapshots exist only without the capture (resolve_read)
-constexpr int kClobKinds = 5;
+constexpr int kClobKinds = 6;
 const char* const kClobName[kClobKinds] = {"snapshot over in-flight GPU write refused", "GPU write over a served snapshot (bindings resolved again)",
                                             "capture over GPU-only bytes (vertex buffer)", "capture over GPU-only bytes (other)",
-                                            "first-use copy over GPU-only bytes"};
+                                            "first-use copy over GPU-only bytes", "uniform bytes served from a snapshot changed before the recording ended"};
 std::atomic<int64_t> g_clob_n[kClobKinds];
 std::atomic<int64_t> g_clob_bytes[kClobKinds];
 std::mutex g_clob_hash_mu;
@@ -799,16 +799,47 @@ const char* clob_hash(uint16_t i) {
     std::lock_guard<std::mutex> lk(g_clob_hash_mu);
     return i < g_clob_hashes.size() ? g_clob_hashes[i].c_str() : "?";
 }
+// Kind 5: the uniform reads of this submission served from a CPU snapshot (render thread), compared with the pool when its recording ends.
+struct ClobUboRead { const uint8_t* host; const uint8_t* snap; uint64_t size, gpu; };
+std::vector<ClobUboRead> g_clob_ubo;
+std::unordered_map<uint64_t, const uint8_t*> g_clob_ubo_blk;   // block key -> its snapshot bytes (this submission)
+void clob_ubo_read(const uint8_t* host, const uint8_t* snap, uint64_t size, uint64_t gpu) {
+    if (snap && g_clob_ubo.size() < 16384) g_clob_ubo.push_back({host, snap, size, gpu});
+}
+void clob_ubo_end() {
+    if (g_clob_ubo.empty()) { g_clob_ubo_blk.clear(); return; }
+    int64_t reads = 0;
+    for (const ClobUboRead& r : g_clob_ubo) {
+        if (std::memcmp(r.host, r.snap, static_cast<size_t>(r.size)) == 0) continue;
+        ++reads;
+        uint64_t n = 0, at = UINT64_MAX;
+        for (uint64_t i = 0; i < r.size; ++i)
+            if (r.host[i] != r.snap[i]) { ++n; if (at == UINT64_MAX) at = i; }
+        if (clob_note(5, n)) {
+            float hv[4] = {}, sv[4] = {};
+            const uint64_t a = at & ~uint64_t{15};
+            std::memcpy(hv, r.host + a, static_cast<size_t>(std::min<uint64_t>(16, r.size - a)));
+            std::memcpy(sv, r.snap + a, static_cast<size_t>(std::min<uint64_t>(16, r.size - a)));
+            NXLOG_I(kTag, "trace_vb_clobber [5] %s: ubo 0x%llx %llu B, %llu B differ from +0x%llx: snapshot %g %g %g %g, pool now %g %g %g %g; recording %llu, present %u (#%lld)",
+                    kClobName[5], static_cast<unsigned long long>(r.gpu), static_cast<unsigned long long>(r.size), static_cast<unsigned long long>(n),
+                    static_cast<unsigned long long>(at), sv[0], sv[1], sv[2], sv[3], hv[0], hv[1], hv[2], hv[3],
+                    static_cast<unsigned long long>(current_serial()), presents_now(), (long long)g_clob_n[5].load(std::memory_order_relaxed));
+        }
+    }
+    (void)reads;
+    g_clob_ubo.clear();
+    g_clob_ubo_blk.clear();
+}
 void clob_log() {   // every 10 s while the key is on
     if (!vb_clobber_trace_on()) return;
     static auto last = std::chrono::steady_clock::now();
     const auto now = std::chrono::steady_clock::now();
     if (now - last < std::chrono::seconds(10)) return;
     last = now;
-    NXLOG_I(kTag, "trace_vb_clobber, total: [0] %lld (%lld KiB) [1] %lld (%lld KiB) [2] %lld (%lld KiB) [3] %lld (%lld KiB) [4] %lld (%lld KiB)",
+    NXLOG_I(kTag, "trace_vb_clobber, total: [0] %lld (%lld KiB) [1] %lld (%lld KiB) [2] %lld (%lld KiB) [3] %lld (%lld KiB) [4] %lld (%lld KiB) [5] %lld (%lld B)",
             (long long)g_clob_n[0].load(), (long long)(g_clob_bytes[0].load() >> 10), (long long)g_clob_n[1].load(), (long long)(g_clob_bytes[1].load() >> 10),
             (long long)g_clob_n[2].load(), (long long)(g_clob_bytes[2].load() >> 10), (long long)g_clob_n[3].load(), (long long)(g_clob_bytes[3].load() >> 10),
-            (long long)g_clob_n[4].load(), (long long)(g_clob_bytes[4].load() >> 10));
+            (long long)g_clob_n[4].load(), (long long)(g_clob_bytes[4].load() >> 10), (long long)g_clob_n[5].load(), (long long)g_clob_bytes[5].load());
 }
 // Kind 0: a read of m (at poff, size bytes, use) over pages with a GPU write in flight, which a snapshot of this submission covers.
 void clob_snap_hit(const Mirror& m, uint64_t poff, uint64_t size, int use, const char* where) {
@@ -2100,6 +2131,7 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
                 if (mru_slot->val.ok) {
                     g_st_snap_bind++;
                     const uint64_t d = poff - blk;
+                    if (is_ubo && vb_clobber_trace_on()) { auto it = g_clob_ubo_blk.find(bkey); clob_ubo_read(m->pg->base + poff, it == g_clob_ubo_blk.end() ? nullptr : it->second + d, size, gpu_address); }
                     return BufRef{mru_slot->val.buffer, mru_slot->val.offset + d, mru_slot->val.avail - d, true, true};
                 }
                 goto snap_blk_failed;
@@ -2109,6 +2141,7 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
                 if (bt->ok) {
                     g_st_snap_bind++;
                     const uint64_t d = poff - blk;
+                    if (is_ubo && vb_clobber_trace_on()) { auto it = g_clob_ubo_blk.find(bkey); clob_ubo_read(m->pg->base + poff, it == g_clob_ubo_blk.end() ? nullptr : it->second + d, size, gpu_address); }
                     return BufRef{bt->buffer, bt->offset + d, bt->avail - d, true, true};
                 }
                 goto snap_blk_failed;
@@ -2116,7 +2149,7 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
         }
         snap_blk_failed:
         const uint64_t key = gpu_address ^ (size << 40);
-        if (const BufRef* it = g_snap_cache.find(key)) { g_st_snap_bind++; return *it; }
+        if (const BufRef* it = g_snap_cache.find(key)) { g_st_snap_bind++; return *it; }   // (kind 5 sees exact snapshots when they are made)
         bool dynamic = false;   // only data the CPU rewrites can race; static data (not copied yet) is read in place
         const uint32_t now = presents_now();
         for (uint64_t p = first; p <= last && !dynamic; ++p)
@@ -2137,6 +2170,7 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
                     else g_st_snap_blocks++;
                     bref = BufRef{u.buffer, u.offset, blen, true, true};
                     snap_mark(*m, bf, bl);
+                    if (is_ubo && vb_clobber_trace_on()) g_clob_ubo_blk[bkey] = u.ptr;
                 }
             }
             const BufRef& stored = blk_map.put(bkey, bref);   // a failed block (GPU writes in flight, budget) is not tried again this submission
@@ -2144,6 +2178,7 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
             if (stored.ok) {
                 g_st_snap_bind++;
                 const uint64_t d = poff - blk;
+                if (is_ubo && vb_clobber_trace_on()) { auto it = g_clob_ubo_blk.find(bkey); clob_ubo_read(m->pg->base + poff, it == g_clob_ubo_blk.end() ? nullptr : it->second + d, size, gpu_address); }
                 return BufRef{stored.buffer, stored.offset + d, stored.avail - d, true, true};
             }
         }
@@ -2154,6 +2189,7 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
         std::memcpy(u.ptr, m->pg->base + poff, static_cast<size_t>(size));
         g_snap_used += size;
         g_st_snap_bind++;
+        if (use == kReadUniform && vb_clobber_trace_on()) clob_ubo_read(m->pg->base + poff, u.ptr, size, gpu_address);
         BufRef sb{u.buffer, u.offset, size, true, true};
         snap_mark(*m, first, last);
         g_snap_cache.put(key, sb);
@@ -2348,6 +2384,7 @@ void note_pool_gpu_copy(uint64_t gpu_address, uint64_t size) {
 }
 
 void mirror_end_submit() {
+    if (vb_clobber_trace_on()) clob_ubo_end();
     if (g_sub_dev_binds) { g_st_dev_binds.fetch_add(g_sub_dev_binds, std::memory_order_relaxed); g_sub_dev_binds = 0; }
     if (g_sub_host_binds) { g_st_host_binds.fetch_add(g_sub_host_binds, std::memory_order_relaxed); g_sub_host_binds = 0; }
     g_cur_frame = nullptr;
