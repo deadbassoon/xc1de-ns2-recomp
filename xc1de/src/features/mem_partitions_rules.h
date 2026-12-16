@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
-#include <iterator>
 #include <map>
 #include <string>
 #include <vector>
@@ -18,7 +17,7 @@
 namespace xc1de_mem::rules {
 
 constexpr uint64_t kTablePtr = 0xc28798, kMparamsMagic = 0xc26d70, kVtType1 = 0xbcd6f0, kVtType3 = 0xbcd9c8, kSdkLive = 0xbfb248,
-                   kSdkCeiling = 0xc1b6c0;
+                   kSdkCeiling = 0xc1b6c0;   // kSdkCeiling: BYTES the SDK malloc mapped at boot (fn 0x969a40 adds 1 MiB per page it gets: x23 += 0x100000)
 constexpr uint64_t kEntrySize = 0x560, kBitmap = 0xac000, kMaxHeaps = 512;
 constexpr uint64_t kMsTopsize = 0x10, kMsMagic = 0x40;
 
@@ -41,8 +40,10 @@ constexpr uint64_t kMaxPlausible = 64ull << 30;   // type-3 used above this (or 
 // replaced while its fields were read (the loads are unlocked and race the heap manager), is skipped: after the field reads the bitmap
 // bit, the allocator object, base and size are read again and must be unchanged. A value that fails a plausibility check (type 1: top
 // free space above the size; type 3: used above the SDK malloc's mapped bytes (main+0xc1b6c0, measured: the live counter at 0xbfb248 is smaller than heap 2), else above kMaxPlausible) is not trusted (used_ok false).
+// `cleared` (optional) gets the handles whose bitmap bit reads clear (destroyed or never made): only those are forgotten by the Tracker;
+// a heap that is merely skipped (unreadable, or torn by a race) is in neither list and keeps its peak.
 template <class Rd>
-inline std::vector<Heap> read_heaps(Rd &&rd, uint64_t main) {
+inline std::vector<Heap> read_heaps(Rd &&rd, uint64_t main, std::vector<unsigned> *cleared = nullptr) {
     std::vector<Heap> out;
     uint64_t table = 0;
     if (!rd64(rd, main + kTablePtr, table) || !table) return out;
@@ -52,7 +53,11 @@ inline std::vector<Heap> read_heaps(Rd &&rd, uint64_t main) {
     const uint64_t cap = ceil && ceil < kMaxPlausible ? ceil : kMaxPlausible;
     for (uint64_t i = 0; i < kMaxHeaps; ++i) {
         uint32_t bits = 0;
-        if (!rd(table + kBitmap + (i / 32) * 4, &bits, 4) || !(bits >> (i % 32) & 1)) continue;
+        if (!rd(table + kBitmap + (i / 32) * 4, &bits, 4)) continue;
+        if (!(bits >> (i % 32) & 1)) {
+            if (cleared) cleared->push_back(static_cast<unsigned>(i + 1));
+            continue;
+        }
         const uint64_t e = table + i * kEntrySize;
         Heap h;
         h.handle = static_cast<unsigned>(i + 1);
@@ -78,6 +83,7 @@ inline std::vector<Heap> read_heaps(Rd &&rd, uint64_t main) {
         // Re-check after the reads: same slot still valid, same object, base and size.
         uint32_t bits2 = 0;
         uint64_t obj2 = 0, base2 = 0, size2 = 0;
+        if (rd(table + kBitmap + (i / 32) * 4, &bits2, 4) && !(bits2 >> (i % 32) & 1) && cleared) cleared->push_back(h.handle);
         if (!rd(table + kBitmap + (i / 32) * 4, &bits2, 4) || !(bits2 >> (i % 32) & 1) || !rd64(rd, e + 0x30, obj2) || obj2 != obj ||
             !rd64(rd, e + 0x38, base2) || base2 != h.base || !rd64(rd, e + 0x40, size2) || size2 != h.size)
             continue;
@@ -95,20 +101,17 @@ struct Peak {
 class Tracker {
 public:
     static constexpr uint64_t kLogStep = 1ull << 20;   // a line when a peak grew by this much since the last line
-    // Feed one sample; returns the handles whose peak grew by >= kLogStep (or that are new with a non-zero peak).
-    std::vector<unsigned> update(const std::vector<Heap> &hs) {
+    // Feed one sample; returns the handles whose peak grew by >= kLogStep (or that are new with a non-zero peak). `cleared` = handles
+    // whose bitmap bit reads clear (read_heaps): forgotten, so a new heap in the same slot does not inherit the peak. A heap absent
+    // from `hs` for any other reason (a transient skip) keeps its peak.
+    std::vector<unsigned> update(const std::vector<Heap> &hs, const std::vector<unsigned> &cleared = {}) {
         std::vector<unsigned> grown;
-        // A heap missing from the sample is gone (destroyed, or its slot not readable now): forget it, so a new heap in the same
-        // slot does not inherit its peak.
-        for (auto it = m_.begin(); it != m_.end();) {
-            bool present = false;
-            for (const Heap &h : hs) present = present || h.handle == it->first;
-            it = present ? std::next(it) : m_.erase(it);
-        }
+        for (unsigned c : cleared) m_.erase(c);
         for (const Heap &h : hs) {
             Peak &p = m_[h.handle];
-            // Same slot, another heap (object, base or size changed): its peak starts from zero.
-            if (p.last.handle && (p.last.obj != h.obj || p.last.base != h.base || p.last.size != h.size)) p = Peak();
+            // Same slot, another heap (allocator object or base changed): its peak starts from zero. A size change alone is the
+            // same heap (type-3 budgets are mutable): the peak stays, the size is updated.
+            if (p.last.handle && (p.last.obj != h.obj || p.last.base != h.base)) p = Peak();
             const bool fresh = p.last.handle == 0;
             p.last = h;
             if (h.used_ok) p.peak = std::max(p.peak, h.used);

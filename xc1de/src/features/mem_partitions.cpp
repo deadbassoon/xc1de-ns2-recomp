@@ -38,8 +38,7 @@ void summary() {
     uint64_t live = 0, ceil = 0;
     rules::rd64(rd, g_main + rules::kSdkLive, live);
     rules::rd64(rd, g_main + rules::kSdkCeiling, ceil);
-    NXLOG_I(kTag, "heap summary, fullest first (SDK malloc live %.1f MiB, mapped ceiling counter 0x%llx pages)", live / 1048576.0,
-            static_cast<unsigned long long>(ceil));
+    NXLOG_I(kTag, "heap summary, fullest first (SDK malloc live %.1f MiB, mapped %.1f MiB)", live / 1048576.0, ceil / 1048576.0);
     for (const rules::Peak *p : g_track.ranked()) NXLOG_I(kTag, "  %s", rules::line(*p).c_str());
 }
 
@@ -56,8 +55,9 @@ void frame() {
     const auto now = std::chrono::steady_clock::now();
     if (!g_first && now < g_next) return;
     g_next = now + std::chrono::milliseconds(static_cast<int64_t>(g_every * 1000));
-    const auto hs = rules::read_heaps(rd, g_main);
-    const auto grown = g_track.update(hs);
+    std::vector<unsigned> cleared;
+    const auto hs = rules::read_heaps(rd, g_main, &cleared);
+    const auto grown = g_track.update(hs, cleared);
     if (g_first) {
         g_first = false;
         g_next_summary = now + std::chrono::seconds(static_cast<int64_t>(kSummaryS));

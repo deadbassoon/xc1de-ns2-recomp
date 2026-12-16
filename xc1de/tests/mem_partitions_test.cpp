@@ -148,7 +148,10 @@ void forgets_and_resets() {
     CHECK(t.get(1) && t.get(1)->peak == 40 * MiB);
     // slot 0 destroyed: forgotten
     Mem gone = base();
-    t.update(read_heaps(gone, M));
+    t.update(read_heaps(gone, M));   // no `cleared` given: a missing heap is only skipped, the peak stays
+    CHECK(t.get(1) != nullptr);
+    std::vector<unsigned> cl;
+    t.update(read_heaps(gone, M, &cl), cl);
     CHECK(t.get(1) == nullptr);
     // destroyed and a new heap in the same slot (other object) between two samples: no inherited peak
     t.update(read_heaps(m, M));
@@ -159,20 +162,49 @@ void forgets_and_resets() {
     m2.put<uint64_t>(0x7777000000ull + 0x30, 2 * MiB);
     t.update(read_heaps(m2, M));
     CHECK(t.get(1)->peak == 2 * MiB);
-    // same object but another size: also a new heap
-    Mem m3 = base();
-    entry(m3, 0, 3, 60 * MiB, 3 * MiB, 0);
-    m3.put<uint64_t>(T + 0x30, 0x7777000000ull);
-    m3.put<uint64_t>(0x7777000000ull, M + kVtType3);
-    m3.put<uint64_t>(0x7777000000ull + 0x30, 3 * MiB);
+    // same object but another size: the same heap (a mutable budget): the peak stays, the size follows
+    Mem m3 = m2;
+    m3.put<uint64_t>(T + 0x40, 60 * MiB);
+    m3.put<uint64_t>(0x7777000000ull + 0x30, MiB);   // used fell, the peak (2 MiB) must stay
     t.update(read_heaps(m3, M));
-    CHECK(t.get(1)->peak == 3 * MiB);
+    CHECK(t.get(1)->peak == 2 * MiB && t.get(1)->last.size == 60 * MiB);
+}
+
+void transient_skip_keeps_peak() {
+    Mem m = base();
+    entry(m, 0, 3, 50 * MiB, 40 * MiB, 0);
+    Tracker t;
+    std::vector<unsigned> cl;
+    t.update(read_heaps(m, M, &cl), cl);
+    CHECK(cl.size() == 511 && t.get(1)->peak == 40 * MiB);
+    // the entry's fields unreadable this once (skipped, bit still set): not in `cleared`, peak kept
+    Mem torn = m;
+    torn.b.erase(T + 0x40);
+    cl.clear();
+    auto hs = read_heaps(torn, M, &cl);
+    CHECK(hs.empty());
+    for (unsigned c : cl) CHECK(c != 1);
+    t.update(hs, cl);
+    CHECK(t.get(1) && t.get(1)->peak == 40 * MiB);
+    // a torn read through the re-check (object changes) is skipped too
+    Racy r;
+    static_cast<Mem &>(r) = m;
+    r.addr = T + 0x30; r.second = 0x1234;
+    cl.clear();
+    CHECK(read_heaps(r, M, &cl).empty());
+    for (unsigned c : cl) CHECK(c != 1);
+    // the bit clears: forgotten
+    Mem gone = base();
+    cl.clear();
+    t.update(read_heaps(gone, M, &cl), cl);
+    CHECK(t.get(1) == nullptr);
 }
 }  // namespace
 
 int main() {
     torn_samples_dropped();
     forgets_and_resets();
+    transient_skip_keeps_peak();
     decodes();
     bad_magic_and_missing_table();
     peaks();
