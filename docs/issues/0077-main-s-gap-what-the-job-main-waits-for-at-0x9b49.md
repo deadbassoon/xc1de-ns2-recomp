@@ -2,7 +2,7 @@
 id: 0077
 title: Main's gap: what the job main waits for at 0x9b4950 is (0.36 ms of the builder chain a frame), and whether it can start earlier
 type: feature
-status: in-progress
+status: triaged
 severity: S3
 area: fps
 found_in: dev@75edcb6
@@ -159,3 +159,4 @@ None (existing `[xc1de] main_probe` and the sampler). Probe B above is a proposa
 - 2026-12-16 01:03: status new -> triaged
 - 2026-12-16 01:04: status triaged -> in-progress; branch  -> feature/main-gap
 - 2026-12-16 01:55: investigated (xc1de-investigator): the 0x9b4ad8 wait is worker update pass C (0x9b4400: animation, renderer, fx objects on pinned per-worker lists), 0.76 ms on 75edcb6; no safe reorder; lever = 0075 native pose blend (63 % of pass C); RE in docs/re/frame-jobs.md + symbols.tsv
+- 2026-12-16 01:55: status in-progress -> triaged
