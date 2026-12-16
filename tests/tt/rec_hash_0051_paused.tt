@@ -1,0 +1,43 @@
+# issue 0076 (mt-replay A0): the paused cutscene of issue 0016 with @hash marks while the picture is still: nvn.rechash lines of two runs at the same marks.
+#   powershell -File tools\dev\agent-run.ps1 -Wait 3600 -DebugMode -Script tests\tt\rec_hash_0051_paused.tt -Seconds 200 -Set xc1de.fps=120,nvn.present_interval_hz=120,nvn.rec_hash=600
+@timeout 0
+@sleep 45000
+@shot title
+press A for 12
+@sleep 6000
+press DOWN for 12
+@sleep 800
+press DOWN for 12
+@sleep 800
+@shot menu_event_theater
+press A for 12
+@sleep 4000
+press A for 12
+@sleep 3000
+press A for 12
+@sleep 3000
+press DOWN for 12
+@sleep 800
+@shot chapter1_pick
+press A for 12
+@log paused0016: cutscene picked
+@sleep 112000
+@shot live_a
+press PLUS for 12
+@log paused0016: paused
+@sleep 3000
+@shot s000
+10
+@hash p0
+10
+@hash p1
+10
+@hash p2
+10
+@hash p3
+10
+@hash p4
+10
+@hash p5
+@sleep 2000
+@pass
