@@ -2,11 +2,11 @@
 id: 0078
 title: MT replay A1: Rec recorder for the draw path, inline and loopback modes (no threads)
 type: feature
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@75edcb6
-branch:
+branch: feature/rec-inline
 plan: docs/plans/mt-replay.md
 reports: []
 soak:
@@ -75,3 +75,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-16 01:49: new
 - 2026-12-16 01:50: status new -> triaged
+- 2026-12-16 01:50: status triaged -> in-progress; branch  -> feature/rec-inline
