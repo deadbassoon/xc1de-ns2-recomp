@@ -83,6 +83,70 @@ inline uint64_t pick_render_core(const PlaceInput& in, std::string* why) {
     return 0;
 }
 
+// [sched] vk_place = auto (issue 0082): where the back-end thread nvn-vk runs. The front (nvn-render) writes ~1 MB of records a frame that nvn-vk
+// reads, so the two cores should share an L3 domain: across two CCDs every cache line is an Infinity Fabric transfer (measured on a 7900X3D:
+// -0.6 us/draw with both on one CCD, ~0 when Windows spread them). `render` = the render thread's affinity as the placer applied it. Only
+// worth a hard affinity when there is more than one L3 domain and the render thread is confined to one of them (render_place auto found a
+// core, or a mask inside one domain): otherwise nvn-vk could not follow the render thread, and on one L3 domain there is nothing to gain
+// (the 4-core track: Windows may use the render core's idle sibling). Processors another nxrt process holds are never used.
+struct VkPlace {
+    uint64_t aff = 0;    // affinity mask; 0 = leave it to Windows
+    int ideal = -1;
+};
+inline VkPlace pick_vk_place(const PlaceInput& in, uint64_t render, std::string* why) {
+    auto core_of = [&](uint64_t m) -> uint64_t {   // the physical cores of the processors in m
+        uint64_t r = 0;
+        for (const PlaceCore& c : in.cores)
+            if (c.mask & m) r |= c.mask;
+        return r ? r : m;
+    };
+    if (in.l3.size() < 2) {
+        *why = "one L3 domain: nothing to gain, left to Windows";
+        return {};
+    }
+    uint64_t dom = 0;
+    for (uint64_t d : in.l3)
+        if (render && (render & ~d) == 0) dom = d;
+    if (!dom) {
+        char b[128];
+        snprintf(b, sizeof b, "the render thread (affinity %llx) is not confined to one L3 domain: left to Windows", (unsigned long long)render);
+        *why = b;
+        return {};
+    }
+    uint64_t console = 0, console_phys = 0;
+    for (int i = 0; i < in.n_console; ++i) console |= in.console[i], console_phys |= core_of(in.console[i]);
+    int max_eff = -1;
+    for (const PlaceCore& c : in.cores)
+        if ((c.mask & in.allowed & dom) && c.eff > max_eff) max_eff = c.eff;
+    uint64_t fast = 0;      // processors of cores of the best efficiency class (everything when the classes are unknown)
+    for (const PlaceCore& c : in.cores)
+        if (c.eff == max_eff) fast |= c.mask;
+    if (!fast) fast = ~0ull;
+    const uint64_t base = dom & in.allowed & fast;
+    uint64_t cand = base & ~core_of(render) & ~in.reserved;   // not the render thread's own core (SMT sharing), nor another process's
+    const bool room = cand != 0;
+    if (!cand) cand = base & ~in.reserved;
+    char b[160];
+    snprintf(b, sizeof b, "L3 domain %llx, render processor %llx, candidates %llx%s", (unsigned long long)dom, (unsigned long long)render,
+             (unsigned long long)cand, room ? "" : " (render core's own: no other core)");
+    *why = b;
+    if (!cand) return {};
+    VkPlace out;
+    const uint64_t spare = cand & ~console_phys;                    // cores no console core uses
+    if (spare) {
+        out.aff = spare;
+        out.ideal = 0;
+        for (; !(spare >> out.ideal & 1); ++out.ideal) {}
+    } else {
+        out.aff = cand;
+        const uint64_t idle = cand & ~console;                        // SMT siblings of console cores before the console cores themselves
+        const uint64_t pick = idle ? idle : cand;
+        out.ideal = 0;
+        for (; !(pick >> out.ideal & 1); ++out.ideal) {}
+    }
+    return out;
+}
+
 // The registry: a named mutex per processor in use (console cores' physical cores, the render core), held while the process lives.
 // Another nxrt process sees the name and stays off the processor.
 // True when the named mutex exists. A name that cannot be opened for any reason but "not found" counts as held: ERROR_ACCESS_DENIED is the
