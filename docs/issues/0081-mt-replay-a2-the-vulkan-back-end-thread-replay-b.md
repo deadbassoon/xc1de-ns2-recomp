@@ -2,7 +2,7 @@
 id: 0081
 title: MT replay A2: the Vulkan back-end thread (replay_backend = thread), syncs at unconverted sites
 type: feature
-status: in-progress
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@75edcb6
@@ -144,14 +144,20 @@ quoted per run (besides the agent-run/launch.env ones every run has).
    (`report_from_query`, transfer_pre_barrier) 12.8, `:7601` (copy pre-barrier) 2.0, `:7306` (masked depth clear) 2.0, `:1293` 2.0,
    `nvn_gpu_texture.cpp:1011` (copy_regions_to_image) 1.4-1.7, DLSS `api_dlss_replay.cpp:445` / `:747` 1.0 each, `nvn_replay.cpp:6756` 1.0.
    hitch mean fps / 1% low (2 windows each, display-bound at ~100-106 fps with OBS): no difference beyond noise.
-   **Result: far below the plan's -1.0 ms.** The driver time does leave the front (2.2 ms on the back end), but encoding ~16k records costs the
-   front almost as much: in the first round's 4-core pair (below) the same DLL gained 0.86 ms/frame with every thread on one CCD, so the likely
-   cost is cache-line traffic of the record ring between the two CCDs (nvn-vk is placed by Windows): issue 0082.
+   **Result unpinned: far below the plan's -1.0 ms.** The driver time does leave the front (2.2 ms on the back end), but encoding ~16k records
+   costs the front almost as much. On one CCD (items 6, 7) the same DLL gains 1.13 ms and the back end needs 1.5 instead of 2.2 ms: the
+   unpinned loss is cache-line traffic of the record ring between the two CCDs (nvn-vk is placed by Windows): issue 0082.
 6. **4-core stand-in** (`sched.host_cpus=ff000` + process affinity 0xff000 set by a watcher ~0.1 s after the process appeared; DLL 8b222db, 138
    syncs/frame): A `055818` 2.903 us/draw (front 5.34 ms), B `060144` 2.462 (front 4.48 ms): **-0.44 us/draw, -0.86 ms/frame front**; but hitch
    mean fps 102.3 -> 98.4 and 1% low 22.0 -> 13.3 (2 windows each): the back end competes with the guest threads for 4 cores (the plan's
    expectation: no gain or a loss in frame rate on 4 cores). For A5's policy: thread off (or yield) on <= 4 cores.
-   RESULTS-PINNED
+7. **One CCD, final DLL 2930090** (23.5 syncs/frame; watcher sets process affinity = the mask ~0.1 s after start, `sched.host_cpus` = the mask):
+   | mask | A inline | B thread | B - A us/draw | front ms/frame | back end busy | hitch mean fps / 1% low A -> B |
+   |---|---|---|---|---|---|---|
+   | `fff000` (6c12t, the 120 fps / 6-core stand-in) | `062522` 2.755 | `062846` 2.137 | **-0.62 (-22 %)** | 5.03 -> 3.89 (**-1.13**) | 1.50 ms | 97.2 / 14.1 -> 101.9 / 19.2 |
+   | `ff000` (4c8t) | `063212` 2.925 | `063538` 2.312 | **-0.61 (-21 %)** | 5.34 -> 4.21 (**-1.14**) | 1.71 ms | 100.2 / 17.5 -> 101.2 / 17.6 |
+   With all threads on one L3 the plan's expectation (-1.0 ms front at <= 20-ish syncs) is met; unpinned (two CCDs) it is -0.15 ms. One pair
+   each (OBS attached, display-bound fps): the fps columns are indicative only.
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
@@ -176,9 +182,9 @@ quoted per run (besides the agent-run/launch.env ones every run has).
 - 2026-12-16 04:57: status triaged -> in-progress; branch  -> feature/rec-thread
 - 2026-12-16 06:30 (xc1de-feature): implemented (commits db9b604..2930090 + docs). Thread mode works: 0 mismatches / 0 unsynced over all five
   guard scripts, no new VUID, device-lost path reports a pass. Perf: -0.08 us/draw (-0.15 ms front) unpinned, far below the plan's -1.0 ms;
-  one CCD (ff000) -0.86 ms front but lower fps. Follow-up filed: 0082 (nvn-vk placement in the render thread's L3 domain).
+  on one CCD -1.13 ms front (`fff000`) / -1.14 ms (`ff000`). Follow-up filed: 0082 (nvn-vk placement in the render thread's L3 domain).
   **Open decisions for the user** (none blocking review): (a) keep the `move_layout` conversion (commit 2930090, strictly A3's kind of work, 138 ->
   23.5 syncs/frame) in this branch or move it to A3; (b) whether A3 (convert the remaining sites + move the submit) is still worth doing before
   0082 shows whether the cross-CCD hypothesis holds: the plan's G1-style decision; (c) the issue number 0082 was taken on this branch: renumber
   on merge if dev has an 0082.
-
+- 2026-12-16 06:39: status in-progress -> fix-ready

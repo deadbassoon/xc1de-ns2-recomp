@@ -30,6 +30,8 @@ between the two cores; across the two CCDs of the test machine (7900X3D-like: pr
 Infinity Fabric transfer per line. Evidence (0081, perf_rotate, same DLL, 138 syncs/frame then): unpinned, thread vs inline +0.06..+0.20 us/draw
 (worse); with the process on one CCD (`sched.host_cpus=ff000` + process affinity) -0.44 us/draw (front 5.34 -> 4.48 ms/frame). Hypothesis: the
 encode cost is dominated by cross-CCD line transfers when nvn-vk runs on the other CCD than nvn-render.
+Confirmed further with 0081's final DLL (23.5 syncs/frame): unpinned -0.08 us/draw (-0.15 ms front, back end busy 2.2 ms); `fff000` -0.62
+us/draw (-1.13 ms front, back end 1.5 ms); `ff000` -0.61 (-1.14 ms). Runs in 0081's Regression check items 5-7.
 Proposed: `host_place.cpp`'s placer also places `nvn-vk` (key, e.g. `[sched] vk_place = auto | off | <mask>`): affinity = the L3 domain of the
 render thread's core (minus the console cores' physical cores when there is room), ideal = a free core there; log it. Measure A B A B unpinned
 (inline vs thread) with `[sched] place_log = 1` to confirm where nvn-vk runs before and after. Part of A5's policy (plan docs/plans/mt-replay.md).
