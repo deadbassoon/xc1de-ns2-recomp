@@ -1,8 +1,8 @@
 ---
-id: NEW
+id: 0076
 title: "[nvn] rec_hash: a hash of every Vulkan command a submission records (mt-replay step A0)"
 type: feature
-status: new
+status: triaged
 severity: S3
 area: tooling
 found_in: dev@75edcb6
@@ -122,3 +122,4 @@ Tiers 0-2 (`build-dll.ps1`, `tools/ci/check.ps1`, unit tests, one `agent-run` sm
 ## History
 - 2026-12-16 (xc1de-investigator, issue 0051 gate G0): brief written; G0 passed (numbers in the plan). Next: number it
   (`issue.ps1`), triage, xc1de-feature.
+- 2026-12-16 00:33: status new -> triaged
