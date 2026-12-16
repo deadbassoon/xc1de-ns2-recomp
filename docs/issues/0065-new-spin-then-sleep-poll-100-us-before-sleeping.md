@@ -1,8 +1,8 @@
-﻿---
+---
 id: 0065
 title: NEW-spin-then-sleep: poll ~100 us before sleeping in the job wait (4-core hand-over loss of issue 0053)
 type: feature
-status: new
+status: triaged
 severity: S4
 area: fps
 found_in: dev@c814db6
@@ -53,3 +53,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-15 10:55: new
+- 2026-12-15 23:42: status new -> triaged
