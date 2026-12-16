@@ -3,7 +3,7 @@
 Built from: issue 0077 (lift read of `0x9c7ec0`, `0x9b4950`, `0x9b4fc0`, `0x9b3be0`..`0x9b4860`, the job-system calls; vtable and
 function-pointer values read from the relocated image), 0053 / main_spin.cpp (the wait `0x9b1ba0`), 0054 (guest-83 = frame builder).
 Conventions: [README.md](README.md). Related: [app-components.md](app-components.md) "Main loop, timing, job system", [framerate.md](framerate.md).
-Open: how objects are assigned to a worker's update list (the registration function was not found; see 0077 Root cause, probe B);
+Open: (the assignment of objects to worker lists is now read: see "How objects get onto a worker's list");
 what exactly the pass-C objects write that the render job reads (the data dependency is inferred from the classes, not traced).
 
 ## The job/frame system object G
@@ -86,3 +86,28 @@ and the render job is posted after it (`0x9c7f60`).
   `0x979ba0` (-> `0x75f3e0`, call at `0x979b70`, fn from `main+0xbe6518`, only when a global object pointer (read at +0x8c0) is non-null). [read] (0077)
 - Probe run of 75edcb6 (perf_rotate, 120 fps unpinned): main waits 0.15-0.31 ms a frame at `0x9b33d4`; pass C 0.76 ms; the render gap
   1.40-1.56 ms. [measured] (0077)
+
+## How objects get onto a worker's list, and the measured balance (0077 leg 2)
+
+- `frame::RegisterUpdateObject` `0x9b3820` (x0 = object; `0x9b3a80` is its sibling and also touches the slot lists, not read) [read, 0077]:
+  picks the worker with the **fewest objects** (`u32 [G+448+i*64+52]` is each list's count; strict-less scan, so ties go to the lowest
+  index), calls obj vtable +40 (obj, chosen index), then inserts the object into that list **sorted by vtable +48 (pass number)**:
+  it walks the list while `node.vt+48(node.obj) < obj.vt+48(obj)`. Nodes are 24-byte records taken from the slot's pool (`[slot+40]`,
+  `[slot+48]` entries, first with next == 0), linked circularly through the sentinel `[slot+8]`; it bumps the count. So the balance
+  is by **object count at registration time, not by cost**, and it is never redone (objects added later land on whichever list is
+  then shortest).
+- Probe B (`[xc1de] pass_probe`, issue 0077) on `perf_rotate`, `ma0101`, 120 fps unpinned, DLL a9c8178, per frame, pass C
+  [measured] (run `main-gap\runs\20261216-042335` native_blend=0, `20261216-041718` native_blend=1): about 300 `0xbbce08`
+  objects sit on **every** list (+ ~90 `0xbaf010`, 20-40 each of `0xbba278`, `0xbb96c8`, `0xbaefc8`, `0xbb9680`...), so counts are
+  equal by construction; the cost differs only with the animation objects (`0xb82628` blend, `0xb82698`):
+  | worker (w0 = main) | w0 | w1 | w2 | w3 | w4 | w5 | sum |
+  |---|---|---|---|---|---|---|---|
+  | native_blend=0, pass C ms | 0.255 | 0.439 | 0.216 | **0.854** | 0.597 | 0.266 | 2.63 |
+  | `0xb82628` objects on the list | 0 | 17 | 8 | 37 | 19 | 5 | |
+  | native_blend=1, pass C ms | 0.245 | 0.254 | 0.177 | 0.314 | 0.235 | 0.252 | 1.48 |
+  Slowest / mean: 1.95x with the scalar blend, **1.27x with the native blend**. Start latency of an entry after the first entry of the
+  pass is 0.00-0.01 ms (max 0.03-0.08): the workers wake promptly; the pass wait is all work imbalance. Pass A 0.07-0.09 ms per
+  worker (0.13 summed), pass B 0.004. Entry i runs on a fixed thread (w0 = main itself).
+- Main's wait at `0x9b4ad8`: 0.61 ms (native_blend=0) vs **0.08 ms** (native_blend=1); render gap mean 1.43 vs 0.94-1.08 ms. What is left
+  in the 1.0 ms gap with the native blend: limiter spin 0.44-0.60, main's other work 0.38, limiter job wait `0x9b33d4` 0.2-0.28
+  (counted outside the gap by the probe's rule), pass C 0.08.

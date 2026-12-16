@@ -213,9 +213,123 @@ void probe_log() {
             qpc_ms(gsum > known ? gsum - known : 0) * gper, s.c_str(), at_done.c_str(), at_start.c_str());
 }
 
+
+// ---- probe B ([xc1de] pass_probe, issue 0077): the worker update passes A/B/C (main+0x9b42a0 / 0x9b4320 / 0x9b4400) ----------------
+// Each pass is one pinned entry per worker (x0 = worker index): the entry walks that worker's update list ([G+456+i*64] = the sentinel node,
+// node +0 next, +16 the object; G = [main+0xbfb4a8]); pass C resumes at [G+832+i*8]. Per call: the thread, start and duration; per frame
+// (read by main in the limiter wrapper, after it has waited for every entry) the start latency against the first entry of the pass to
+// start, and the objects per vtable on the list (pass A: whole list, pass C: from the stop point).
+constexpr uint64_t kPassFn[3] = {0x9b42a0, 0x9b4320, 0x9b4400};
+constexpr uint64_t kGlobalG = 0xbfb4a8;
+constexpr int kMaxW = 8, kMaxVt = 8;
+int64_t g_pass_frames = 0;
+nxrt::GuestFn g_orig_pass[3] = {};
+struct PassSlot {
+    uint64_t start = 0, end = 0;
+    uint32_t tid = 0;
+    bool by_main = false, valid = false;
+    int nv = 0;
+    uint64_t vt[kMaxVt] = {};
+    uint32_t cnt[kMaxVt] = {};
+};
+PassSlot g_slot[3][kMaxW];
+struct PassAcc {
+    uint64_t calls = 0, dur = 0, dur_max = 0, lat = 0, lat_max = 0, by_main = 0, last_tid = 0;
+    int nv = 0;
+    uint64_t vt[16] = {};
+    uint64_t cnt[16] = {};
+} g_acc[3][kMaxW];
+uint64_t g_pass_frames_seen = 0, g_pass_last_log = 0;
+
+template <int P>
+void wrap_pass(::Ctx* c) {
+    const uint64_t i = c->x[0];
+    PassSlot* sl = i < kMaxW ? &g_slot[P][i] : nullptr;
+    if (sl) {
+        sl->nv = 0;
+        if (P != 1) {
+            const uint64_t G = *reinterpret_cast<const uint64_t*>(g_main + kGlobalG);
+            const uint64_t sent = *reinterpret_cast<const uint64_t*>(G + 456 + i * 64);
+            uint64_t node = P == 0 ? *reinterpret_cast<const uint64_t*>(sent) : *reinterpret_cast<const uint64_t*>(G + 832 + i * 8);
+            for (int n = 0; node && node != sent && n < 8192; n++) {
+                const uint64_t obj = *reinterpret_cast<const uint64_t*>(node + 16);
+                const uint64_t vt = obj ? *reinterpret_cast<const uint64_t*>(obj) - g_main : 0;
+                int k = 0;
+                while (k < sl->nv && sl->vt[k] != vt) k++;
+                if (k == sl->nv && k < kMaxVt) { sl->vt[k] = vt; sl->cnt[k] = 0; sl->nv++; }
+                if (k < sl->nv) sl->cnt[k]++;
+                node = *reinterpret_cast<const uint64_t*>(node);
+            }
+        }
+        sl->start = qpc();
+    }
+    g_orig_pass[P](c);
+    if (sl) {
+        sl->end = qpc();
+        sl->tid = GetCurrentThreadId();
+        sl->by_main = tl_main;
+        sl->valid = true;
+    }
+}
+
+void pass_frame() {
+    bool any = false;
+    for (int p = 0; p < 3; p++) {
+        uint64_t first = ~0ull;
+        for (int w = 0; w < kMaxW; w++)
+            if (g_slot[p][w].valid && g_slot[p][w].start < first) first = g_slot[p][w].start;
+        for (int w = 0; w < kMaxW; w++) {
+            PassSlot& s = g_slot[p][w];
+            if (!s.valid) continue;
+            s.valid = false;
+            any = true;
+            PassAcc& a = g_acc[p][w];
+            const uint64_t d = s.end - s.start, l = s.start - first;
+            a.calls++; a.dur += d; a.lat += l; a.by_main += s.by_main; a.last_tid = s.tid;
+            if (d > a.dur_max) a.dur_max = d;
+            if (l > a.lat_max) a.lat_max = l;
+            for (int k = 0; k < s.nv; k++) {
+                int j = 0;
+                while (j < a.nv && a.vt[j] != s.vt[k]) j++;
+                if (j == a.nv && j < 16) { a.vt[j] = s.vt[k]; a.cnt[j] = 0; a.nv++; }
+                if (j < a.nv) a.cnt[j] += s.cnt[k];
+            }
+        }
+    }
+    if (!any) return;
+    g_pass_frames_seen++;
+    if (g_pass_frames_seen < static_cast<uint64_t>(g_pass_frames)) return;
+    static const char* kName[3] = {"A", "B", "C"};
+    for (int p = 0; p < 3; p++) {
+        std::string s;
+        char b[256];
+        double tot = 0;
+        for (int w = 0; w < kMaxW; w++) {
+            PassAcc& a = g_acc[p][w];
+            if (!a.calls) continue;
+            const double per = 1.0 / static_cast<double>(a.calls), fper = 1.0 / static_cast<double>(g_pass_frames_seen);
+            tot += qpc_ms(a.dur) * fper;
+            snprintf(b, sizeof b, " | w%d tid %llu%s dur %.3f (max %.3f) lat %.3f (max %.3f)", w, static_cast<unsigned long long>(a.last_tid),
+                     a.by_main ? (a.by_main == a.calls ? " MAIN" : " part-main") : "", qpc_ms(a.dur) * per, qpc_ms(a.dur_max), qpc_ms(a.lat) * per, qpc_ms(a.lat_max));
+            s += b;
+            if (a.nv) {
+                s += " objs";
+                for (int k = 0; k < a.nv; k++) {
+                    snprintf(b, sizeof b, " %llx:%.1f", static_cast<unsigned long long>(a.vt[k]), static_cast<double>(a.cnt[k]) * per);
+                    s += b;
+                }
+            }
+            a = PassAcc{};
+        }
+        if (!s.empty()) NXLOG_I(kCh, "pass %s, %llu frames, sum of worker durations %.3f ms/frame:%s", kName[p], static_cast<unsigned long long>(g_pass_frames_seen), tot, s.c_str());
+    }
+    g_pass_frames_seen = 0;
+}
+
 void wrap_limiter(::Ctx* c) {
     tl_main = true;
     g_frame.fetch_add(1, std::memory_order_relaxed);
+    if (g_pass_frames > 0) pass_frame();
     if (g_probe_frames <= 0) {
         g_orig_limiter(c);
         return;
@@ -396,7 +510,8 @@ void install(uint64_t main_base) {
     const int64_t job_wait = nxrt::config_get_int("xc1de", "job_wait", 0);
     const int64_t margin_us = nxrt::config_get_int("xc1de", "limiter_wait", 0);
     const int64_t probe = nxrt::config_get_int("xc1de", "main_probe", 0);
-    if (job_wait <= 0 && margin_us <= 0 && probe <= 0) return;
+    const int64_t pass_probe = nxrt::config_get_int("xc1de", "pass_probe", 0);
+    if (job_wait <= 0 && margin_us <= 0 && probe <= 0 && pass_probe <= 0) return;
     std::thread([=] {
         if (!xc1de_framerate::wait_for_build(main_base)) {
             NXLOG_W(kCh, "main is not the XC1 DE NS2 build these addresses were found in: [xc1de] job_wait / limiter_wait / main_probe left off");
@@ -411,9 +526,19 @@ void install(uint64_t main_base) {
                 if (wrap_export(kUnlockName, wrap_unlock, &g_orig_unlock)) g_job_wait.store(job_wait >= 2 ? 2 : 1);
             }
         }
-        if (g_job_wait.load() || probe > 0) {   // the frame count (the job wait tells one frame's waits from the next's) and the probe
+        g_pass_frames = pass_probe > 0 ? pass_probe : 0;
+        if (g_job_wait.load() || probe > 0 || pass_probe > 0) {   // the frame count (the job wait tells one frame's waits from the next's) and the probe
             g_orig_limiter = nxrt::fn_lookup(main_base + kLimiter);
             if (g_orig_limiter) nxrt::fn_register(main_base + kLimiter, wrap_limiter);
+        }
+        if (pass_probe > 0) {
+            nxrt::GuestFn (&o)[3] = g_orig_pass;
+            nxrt::GuestFn w[3] = {wrap_pass<0>, wrap_pass<1>, wrap_pass<2>};
+            for (int p = 0; p < 3; p++) {
+                o[p] = nxrt::fn_lookup(main_base + kPassFn[p]);
+                if (o[p]) nxrt::fn_register(main_base + kPassFn[p], w[p]);
+                else NXLOG_W(kCh, "pass_probe: pass %d function not found", p);
+            }
         }
         if (probe > 0) {
             wrap_export(kWaitEventName, wrap_worker_sleep<&g_orig_wait_event>, &g_orig_wait_event);
