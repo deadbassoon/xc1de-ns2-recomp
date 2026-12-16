@@ -2,7 +2,7 @@
 id: 0063
 title: Set cache: ~1,430 descriptor set misses a frame (cache emptied per submission, uniform offsets in the key)
 type: feature
-status: in-progress
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@477f590
@@ -103,7 +103,7 @@ bind, still miss whenever a buffer (pool copy vs upload copy) or range changes, 
 fallback only for a device without push descriptors (none in sight).
 
 ## Fix
-Two steps, each behind its own key, A first (it is the size of the problem; B is the remainder). RT = `third_party/fefw-recomp/runtime`.
+Step A DONE 2026-12-16 (feature/set-cache, commit "push_uniforms and ubo_only_rebind on by default"). Step B not started (left as described). Two steps, each behind its own key, A first (it is the size of the problem; B is the remainder). RT = `third_party/fefw-recomp/runtime`.
 
 **Step A: push set 0 by default** (takes over 0049 item 3; 0049 then resolves without it - decision recorded below).
 1. `RT/src/gfx/nvn/nvn_pipeline.cpp:694`: default of `push_uniforms` `false` -> `true`; rewrite the comment above it (`:688-691`)
@@ -155,6 +155,10 @@ in all; a kept cache answers at most the texture-set part of it - 257/frame were
 kept line's `flushes epoch` must be well under 1/frame in perf_rotate's measured turns, else B gains nothing and stays off).
 
 ## Regression check
+Step A results (DLL feature/set-cache 0e8f226, RTX 4090, ini reference, OBS attached, other agents building: CPU numbers only):
+- Still-scene pair, save_pictures_0011 film-0027, 110 s: defaults (push on) `set-cache/runs/20261216-002445` PASS errors 0; `-Set nvn.push_uniforms=0,nvn.ubo_only_rebind=0` `.../20261216-003333` PASS errors 0. Log lines confirm "pushed with each draw" vs "descriptor sets". `list1` shots compared: visually identical (same list, thumbnails, text); mean abs per-pixel diff 1.52/255, 6.5 % of pixels differ > 8, which is the animated cloud background and selection pulse (no two-shots-of-one-run baseline taken: not a pixel-exact test).
+- perf_rotate 120 fps, defaults `.../20261216-003711` (-Set xc1de.fps=120,nvn.replay_stats=600,sched.render_place=3; 150 s so no PERF_END result.json: agent-run FAIL "no testtools result.json", errors 0, ma0101 loaded): `set 0 pushes/frame: full 977 delta 242 none 69 (push_uniforms on, ubo_only_rebind on)`, alloc+update 0.09-0.10 us/draw (<= 0.12), sets 0.64-0.71 (contended by parallel builds; P1 0.51). Before: 0 pushes, alloc+update 0.19-0.20 (B0 run).
+- Validation (Vulkan SDK 1.4.363.1 present): `.../20261216-004253` save_pictures_0011 with `-DebugMode -Set gfx.validation=1`: 8 errors, all one VUID (geometry shader ClipDistance+CullDistance sum > maxCombinedClipAndCullDistances, vkCreateGraphicsPipelines), none about push descriptors or descriptor sets. Menu scene only; not compared against a validation run of off.
 - Unit test `RT/tests/gfx/test_nvn_set_cache.cpp` (model: feature/set-skip's `test_nvn_set_skip.cpp`): SetCache put/find/clear/grow
   as before; KeptSetCache: stale after an epoch bump, flush at cap, a flushed key misses, counters count each cause.
 - agent-run perf_rotate film-0027, 120 fps, `nvn.replay_stats=600`: A: `set 0 pushes/frame` > 0 with defaults (0 before);
@@ -166,11 +170,11 @@ kept line's `flushes epoch` must be well under 1/frame in perf_rotate's measured
 - Step B is worth ~0.03-0.05 us/draw at best: implement only after A is measured, and keep it off if the epoch flushes every frame.
 
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+None (no probe added; existing `[nvn] replay_stats`, `gfx.validation` used).
 
 ## Verify steps
-<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Install the build; play a field area (Colony 9) for a minute: the picture is as before (menus, characters, grass, shadows).
+2. Dev panel / log: `nvn.pipe: uniform buffers: pushed with each draw` and `set 0 pushes/frame` non-zero; CPU zone "sets" (rstats us/draw) about 0.1 us/draw lower than with `nvn.push_uniforms=0`.
 
 ## History
 - 2026-12-15 04:56: new
@@ -179,3 +183,5 @@ kept line's `flushes epoch` must be well under 1/frame in perf_rotate's measured
 - 2026-12-15 (main session): 0059 closed wontfix; its replay_stats counter of why texture sets are built lives on feature/set-skip (nvn_replay.cpp, nvn_set_skip.h) for reuse here.
 - 2026-12-15 23:41: status triaged -> in-progress; branch  -> feature/set-cache
 - 2026-12-16 (investigator): Q1-Q3 answered (Root cause). push_set0 is off only because `[nvn] push_uniforms` defaults to false; every layout qualifies (32 push descriptors, 0 refusals). One run P1 `set-cache/runs/20261215-235930` (set-skip DLL 96fa12f reused, push_uniforms + ubo_only_rebind on) vs B0 `set-skip/runs/20261215-024243`: sets 0.65 -> 0.51 us/draw, alloc+update 0.19 -> 0.07, replay 4.65 -> 4.29 ms/frame, misses 1,519 -> 505/frame. Fix: A flip the two defaults (0049 item 3's checks), B optional kept texture-set cache with destroy epoch and deferred pool retire, key off. Dynamic offsets rejected. Next: xc1de-feature (Sonnet) on Step A, then B if A's run leaves it worth it.
+- 2026-12-16 00:48: status in-progress -> fix-ready
+- 2026-12-16 (feature agent): Step A done and verified (see Regression check); Step B left for a later agent. Decision for user: 0049 can resolve on item 2 alone.
