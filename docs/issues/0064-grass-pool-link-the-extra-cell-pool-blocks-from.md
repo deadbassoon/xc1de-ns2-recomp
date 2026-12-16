@@ -511,3 +511,15 @@ Debug mode on, `[xc1de] grass_distance = 4`, `grass_dense_max = 2.5`, `[memory] 
   (3) `stream_check` records W as seen only after `is_mapped` passes. Unit `w_budget` added (OK, 0 failed); build ok; check.ps1 ok.
   Status stays in-progress; the 60 s no-site smoke and a pool_grass.tt run follow after the meeting.
 - 2026-12-15 18:40: status fix-ready -> in-progress
+- 2026-12-15 (main session): review round 8 (`/code-review medium`, on 8d17849): two findings, both on the W-count tripwire. #1 is a
+  regression from the round-7 direction (main session's): `g_w_seen` is a lifetime count of distinct W addresses, so the fallback
+  added in round 7 #2 can drop the ring to 1.5x after a few title returns with one W alive. #2: a tripwire can only fire after the
+  extra W is allocated, so it cannot prevent the overrun. **Decision: stop detecting, prove the bound instead** (the same lesson as
+  the u16 guard):
+  1. Revert round 7 #2's fallback: the W count is a diagnostic again (I line with the high-water, W line past `kPool`, no state
+     change, no size write-back). Keep round 7 #1 (second creator call) and #3 (mapped check order).
+  2. Establish from the lift the most render contexts (each owning one W, [[ctx+8]+0x10]) that can be alive at once: find where
+     ctxs are created/held (the acquire f_710067d790, the ctx table or owner list, `rules::kPool`'s origin in the arena comment).
+     If a fixed table or a provable maximum N exists, size `kHeapExtra` = N x 18 MiB + margin and say so in the comment with the
+     addresses. If no bound can be proven, say so in the issue and stop: the main session decides with the user.
+  No game runs (the user is in a meeting); build, unit tests, check.ps1, commit, report.
