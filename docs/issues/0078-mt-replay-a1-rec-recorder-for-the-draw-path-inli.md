@@ -127,6 +127,19 @@ golden compare), with both run results; or why it cannot be automated + its entr
    nvn.replay_backend=loopback, gfx.validation=1`, reference ini): PASS, place checked (2 `mpfmap/ma0101` loads, PERF_END reached at ~37 fps);
    the only VUID is the known geometry-shader `VUID-RuntimeSpirv-maxCombinedClipAndCullDistances-00710` (8x, pipeline creation, issue 0063):
    **no new VUIDs** (no layout, render-pass or order complaint from the recorded commands).
+4. **Inline vs dev**, `perf_rotate.tt`, one run each, same sandbox, `-DebugMode`, settings off default `xc1de.fps=120, nvn.replay_stats=600,
+   nvn.rec_hash=600` (reference ini); no compiler running at either start; place checked in both (2 `mpfmap/ma0101` loads). dev = dev@224a9e5
+   (detached worktree `.claude/worktrees/rec-inline-base`) run `...\runs\20261216-030119`; inline = eab7221 run `...\runs\20261216-031806`.
+   - `vk calls/frame`, the two 10 s windows inside PERF_MEASURE..PERF_END: dev 15860.5 / 15913.2; inline 16251.3 / 16322.1, of which
+     `SetCheckpointNV` 389.1 / 388.8 is newly *counted* (this branch shims it; dev's rec_hash did not), not newly issued. Without it: inline
+     15862.2 / 15933.3 = **+0.01 % / +0.13 %, means +0.07 %**; the per-function top 10 agree to the decimal (DrawIndexed 1730.8 vs 1731.2,
+     BindIndexBuffer 1671.6 vs 1669.7, PushDescriptorSetWithTemplate 1016.2 vs 1014.1, ...). Same stream: met.
+   - rstats us/draw (4 windows in the measured turns): dev 2.304, 2.333, 2.303, 2.344 (mean 2.321); inline 2.407, 2.409, 2.332, 2.409 (mean
+     2.389): **+0.068, over the +-0.05 bound**, with one inline window equal to dev, and both runs carry rec_hash's ~0.25 us/draw shim cost (its
+     variance too). **Open**: a rec_hash-off pair (`xc1de.fps=120, nvn.replay_stats=600` only) decides whether this is noise or Rec's inline
+     cost (one load + branch per call, the out-of-line template push, a pending check per `cmd()`); see Resume here.
+5. **Shots**: `end` of the inline run and of the loopback run 020649: both the commercial district, characters, HUD and lighting intact, no
+   artefact (the turn does not end at the same camera angle, so no pixel compare).
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
@@ -136,7 +149,10 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Play 10 minutes with the default settings (Colony 9, one battle, one cutscene): the picture and frame rate are as before (inline mode
+   records the same Vulkan calls as dev).
+2. Optional, debug: `[debug] enabled = 1`, `[nvn] replay_backend = loopback`, `[nvn] rec_hash = 600`: the same scenes look the same, and the
+   log's `nvn.rechash: loopback:` lines show 0 mismatches and 0 unsynced direct calls.
 
 ## History
 - 2026-12-16 01:49: new
@@ -148,4 +164,10 @@ golden compare), with both run results; or why it cannot be automated + its entr
   `build\rt` (run with `-Build <that>\build\rt -Topic rec-inline`); compare `vk calls/frame` (rec_hash 10 s lines inside PERF_MEASURE..PERF_END,
   want within 0.1 %) and rstats us/draw (within +-0.05); `@shot` pair inline (`end`, `loaded`) vs loopback run 020649. Then Verify steps,
   status fix-ready, and remove the base worktree (`git worktree remove`, after `git status` in it).
+- 2026-12-16 03:45: **Resume here** (supersedes 03:10): everything is done except one guard. Guard 4 (inline vs dev): the call stream is equal
+  (+0.07 %), us/draw measured +0.068 with rec_hash on in both runs (bound +-0.05). Next leg: one pair `perf_rotate` with
+  `xc1de.fps=120,nvn.replay_stats=600` only (no rec_hash), dev DLL `-Build C:\Users\user\source\xc1de-ns2-recomp\.claude\worktrees\rec-inline-base\build\rt
+  -Topic rec-inline` and this branch's DLL, quiet machine; if inline is within +-0.05: status fix-ready; if not, profile Rec's inline path
+  (candidates: make `push_descriptor_set_with_template` inline when rec_hash is off; `cmd()` sync check). Then remove the base worktree
+  (`git -C <it> status`, then `git worktree remove`).
 
