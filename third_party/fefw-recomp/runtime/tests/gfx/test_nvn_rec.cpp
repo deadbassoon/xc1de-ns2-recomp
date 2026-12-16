@@ -72,7 +72,7 @@ template <class Fn> void check_one(const char* what, Fn call) {
     const uint64_t before = g_calls;
     call(r);   // records, poisons its sources and syncs while they are still alive (a shallow copy would then play the poison)
     r.sync();
-    CHECK_MSG(g_calls == before + 1, what);
+    CHECK_MSG(g_calls.load() == before + 1, what);
     const rechash::LoopCheck c = rechash::loop_check();
     CHECK_MSG(c.front_calls == 1 && c.played_calls == 1, what);
     CHECK_MSG(c.front == c.played, what);
@@ -85,9 +85,9 @@ NXTEST(inline_forwards_at_once) {
     r.reset(kCb, RecMode::Inline);
     const uint64_t before = g_calls;
     r.draw(3, 1, 0, 0);
-    CHECK_EQ(g_calls, before + 1);
+    CHECK_EQ(g_calls.load(), before + 1);
     r.sync();
-    CHECK_EQ(g_calls, before + 1);
+    CHECK_EQ(g_calls.load(), before + 1);
     CHECK_EQ(r.records_played(), 0u);
 }
 
@@ -98,14 +98,14 @@ NXTEST(loopback_plays_at_sync_in_order) {
     const uint64_t before = g_calls;
     r.bind_pipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, h<VkPipeline>(0x10));
     r.draw(3, 1, 0, 0);
-    CHECK_EQ(g_calls, before);
+    CHECK_EQ(g_calls.load(), before);
     r.sync();
-    CHECK_EQ(g_calls, before + 2);
+    CHECK_EQ(g_calls.load(), before + 2);
     CHECK_EQ(r.records_played(), 2u);
     r.draw(3, 1, 0, 0);
     r.reset(kCb, RecMode::Loopback);   // the abort path drops what is pending
     r.sync();
-    CHECK_EQ(g_calls, before + 2);
+    CHECK_EQ(g_calls.load(), before + 2);
 }
 
 void value_records() {
@@ -257,7 +257,7 @@ NXTEST(many_records_span_chunks_and_a_large_one_gets_its_own) {
     std::fill(big.begin(), big.end(), uint8_t{0xA5});
     for (uint32_t i = 0; i < 5000; ++i) r.draw_indexed(i, 1, 0, 0, 0);
     r.sync();
-    CHECK_EQ(g_calls, before + 10001);
+    CHECK_EQ(g_calls.load(), before + 10001);
     const rechash::LoopCheck c = rechash::loop_check();
     CHECK_EQ(c.front_calls, 10001u);
     CHECK_EQ(c.played_calls, 10001u);

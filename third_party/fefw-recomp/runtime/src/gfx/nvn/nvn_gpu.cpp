@@ -202,6 +202,7 @@ void retire(int64_t budget_ns = 0) {
     // destroying child objects of the lost device remains valid. Without draining here, defer_destroy closures (such as
     // mirror_capture CapArenas, textures, and pools) leak unboundedly after device loss (#81).
     const uint64_t done = lost ? UINT64_MAX : read_completed();
+    if (lost) rec_sync_active();   // [nvn] replay_backend = thread: everything runs now, also what the submission being recorded names
     const auto t0 = budget_ns > 0 ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     size_t ran = 0;
     while (!g->deferred.empty() && g->deferred.front().serial <= done) {
