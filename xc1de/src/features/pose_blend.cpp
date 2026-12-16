@@ -13,6 +13,7 @@
 #include <intrin.h>
 
 #include <atomic>
+#include <cstdio>
 #include <chrono>
 #include <vector>
 
@@ -131,22 +132,20 @@ void entry_check(::Ctx *c) {
         g_orig(c);
         return;
     }
-    thread_local std::vector<uint8_t> pre, lifted;
-    pre.assign(hp(a.begin), hp(a.begin) + on);
+    // The lifted function runs on the game's own buffers as always (the game gets exactly its result); the host version writes a
+    // private copy, which is compared with the lifted result. Nothing is restored: the game runs this function on several job
+    // threads at once, and a restore of the output would race with the other threads' writes (the first version did that).
+    thread_local std::vector<uint8_t> lifted, mine;
     const ::Ctx before = *c;
     const int64_t t0 = now_ns();
     g_orig(c);
     const int64_t t1 = now_ns();
     lifted.assign(hp(a.begin), hp(a.begin) + on);
-    const ::Ctx after = *c;
-    std::memcpy(hp(a.begin), pre.data(), on);
+    mine.assign(on, 0);
     ::Ctx cn = before;
     GuestTrig trig{&cn};
     const int64_t t2 = now_ns();
-    const bool host = blend_entry(hp(la), hp(lb), hp(a.begin), a.n, a.t, trig, [&] {
-        ::Ctx cl = before;
-        g_orig(&cl);
-    });
+    const bool host = blend_entry(hp(la), hp(lb), mine.data(), a.n, a.t, trig, [&] {});
     const int64_t t3 = now_ns();
     g_calls.fetch_add(1, std::memory_order_relaxed);
     g_bones.fetch_add(a.n, std::memory_order_relaxed);
@@ -155,25 +154,37 @@ void entry_check(::Ctx *c) {
     g_w_lifted_ns.fetch_add(static_cast<uint64_t>(t1 - t0), std::memory_order_relaxed);
     if (!host) g_fallbacks.fetch_add(1, std::memory_order_relaxed);
     else g_w_native_ns.fetch_add(static_cast<uint64_t>(t3 - t2), std::memory_order_relaxed);
-    if (std::memcmp(hp(a.begin), lifted.data(), on) != 0) {
+    if (host) {
         uint64_t bytes = 0;
-        for (size_t i = 0; i < on; ++i) {
-            if (hp(a.begin)[i] == lifted[i]) continue;
-            if (!bytes && g_lines.fetch_add(1) < 40) {
-                const size_t w = i & ~static_cast<size_t>(3);
-                uint32_t lw, hw;
-                std::memcpy(&lw, lifted.data() + w, 4);
-                std::memcpy(&hw, hp(a.begin) + w, 4);
-                NXLOG_W(kTag, "pose blend check: DIFFERS: %zu bones, t %g, bone %zu offset 0x%zx: lifted %08x, host %08x%s", a.n,
-                        static_cast<double>(a.t), w / kBone, w % kBone, lw, hw, host ? "" : " (the host version fell back)");
+        for (size_t bone = 0; bone < a.n; ++bone) {
+            const uint8_t *x = mine.data() + bone * kBone, *y = lifted.data() + bone * kBone;
+            if (std::memcmp(x + 0x20, y + 0x20, 0xc0) == 0) continue;
+            for (size_t i = 0x20; i < kBone; ++i) {
+                if (x[i] == y[i]) continue;
+                if (!bytes && g_lines.fetch_add(1) < 40) {
+                    const size_t w = i & ~static_cast<size_t>(3);
+                    uint32_t lw, hw;
+                    std::memcpy(&lw, y + w, 4);
+                    std::memcpy(&hw, x + w, 4);
+                    char buf[700];
+                    int n = 0;
+                    for (int k = 0; k < 37; ++k) {
+                        uint32_t u, v;
+                        std::memcpy(&u, hp(la) + bone * kLocal + k * 4, 4);
+                        std::memcpy(&v, hp(lb) + bone * kLocal + k * 4, 4);
+                        n += std::snprintf(buf + n, sizeof buf - n, "%08x/%08x ", u, v);
+                    }
+                    NXLOG_W(kTag, "pose blend check: DIFFERS: %zu bones, t %g, bone %zu offset 0x%zx: lifted %08x, host %08x; inputs A/B by word: %s",
+                            a.n, static_cast<double>(a.t), bone, w, lw, hw, buf);
+                }
+                ++bytes;
             }
-            ++bytes;
         }
-        g_bad_calls.fetch_add(1);
-        g_bad_bytes.fetch_add(bytes);
+        if (bytes) {
+            g_bad_calls.fetch_add(1);
+            g_bad_bytes.fetch_add(bytes);
+        }
     }
-    std::memcpy(hp(a.begin), lifted.data(), on);   // the game gets the lifted bytes and registers
-    *c = after;
     int64_t w0 = g_w_start.load();
     if (!w0) {
         g_w_start.compare_exchange_strong(w0, t0);

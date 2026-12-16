@@ -175,11 +175,43 @@ int main(int argc, char **argv) {
     const int cases = argc > 1 ? std::atoi(argv[1]) : 4000;
     void *ro = VirtualAlloc(reinterpret_cast<void *>(0x7100a07000ull), 0x1000, 0x3000, 0x04);
     if (!ro) { std::printf("cannot map main+0xa07000\n"); return 2; }
-    const float row[4] = {0.f, 0.f, 0.f, 1.f};
+    float row[4] = {0.f, 0.f, 0.f, 1.f};
+    if (const char *e = std::getenv("ROW_W")) row[3] = static_cast<float>(std::atof(e));
     std::memcpy(reinterpret_cast<uint8_t *>(ro) + 0x490, row, 16);
 
     std::mt19937 g(12345);
     std::uniform_real_distribution<float> ut(0.f, 1.f);
+    if (argc > 4 && !std::strcmp(argv[2], "replay")) {   // debug: one bone from a log line "A/B" hex words (argv[3] file, argv[4] t)
+        Pose p;
+        fill(g, p, 1, false);
+        float *a = reinterpret_cast<float *>(p.a.data()), *b = reinterpret_cast<float *>(p.b.data());
+        std::memset(a, 0, 0xa0); std::memset(b, 0, 0xa0);
+        FILE *f = std::fopen(argv[3], "r");
+        char w1[32];
+        for (int i = 0; i < 37 && f && std::fscanf(f, "%31s", w1) == 1; i++) {
+            uint32_t x, y;
+            std::sscanf(w1, "%x/%x", &x, &y);
+            std::memcpy(a + i, &x, 4); std::memcpy(b + i, &y, 4);
+        }
+        const float t = static_cast<float>(std::atof(argv[4]));
+        Ctx c;
+        setup(c, p, t, g);
+        lifted_blend_ref(&c);
+        std::vector<uint8_t> want = p.out;
+        RefTrig trig;
+        xc1de_pose_blend::blend_core(p.a.data(), p.b.data(), p.out.data(), 1, t, trig);
+        for (int m = 0; m < 3; m++) {
+            std::printf("matrix %d (blended, B, A), lifted | host:\n", m);
+            const float *o = reinterpret_cast<const float *>(&want[0x20 + m * 0x40]), *h = reinterpret_cast<const float *>(&p.out[0x20 + m * 0x40]);
+            for (int r = 0; r < 4; r++) {
+                for (int q = 0; q < 4; q++) std::printf("%+9.5f ", o[q * 4 + r]);
+                std::printf("  |  ");
+                for (int q = 0; q < 4; q++) std::printf("%+9.5f ", h[q * 4 + r]);
+                std::printf("\n");
+            }
+        }
+        return 0;
+    }
     if (argc > 2 && !std::strcmp(argv[2], "min")) { minimise_mode(g); return 0; }
     if (argc > 5) {   // debug: one bone, R identity, S = 1 except the y of each transform, T all (tx, 0, 0): argv[2] k, [3..5] S.y of M0, M1, M2, [6] tx
         Pose p;
@@ -191,6 +223,8 @@ int main(int argc, char **argv) {
             a[j * 12 + 8] = a[j * 12 + 10] = 1;
             a[j * 12 + 9] = static_cast<float>(std::atof(argv[3 + j]));
             if (argc > 6) a[j * 12] = static_cast<float>(std::atof(argv[6]));
+            if (const char *e = std::getenv("DUMP_T3")) a[j * 12 + 3] = static_cast<float>(std::atof(e));
+            if (const char *e = std::getenv("DUMP_S3")) a[j * 12 + 11] = static_cast<float>(std::atof(e));
         }
         a[36] = static_cast<float>(std::atof(argv[2]));
         p.b = p.a;

@@ -146,22 +146,22 @@ Open decision for the user (not blocking step 2): whether `native_blend` becomes
 differences in a session.
 
 ## Regression check
-- **No-game equivalence test** `xc1de/tests/pose_blend_equiv_test.cpp` (target `xc1de_pose_blend_equiv_test`, EXCLUDE_FROM_ALL, as
-  CMakeLists.txt:126-130). The lifted reference cannot be committed: a CMake step copies `f_7100019e20` out of the local lift
-  (`<install>\build\lift\main\c_0000.cpp`, by its `void f_7100019e20(` line up to the next `void f_`) into the build folder and compiles
-  it with `third_party/fefw-recomp/recomp/include` and the lift's flags; without the lift the test prints SKIPPED and exits 0. Stubs:
-  `f_71009d1360` / `f_71009d1390` call one reference `sinf` / `acosf` that the native core gets as its `Trig` too (equality does not
-  depend on which); `call_indirect` / `host_import` / `guest_trap` abort; main+0xa07490 is mapped with (0,0,0,1) by `VirtualAlloc` at
-  0x7100a07000 (the 2026-12-09 bench did exactly this: `F:\Games\XB\work\tools\blend-bench\main.cpp`, reuse it).
-  Cases (fixed seed, >= 3000 calls, 1-97 bones): t in {0, 1, 0.5, 1/30 steps `1 - 30*s`, random [0,1], -0.1, 1.1}; per quaternion pair:
-  random unit, random length 0.5-2, equal, opposite, nearly equal (1 ulp and 1e-4 apart), under the floor (scaled 1e-4) and exactly 0,
-  components -0.0; T/S/k random incl. 0, -0.0, negative, 1e6. Compare every byte of the n*0xe0 output (+0x00..+0x1f must stay as
-  filled) and that A/B are unchanged. Non-finite inputs: assert the gate refuses them. Print ns a bone for both (80 bones, t 0.37).
-  Before the fix: the test does not exist (fails to build); after: 0 differences.
-- In game: `native_blend_check` 0 differences (step 5), then a perf run pair (below).
-
-## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+- **No-game equivalence test** `xc1de/tests/pose_blend_equiv_test.cpp` (target `xc1de_pose_blend_equiv_test`, ctest `xc1de_pose_blend_equiv`,
+  EXCLUDE_FROM_ALL: `cmake --build build\rt --target xc1de_pose_blend_equiv_test` then `build\rt\xc1de_pose_blend_equiv_test.exe [cases]`).
+  `xc1de/tests/extract_lifted_fn.py` copies `f_7100019e20` out of the local lift (`$XC1DE_LIFT_DIR` or `F:/Games/XB/build/lift/main`) into the
+  build folder at build time (never committed); without a lift the test prints `SKIPPED` and exits 0. Both sides get the same reference
+  `sinf` / `acosf`; main+0xa07490 is mapped as (0,0,0,1). Cases: 1-97 bones, t in {0, 1, 0.5, steps, random, -0.1, 1.1}, quaternion pairs
+  random / scaled 0.5-2 / equal / opposite / 1 ulp and 1e-4 apart / under the floor / exactly 0 / signed zeros, T, S, k random with 0, -0,
+  1e6, 1e-30 (every 5th case), junk NaN / inf in the unread lanes; every byte of the n*0xe0 output compared (+0x00..+0x1f must stay), A
+  and B unchanged; non-finite inputs must be refused; the table FRSQRTE against `rsqrte_f` on every exponent. The entry logic (host
+  version, or the lifted function on a non-finite input, a zero k or a NaN out) is the shared `blend_entry`.
+  - Before the fix: the test does not exist (the target and `pose_blend_core.h` are new); my first versions of the core, built
+    against the first reading of the semantics (`M2*D*M1*M0`, `D = diag(k,k,k,1)`), failed with 4000 of 4000 cases differing, then (D, order
+    fixed) 116-250 of 400 on signed zeros: those runs are what showed the 0075 step-1 page wrong (corrected in `docs/re/animation.md`).
+  - After: `xc1de_pose_blend_equiv_test.exe 40000`: 40000 cases, 1,958,902 bones, 29,733 calls on the host version, 10,267 handed to the
+    lifted function (a zero k), **0 differ**; `... 4000`: 0 differ. Speed in the test (80 bones, t 0.37, host libm trig): lifted
+    (-O1, clang-cl) ~1.0-1.1 us a bone, host 0.19 us (0.14 us with free trig).
+- In game: `native_blend_check` (below).
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
