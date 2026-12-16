@@ -55,7 +55,9 @@ void note_template(const VkDescriptorBufferInfo* p, uint32_t n) { rechash::note_
 // (chunk->next, release) and goes on there. The consumer (nvn-vk) plays records until it has played `published_`, following `next`
 // when it reaches a chunk's end, and counts the chunks it has left (chunks_done_): the producer recycles them in order. played_ (release)
 // is what sync() waits for; once played_ == records queued, the consumer touches no command buffer until the next publish, so the front
-// may record directly, end, submit or reset the buffer. The target buffer (cb_) changes only then.
+// may record directly, end, submit or reset the buffer. The target buffer changes in the stream (a `target` control record at each
+// Rec::reset / retarget), so a submission may start while the back end still plays the end of the one before (Rec::end_async, issue
+// 0083: its last record ends and submits the buffer on nvn-vk).
 namespace {
 uint32_t publish_every() {
     static const uint32_t n = static_cast<uint32_t>(std::clamp<int64_t>(nxrt::config_get_int("nvn", "rec_publish", 32), 1, 1 << 20));
@@ -73,6 +75,12 @@ struct TChunk {
     std::atomic<size_t> pub{0};             // words the consumer may read
     std::atomic<TChunk*> next{nullptr};     // set once the producer has moved on (after the final pub)
 };
+
+// Control records (header pad = kControl) run on nvn-vk even after a record threw or inside a dropped range: the command-buffer switch
+// at the start of a submission and the end_async player (issue 0083). They are not commands of the buffer.
+constexpr uint32_t kControl = 1;
+void play_target(VkCommandBuffer, const void*) {}   // recognised by address: the buffer the following records go into
+thread_local bool t_backend = false;                 // nvn-vk
 
 class Backend {
 public:
@@ -115,11 +123,45 @@ public:
             NXLOG_E("nvn.rec", "nvn-vk: a record threw while it played; the records after it up to this sync were skipped");
         }
     }
-    // The abort path: the queued records that have not played yet are skipped (they may name objects the unwind destroyed), then waits.
-    void discard() {
+    // The abort path: the queued records from `from` on that have not played yet are skipped (they may name objects the unwind destroyed),
+    // then waits. Records before `from` (earlier submissions, end_async) still play. A consumer that reads the old bound with the new start
+    // skips nothing it should play: the old range was played or skipped before the old drop's wait returned.
+    void discard(uint64_t from) {
+        discard_from_.store(from, std::memory_order_relaxed);
         discard_to_.store(queued_, std::memory_order_release);
         wait(false);
     }
+    uint64_t queued() const { return queued_; }
+    // Publishes, then waits until the first n records have played (not counted as a sync).
+    void wait_until(uint64_t n) {
+        publish();
+        for (uint32_t i = 0; played_.load(std::memory_order_acquire) < n; ++i) {
+            if (i < spin_count()) _mm_pause();
+            else SwitchToThread();
+        }
+    }
+    // A control record of `words` words (header included): its payload.
+    uint64_t* control(rec_detail::PlayFn play, size_t words) {
+        uint64_t* p = alloc(words);
+        auto* h = reinterpret_cast<rec_detail::Hdr*>(p);
+        h->play = play;
+        h->words = static_cast<uint32_t>(words);
+        h->pad = kControl;
+        return p + 2;
+    }
+    // The records queued from here on go into cb (a control record: the back end may still be playing an earlier submission's tail).
+    void target(VkCommandBuffer cb) { std::memcpy(control(play_target, 3), &cb, sizeof cb); }
+    // The record just queued is a submission's end_async player: drain_submits() waits for it.
+    void mark_submit() { submit_mark_.store(queued_, std::memory_order_release); }
+    // Any thread: waits until every end_async player queued so far has run.
+    void drain_submits() {
+        const uint64_t m = submit_mark_.load(std::memory_order_acquire);
+        for (uint32_t i = 0; played_.load(std::memory_order_acquire) < m; ++i) {
+            if (i < spin_count()) _mm_pause();
+            else SwitchToThread();
+        }
+    }
+    bool take_fault() { return fault_.exchange(false, std::memory_order_acq_rel); }
 
 private:
     void wait_played() {
@@ -136,8 +178,6 @@ private:
     }
 
 public:
-    // Only while the back end has played everything: the buffer the following records go into.
-    void set_target(VkCommandBuffer cb) { cb_.store(cb, std::memory_order_release); }
     void activate(bool on) {
         active_.store(on ? 1u : 0u, std::memory_order_release);
         if (on) active_.notify_one();
@@ -188,6 +228,7 @@ private:
 
     // ---- consumer (nvn-vk) ----
     void run() {
+        t_backend = true;
         log_set_thread_name("nvn-vk");
         diag_register_thread("nvn-vk", nullptr);
         rechash::set_playing(true);   // [nvn] rec_hash: every call this thread makes is a played record
@@ -209,15 +250,24 @@ private:
             }
             idle_n = 0;
             const uint64_t t0 = __rdtsc();
-            const VkCommandBuffer cb = cb_.load(std::memory_order_acquire);
             while (played < pub) {
                 const size_t end = rd_->pub.load(std::memory_order_acquire);
                 if (rpos_ < end) {
                     const uint64_t* p = rd_->w.get() + rpos_;
                     const auto* h = reinterpret_cast<const rec_detail::Hdr*>(p);
-                    if (played >= discard_to_.load(std::memory_order_acquire) && !fault_.load(std::memory_order_relaxed)) {
+                    if (h->pad == kControl) {
+                        if (h->play == &play_target) {
+                            std::memcpy(&cb_, p + 2, sizeof cb_);
+                        } else {
+                            try {
+                                h->play(cb_, p + 2);
+                            } catch (...) {
+                                NXLOG_E("nvn.rec", "nvn-vk: a control record threw");
+                            }
+                        }
+                    } else if (!dropped(played) && !fault_.load(std::memory_order_relaxed)) {
                         try {
-                            h->play(cb, p + 2);
+                            h->play(cb_, p + 2);
                         } catch (...) {   // reported by the front's next wait; this thread must not end the process
                             fault_.store(true, std::memory_order_release);
                         }
@@ -251,14 +301,20 @@ private:
     // consumer only
     TChunk* rd_ = nullptr;
     size_t rpos_ = 0;
+    VkCommandBuffer cb_ = VK_NULL_HANDLE;   // the buffer records go into (target records)
     // shared, each on its own cache line
     alignas(64) std::atomic<uint64_t> published_{0};
     alignas(64) std::atomic<uint64_t> played_{0};
     alignas(64) std::atomic<uint64_t> chunks_done_{0};
     std::atomic<uint64_t> busy_cyc_{0};
-    alignas(64) std::atomic<VkCommandBuffer> cb_{VK_NULL_HANDLE};
+    alignas(64) std::atomic<uint64_t> submit_mark_{0};   // queued_ after the last end_async player
     std::atomic<uint32_t> active_{0};
-    std::atomic<uint64_t> discard_to_{0};   // records before this index are skipped (drop)
+    std::atomic<uint64_t> discard_to_{0};     // records in [discard_from_, discard_to_) are skipped (drop)
+    std::atomic<uint64_t> discard_from_{0};
+    bool dropped(uint64_t i) const {
+        const uint64_t to = discard_to_.load(std::memory_order_acquire);
+        return i < to && i >= discard_from_.load(std::memory_order_relaxed);
+    }
     std::atomic<bool> fault_{false};        // a record threw: skip until the front's wait reports it
 };
 
@@ -311,8 +367,16 @@ std::string rec_sync_sites(double frames, int top) {
 }
 
 void rec_sync_active() {
-    if (g_backend && g_backend->owner) g_backend->owner->sync();
+    if (!g_backend) return;
+    if (g_backend->owner) g_backend->owner->sync();
+    g_backend->wait_until(g_backend->queued());   // and what earlier submissions left (end_async)
 }
+
+void rec_drain_submits() {
+    if (g_backend && !t_backend) g_backend->drain_submits();
+}
+
+bool rec_take_fault() { return g_backend && g_backend->take_fault(); }
 
 namespace {
 constexpr size_t words_of(size_t bytes) { return (bytes + 7) / 8; }
@@ -356,7 +420,8 @@ void Rec::reset(VkCommandBuffer cb, RecMode mode) {
             b.owner->loop_ = false;
         }
         b.owner = this;
-        b.set_target(cb);
+        b.target(cb);
+        start_ = b.queued();
         b.activate(true);
     }
     cb_ = cb;
@@ -372,7 +437,7 @@ void Rec::reset(VkCommandBuffer cb, RecMode mode) {
 
 void Rec::drop() {
     if (thr_) {   // what has not played is skipped; returns once the back end no longer uses the buffer the caller discards
-        backend().discard();
+        backend().discard(start_);   // earlier submissions' records (end_async) still play: only this one's are skipped
         played_ += pending_;
     }
     for (size_t i = 0; i <= chunk_ && i < chunks_.size(); ++i) chunks_[i].used = 0;
@@ -390,10 +455,28 @@ void Rec::end() {
     backend().activate(false);
 }
 
+void Rec::end_async(rec_detail::PlayFn play, const void* payload, size_t bytes) {
+    if (!thr_) {   // not reached (the caller checks threaded()); inline: run it here
+        play(cb_, payload);
+        return;
+    }
+    Backend& b = backend();
+    std::memcpy(b.control(play, 2 + words_of(bytes)), payload, bytes);
+    b.mark_submit();
+    b.publish();
+    b.activate(false);   // the back end plays what is queued, then sleeps until the next submission starts
+    rechash::set_pending(false);
+    played_ += pending_;
+    pending_ = 0;
+    if (b.owner == this) b.owner = nullptr;
+    thr_ = false;
+    loop_ = false;
+}
+
 void Rec::retarget(VkCommandBuffer cb) {
     if (thr_) {
         sync();
-        backend().set_target(cb);
+        backend().target(cb);
     }
     cb_ = cb;
 }

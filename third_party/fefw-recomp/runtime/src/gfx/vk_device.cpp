@@ -1369,6 +1369,7 @@ void Device::invalidate_buffer(const Buffer& b) {
 // ---- one-shot submit, idle, stats -------------------------------------------------------------------------------------
 bool Device::submit_once(const std::function<void(VkCommandBuffer)>& fn) {
     if (!device_ || device_lost()) return false;
+    if (auto* h = queue_order_hook_.load(std::memory_order_acquire)) h();
     std::lock_guard<std::mutex> lk(impl_->once_mu);
     VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     ai.commandPool = impl_->once_pool;
@@ -1410,6 +1411,7 @@ bool Device::submit_once(const std::function<void(VkCommandBuffer)>& fn) {
 
 void Device::wait_idle() {
     if (!device_ || device_lost()) return;
+    if (auto* h = queue_order_hook_.load(std::memory_order_acquire)) h();
     VkResult r = VK_SUCCESS;
     {
         std::lock_guard<std::mutex> ql(queue_mutex_);

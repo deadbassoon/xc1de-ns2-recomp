@@ -10,6 +10,7 @@
 #pragma once
 #include <volk.h>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -208,6 +209,9 @@ public:
     // Runs fn on a command buffer of a transient pool, submits it and waits for it (uploads, tests).
     bool submit_once(const std::function<void(VkCommandBuffer)>& fn);
     void wait_idle();
+    // Called first by submit_once and wait_idle (any thread, before the queue lock): a client that submits from a thread of its own (the
+    // NVN replay's back end, issue 0083) puts what it owes the queue there first, so submission order and "idle" mean what the caller expects.
+    void set_queue_order_hook(void (*fn)()) { queue_order_hook_.store(fn, std::memory_order_release); }
 
     // Sticky device-lost state shared across NVN and Renderer. The first VK_ERROR_DEVICE_LOST logs fault info (if VK_EXT_device_fault is enabled).
     bool device_lost() const;
@@ -245,6 +249,7 @@ private:
     uint32_t queue_family_ = 0;
     uint32_t timestamp_valid_bits_ = 0;
     mutable std::mutex queue_mutex_;
+    std::atomic<void (*)()> queue_order_hook_{nullptr};
     VmaAllocator vma_ = nullptr;
     VmaPool stream_tex_pool_ = nullptr;   // [gfx] vma_tex_pool; null when off or unsupported
     VkPhysicalDeviceProperties props_ = {};

@@ -125,6 +125,7 @@ constexpr const char* kDebugKeys[][2] = {
     {"nvn", "replay_backend"},    // issues 0078, 0081 (nvn_rec.cpp: inline, loopback or thread records, mt-replay A1/A2)
     {"nvn", "rec_publish"},       // issue 0081 (nvn_rec.cpp: records between hand-overs to the back end)
     {"nvn", "rec_spin"},          // issue 0081 (nvn_rec.cpp: spins before a waiting thread yields)
+    {"nvn", "rec_async_end"},     // issue 0083 (nvn_gpu.cpp: a thread-mode submission ends and is submitted on nvn-vk)
     {"nvn", "test_device_lost"},  // issue 0081 (nvn_gpu.cpp: a simulated device loss at the Nth batch submit)
     {"xc1de", "grass_probe"},     // issue 0032 (features/gfx_ns2.cpp: the grass cell pool)
     {"xc1de", "grass_trace"},     // issue 0032 (features/gfx_ns2.cpp: the thread of each wrapped map slot)

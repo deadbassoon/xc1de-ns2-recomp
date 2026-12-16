@@ -10,6 +10,8 @@
 //            (`nvn-vk`) plays into the command buffer: the front publishes at each pass end (end_rendering) and every [nvn] rec_publish
 //            records; sync() publishes and waits until the back end has played everything, after which the front owns the buffer again.
 //            One back end per process; one Rec at a time records through it (the replay's submission: render thread only).
+//            Issue 0083 (A3): a submission may end without a sync (end_async): its last record ends and submits the buffer on nvn-vk,
+//            and the next submission's records follow in the same stream (each Rec::reset queues the switch to its buffer).
 // Every site that records into the command buffer directly goes through Frame::cmd(), which calls sync() first: in loopback the records
 // made so far reach the buffer before the direct command. With [nvn] rec_hash on, loopback also hashes each record at this API (the
 // "front" hash) and nvn_rec_hash compares it per submission with the hash of what the player issued, and counts direct calls made while
@@ -49,9 +51,14 @@ RecStats rec_stats();
 // sites that synced most since the last line (and clears the counts). Render thread.
 void rec_note_sync(const char* file, uint32_t line);
 std::string rec_sync_sites(double frames, int top);
-// Render thread: the Rec that records through the back end now (if any) syncs. For paths that destroy objects at once (after idling the
-// GPU), so no queued record still names them.
+// Render thread: the back end plays everything queued (the Rec that records through it now syncs; with none, what earlier submissions left,
+// issue 0083). For paths that destroy objects at once (after idling the GPU), so no queued record still names them.
 void rec_sync_active();
+// Any thread (a no-op on nvn-vk itself): the submissions handed to the back end with Rec::end_async have reached the queue. Called before
+// anything else is put on the queue or the queue is idled (issue 0083), so queue order stays recording order.
+void rec_drain_submits();
+// nvn-vk only, from an end_async player: a record of this submission threw while it played (the rest was skipped). Clears the flag.
+bool rec_take_fault();
 
 namespace rec_detail {
 template <class F> struct Sig;
@@ -86,6 +93,10 @@ public:
     void drop();
     // The end of the submission's recording (after its last sync): the back end may sleep until the next one.
     void end();
+    // Thread mode, issue 0083 (A3): the end of the submission's recording without a sync. `play` (with a copy of `bytes` of `payload`) is
+    // queued as the submission's last record and runs on nvn-vk after everything recorded before it, also after a record that threw
+    // (rec_take_fault): it ends the command buffer and submits it. The front goes on at once; this Rec records nothing more (inline after).
+    void end_async(rec_detail::PlayFn play, const void* payload, size_t bytes);
     // Switch to another command buffer of the same submission (split_flush): the caller has synced.
     void retarget(VkCommandBuffer cb);
     VkCommandBuffer handle() const { return cb_; }   // identity only (caches keyed by buffer); recording directly goes through Frame::cmd()
@@ -279,6 +290,7 @@ private:
     size_t chunk_ = 0;
     uint32_t pending_ = 0;   // records not played yet (thread: queued since the last sync)
     uint64_t played_ = 0;
+    uint64_t start_ = 0;     // thread: the back end's record count when this Rec took it over (records before it belong to earlier submissions)
 };
 
 }  // namespace nxrt::nvn
