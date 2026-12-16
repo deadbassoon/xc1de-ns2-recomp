@@ -82,3 +82,4 @@ None (no probe, no key). `guest-symbols.ps1` gained an optional `-SymbolsFile` (
 - 2026-12-15 20:01: status new -> triaged
 - 2026-12-15 20:37: status triaged -> in-progress; branch  -> feature/re-knowledge-base
 - 2026-12-15 20:44: status in-progress -> fix-ready
+- 2026-12-15 leg 2 (xc1de-feature): symbols.tsv fn rows corrected (0x9a8c30, 0x9b4fc0) and guest-symbols.ps1 warns for non-entry fn rows; merged dev (0066 on dev); memory-heaps.md refreshed from 0066's final Evidence (heap table, per-scene peaks, probe, 0071 / 0070 pointers; the two manager pointers kept side by side); 23 heap/sdk/gfx symbols added (131 rows, lift check clean).

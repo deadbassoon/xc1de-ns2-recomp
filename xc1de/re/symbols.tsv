@@ -64,15 +64,18 @@
 0x7100742660	main	fn	grass::FoliageInit	foliage model grass setup, stores chunk buffer at [F+0x30]	0032
 0x7100742a40	main	fn	grass::FoliageTeardown	counterpart of FoliageInit	0032
 0x7100742de0	main	fn	grass::LayerVisit	per-frame layer visit, returns [F+0x48]	0037
+0x710075ab80	main	fn	gfx::MakeMemoryPool	makes the NVN memory pool over a heap (flags 0x24)	0064
 0x710075b2a0	main	fn	gfx::CreateHeaps	graphics system heaps' creator (entry hook site)	0066
 0x710075b6f0	main	fn	gfx::BufferAlloc	allocates into a buffer object (W storage)	0064
 0x710075f2d0	main	fn	gfx::GraphicsInit	graphics system init, builds the heap config	0066
+0x7100770bd0	main	fn	gfx::PoolGpuAddress	pointer to GPU address of a kind-6 pool buffer	0064
 0x7100775b70	main	fn	gfx::WriterCtor	frame instance writer W constructor	0064
 0x7100775bb0	main	fn	gfx::WriterInit	W storage init (size, half)	0064
 0x7100775c50	main	fn	gfx::WriterPtr	W write pointer [W+0x18]+[W+0x10]+[W+8]	0057
 0x71007ac570	main	fn	film::NodeDraw	film layout node draw	0027
 0x71007ac890	main	fn	film::NodeDrawVirtual	film layout node draw virtual (vtable 0xbbc998)	0027
 0x7100966fe0	main	fn	sdk::Malloc	SDK malloc (main+0x76f0 is its stub)	0066
+0x7100969a40	main	fn	sdk::VammPagesMap	SDK malloc region pages: maps 1 MiB per AllocateMemoryPages, adds to main+0xc1b6c0	0066
 0x7100973570	main	fn	timing::SetNominalFps	sets nominal fps and vsync interval at boot	0053
 0x71009790d0	main	fn	timing::LoadMeter	frame-budget load meter (slot +0x108)	0035
 0x7100979680	main	fn	timing::FrameLimiter	the frame limiter (device vtable slot +0xe0)	0053
@@ -80,19 +83,34 @@
 0x7100982de0	main	fn	map::ChunkZstd	chunk decompressor, other codec (entry hook site)	0032
 0x710098ba00	main	fn	timing::PeriodVirtual	returns 1/60 (device vtable slot +0xc8)	0053
 0x710099ce50	main	fn	app::MakeOwner	owner O factory	0064
+0x71009a6c40	main	fn	heap::AllocFailHook	allocation failure hook: an empty ret in this build	0066
 0x71009a8c30	main	fn	app::ParentInitSlot	parent process init slot (data 0xbccca8): makes the framework (call at 0x9a8c48, ctor 0x9a7040)	0064
 0x71009a8d20	main	fn	app::MakeParentProcess	parent process object maker	0064
 0x71009b1ba0	main	fn	job::WaitJobDone	job system wait until a job is done (busy wait)	0053
 0x71009b4fc0	main	fn	timing::FrameTick	function containing the per-frame dt write at 0x9b5118 (GetSystemTick since the frame's start stamp)	0053
+0x71009b69a0	main	fn	heap::CopyRootConfig	copies the root heap config to main+0xc260b0	0066
 0x71009b6f00	main	fn	app::MakeRootProcess	root process object maker	0064
+0x71009b7f30	main	fn	heap::Type1Create	type 1 (dlmalloc mspace) create over a fixed block	0066
 0x71009b9d00	main	fn	heap::Free	free, finds the heap by address	0066
+0x71009ba180	main	fn	heap::Type1Stats	type 1 stats method (vtable+0x88): mallinfo walk, O(chunks)	0066
 0x71009ba740	main	fn	heap::ManagerInit	heap manager table made from a static bootstrap mspace	0066
+0x71009ba8e0	main	fn	heap::Factory	heap object factory: type 1 or type 3 object	0066
+0x71009bb2e0	main	fn	heap::CreateWrapper	heap create wrapper: type 1, or 3 when the parent is type 3	0066
 0x71009bb3c0	main	fn	heap::Create	heap create	0066
+0x71009bb7a0	main	fn	heap::AllocByHandleImpl	alloc by handle, behind 0x9bc9a0 / 0x9bd720	0066
 0x71009bbae0	main	fn	heap::Destroy	heap destroy	0066
 0x71009bc9a0	main	fn	heap::AllocByHandle	heap alloc by handle	0066
 0x71009bca60	main	fn	heap::FreeX0	free used for X0 (game heap free)	0064
+0x71009bd130	main	fn	heap::BaseOf	base address of a heap id (record +0x38 per 0066)	0064
+0x71009bd190	main	fn	heap::SizeOf	size of a heap id (record + (id-1)*0x560, +0x40)	0064
+0x71009bd1f0	main	fn	heap::SetEnforceA	writes the type 3 enforce byte; default heaps only	0066
+0x71009bd2b0	main	fn	heap::SetEnforceB	writes the type 3 enforce byte; default heaps only	0066
+0x71009bd370	main	fn	heap::SetDefaultHeap	makes a heap the default for new; writes enforce	0066
 0x71009bd720	main	fn	heap::AllocSizeHandle	heap alloc (size, handle)	0066
+0x71009be6a0	main	fn	heap::Mallinfo	dlmalloc mallinfo of a type 1 mspace	0066
+0x71009c0a90	main	fn	heap::Type3Stats	type 3 stats method (vtable+0x88): budget, free, used, percent	0066
 0x71009c6290	main	fn	heap::CreateRoots	creates the root heaps R_a, R_b, R_c	0066
+0x71009c64c0	main	fn	heap::Shutdown	destroys the root heaps and frees R_b block	0066
 0x71009c6760	main	fn	app::EngineRun	engine run, contains the frame loop	0064
 0x71009c7ec0	main	fn	app::FrameFunction	main loop frame function	0053
 0x71009d1360	main	fn	libm::sinf	sinf import stub	0060
@@ -113,5 +131,10 @@
 0x7100bfb248	main	global	heap::SdkMallocLiveBytes	SDK malloc live-bytes counter	0066
 0x7100bfb4a0	main	global	app::Owner	global: the owner O (this stored by its ctor)	0064
 0x7100c0fd10	main	global	render::RendererSingleton	global: pointer to the renderer	0032
+0x7100c1012c	main	global	gfx::GpuHeapId	u32 id of the 114 MiB GPU heap (heap 16)	0064
 0x7100c10360	main	global	film::UiWriteIndex	s32 UI write index, advances on the 30 Hz tick	0027
+0x7100c1b6b8	main	global	sdk::MallocMappedCount	count kept beside the mapped bytes	0066
+0x7100c1b6c0	main	global	sdk::MallocMappedBytes	BYTES the SDK malloc mapped at boot (the probe reads it as mapped N MiB)	0066
+0x7100c260b0	main	global	heap::RootConfig	root heap config copy made by 0x9b69a0	0066
+0x7100c26d70	main	global	heap::MparamsMagic	dlmalloc mparams (magic 0x520e9848)	0066
 0x7100c28798	main	global	heap::Table	pointer to the heap table (512 entries x 0x560)	0066
