@@ -1554,7 +1554,7 @@ bool want_ultrawide_center_ui() {
 }
 
 void set_viewports_and_scissors() {
-    VkCommandBuffer cb = F->cmd();
+    const VkCommandBuffer cb = F->rec.handle();   // identity (g_bound_dyn); the commands go through F->rec
     VkViewport vp[16];
     VkRect2D sc[16];
     const GameViewportInfo gvi = game_viewport_info();
@@ -1624,7 +1624,7 @@ void set_viewports_and_scissors() {
             att.clearValue.color.float32[1] = 0.0f;
             att.clearValue.color.float32[2] = 0.0f;
             att.clearValue.color.float32[3] = 1.0f;
-            vkCmdClearAttachments(cb, 1, &att, nrects, rects);
+            F->rec.clear_attachments(1, &att, nrects, rects);
         }
         hudless_mark_pillarbox_cleared();
     }
@@ -1744,13 +1744,13 @@ void set_viewports_and_scissors() {
     }
     if (g_bound_dyn.cb != cb) g_bound_dyn.invalidate(cb);
     if (!g_bound_dyn.vp_valid || g_bound_dyn.vp_count != nvp || std::memcmp(g_bound_dyn.vp, vp, nvp * sizeof(VkViewport)) != 0) {
-        vkCmdSetViewportWithCount(cb, nvp, vp);
+        F->rec.set_viewport_with_count(nvp, vp);
         g_bound_dyn.vp_valid = true;
         g_bound_dyn.vp_count = nvp;
         std::memcpy(g_bound_dyn.vp, vp, nvp * sizeof(VkViewport));
     }
     if (!g_bound_dyn.sc_valid || g_bound_dyn.sc_count != nvp || std::memcmp(g_bound_dyn.sc, sc, nvp * sizeof(VkRect2D)) != 0) {
-        vkCmdSetScissorWithCount(cb, nvp, sc);
+        F->rec.set_scissor_with_count(nvp, sc);
         g_bound_dyn.sc_valid = true;
         g_bound_dyn.sc_count = nvp;
         std::memcpy(g_bound_dyn.sc, sc, nvp * sizeof(VkRect2D));
@@ -4383,7 +4383,7 @@ EffectiveDepth effective_depth(const Pass& P) {
 }
 
 void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool indexed, int index_type) {
-    VkCommandBuffer cb = F->cmd();
+    const VkCommandBuffer cb = F->rec.handle();   // identity (g_bound_dyn); the commands go through F->rec
     if (g_bound_dyn.cb != cb) g_bound_dyn.invalidate(cb);
     if (dirty & kDynVp) set_viewports_and_scissors();
     const bool cull_off = cull_off_for_current_draw();
@@ -4432,32 +4432,32 @@ void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool indexed, i
         const VkBool32 rd = S.rasterizer_discard ? VK_TRUE : VK_FALSE;
         const float lw = device().features().wide_lines ? std::max(1.0f, S.line_width) : 1.0f;
         if (!g_bound_dyn.raster_valid || cm != g_bound_dyn.cull_mode) {
-            vkCmdSetCullMode(cb, cm);
+            F->rec.set_cull_mode(cm);
             g_bound_dyn.cull_mode = cm;
         }
         if (!g_bound_dyn.raster_valid || ff != g_bound_dyn.front_face) {
-            vkCmdSetFrontFace(cb, ff);
+            F->rec.set_front_face(ff);
             g_bound_dyn.front_face = ff;
         }
         if (!g_bound_dyn.raster_valid || rd != g_bound_dyn.raster_discard) {
-            vkCmdSetRasterizerDiscardEnable(cb, rd);
+            F->rec.set_rasterizer_discard_enable(rd);
             g_bound_dyn.raster_discard = rd;
         }
         if (!g_bound_dyn.raster_valid || lw != g_bound_dyn.line_width) {
-            vkCmdSetLineWidth(cb, lw);
+            F->rec.set_line_width(lw);
             g_bound_dyn.line_width = lw;
         }
         g_bound_dyn.raster_valid = true;
     }
     if (topo != g_topo) {
-        vkCmdSetPrimitiveTopology(cb, topo);
+        F->rec.set_primitive_topology(topo);
         g_topo = topo;
     }
     const bool restart = S.prim_restart && indexed &&
                          ((index_type == NVN_INDEX_TYPE_UNSIGNED_INT && S.restart_index == 0xffffffffu) || (index_type == NVN_INDEX_TYPE_UNSIGNED_SHORT && S.restart_index == 0xffffu) ||
                           (index_type == NVN_INDEX_TYPE_UNSIGNED_BYTE && S.restart_index == 0xffu));
     if (!g_restart_valid || restart != g_restart) {
-        vkCmdSetPrimitiveRestartEnable(cb, restart);
+        F->rec.set_primitive_restart_enable(restart);
         g_restart = restart;
         g_restart_valid = true;
     }
@@ -4525,24 +4525,24 @@ void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool indexed, i
                                                         : depth_func(S.ds.depth_func ? S.ds.depth_func : NVN_DEPTH_FUNC_LESS));
         const VkBool32 dbt = (have_depth && S.depth_bounds && device().features().depth_bounds) ? VK_TRUE : VK_FALSE;
         if (!g_bound_dyn.depth_valid || dt != g_bound_dyn.depth_test) {
-            vkCmdSetDepthTestEnable(cb, dt);
+            F->rec.set_depth_test_enable(dt);
             g_bound_dyn.depth_test = dt;
         }
         if (!g_bound_dyn.depth_valid || dw != g_bound_dyn.depth_write) {
-            vkCmdSetDepthWriteEnable(cb, dw);
+            F->rec.set_depth_write_enable(dw);
             g_bound_dyn.depth_write = dw;
         }
         if (!g_bound_dyn.depth_valid || dc != g_bound_dyn.depth_compare) {
-            vkCmdSetDepthCompareOp(cb, dc);
+            F->rec.set_depth_compare_op(dc);
             g_bound_dyn.depth_compare = dc;
         }
         if (!g_bound_dyn.depth_valid || dbt != g_bound_dyn.depth_bounds_test) {
-            vkCmdSetDepthBoundsTestEnable(cb, dbt);
+            F->rec.set_depth_bounds_test_enable(dbt);
             g_bound_dyn.depth_bounds_test = dbt;
         }
         g_bound_dyn.depth_valid = true;
         if (dbt && (!g_bound_dyn.depth_bounds_valid || S.db_near != g_bound_dyn.db_near || S.db_far != g_bound_dyn.db_far)) {
-            vkCmdSetDepthBounds(cb, S.db_near, S.db_far);
+            F->rec.set_depth_bounds(S.db_near, S.db_far);
             g_bound_dyn.db_near = S.db_near;
             g_bound_dyn.db_far = S.db_far;
             g_bound_dyn.depth_bounds_valid = true;
@@ -4551,7 +4551,7 @@ void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool indexed, i
     if (dirty & kDynStencil) {
         const VkBool32 st = (P.has_stencil && S.ds.stencil_test && !stencil_off) ? VK_TRUE : VK_FALSE;
         if (!g_bound_dyn.stencil_test_valid || st != g_bound_dyn.stencil_test) {
-            vkCmdSetStencilTestEnable(cb, st);
+            F->rec.set_stencil_test_enable(st);
             g_bound_dyn.stencil_test = st;
             g_bound_dyn.stencil_test_valid = true;
         }
@@ -4571,22 +4571,22 @@ void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool indexed, i
                 if (st) {
                     if (!g_bound_dyn.stencil_face_valid[f] || sfail != g_bound_dyn.s_fail[f] || spass != g_bound_dyn.s_pass[f] ||
                         sdfail != g_bound_dyn.s_dfail[f] || sfunc != g_bound_dyn.s_func[f]) {
-                        vkCmdSetStencilOp(cb, face, sfail, spass, sdfail, sfunc);
+                        F->rec.set_stencil_op(face, sfail, spass, sdfail, sfunc);
                         g_bound_dyn.s_fail[f] = sfail;
                         g_bound_dyn.s_pass[f] = spass;
                         g_bound_dyn.s_dfail[f] = sdfail;
                         g_bound_dyn.s_func[f] = sfunc;
                     }
                     if (!g_bound_dyn.stencil_face_valid[f] || S.stencil_ref[f] != g_bound_dyn.s_ref[f]) {
-                        vkCmdSetStencilReference(cb, face, S.stencil_ref[f]);
+                        F->rec.set_stencil_reference(face, S.stencil_ref[f]);
                         g_bound_dyn.s_ref[f] = S.stencil_ref[f];
                     }
                     if (!g_bound_dyn.stencil_face_valid[f] || S.stencil_vmask[f] != g_bound_dyn.s_vmask[f]) {
-                        vkCmdSetStencilCompareMask(cb, face, S.stencil_vmask[f]);
+                        F->rec.set_stencil_compare_mask(face, S.stencil_vmask[f]);
                         g_bound_dyn.s_vmask[f] = S.stencil_vmask[f];
                     }
                     if (!g_bound_dyn.stencil_face_valid[f] || swmask != g_bound_dyn.s_wmask[f]) {
-                        vkCmdSetStencilWriteMask(cb, face, swmask);
+                        F->rec.set_stencil_write_mask(face, swmask);
                         g_bound_dyn.s_wmask[f] = swmask;
                     }
                     g_bound_dyn.stencil_face_valid[f] = true;
@@ -4610,7 +4610,7 @@ void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool indexed, i
                                (mode == NVN_POLYGON_MODE_LINE && (off & NVN_POLYGON_OFFSET_ENABLE_LINE)) ||
                                (mode == NVN_POLYGON_MODE_POINT && (off & NVN_POLYGON_OFFSET_ENABLE_POINT))) ? VK_TRUE : VK_FALSE;
         if (!g_bound_dyn.bias_enable_valid || bias != g_bound_dyn.bias_enable) {
-            vkCmdSetDepthBiasEnable(cb, bias);
+            F->rec.set_depth_bias_enable(bias);
             g_bound_dyn.bias_enable = bias;
             g_bound_dyn.bias_enable_valid = true;
         }
@@ -4628,9 +4628,9 @@ void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool indexed, i
                     info.depthBiasConstantFactor = S.bias_units;
                     info.depthBiasClamp = clamp;
                     info.depthBiasSlopeFactor = S.bias_factor;
-                    vkCmdSetDepthBias2EXT(cb, &info);
+                    F->rec.set_depth_bias2(&info);
                 } else {
-                    vkCmdSetDepthBias(cb, S.bias_units, clamp, S.bias_factor);
+                    F->rec.set_depth_bias(S.bias_units, clamp, S.bias_factor);
                 }
                 g_bound_dyn.bias_units = S.bias_units;
                 g_bound_dyn.bias_clamp = clamp;
@@ -4641,7 +4641,7 @@ void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool indexed, i
     }
     if (dirty & kDynBlend) {
         if (!g_bound_dyn.blend_valid || std::memcmp(g_bound_dyn.blend_color, S.blend_color, sizeof(S.blend_color)) != 0) {
-            vkCmdSetBlendConstants(cb, S.blend_color);
+            F->rec.set_blend_constants(S.blend_color);
             std::memcpy(g_bound_dyn.blend_color, S.blend_color, sizeof(S.blend_color));
             g_bound_dyn.blend_valid = true;
         }
@@ -4707,38 +4707,36 @@ bool earlyz_wants(const ProgLayout& pl) {
 
 // The depth and stencil state of the pre-pass (prepass) and of the real draw.
 void earlyz_depth_state(bool prepass) {
-    VkCommandBuffer cb = F->cmd();
     if (prepass) {   // the draw's own test, unchanged: it runs late, but the stencil operations below run after it
         const EffectiveDepth ed = effective_depth(P);
-        vkCmdSetDepthTestEnable(cb, ed.test ? VK_TRUE : VK_FALSE);
-        vkCmdSetDepthWriteEnable(cb, ed.write ? VK_TRUE : VK_FALSE);
+        F->rec.set_depth_test_enable(ed.test ? VK_TRUE : VK_FALSE);
+        F->rec.set_depth_write_enable(ed.write ? VK_TRUE : VK_FALSE);
         const int fn = effective_depth_func();
-        vkCmdSetDepthCompareOp(cb, vk_compare_op(fs_list_matches("depth_func_flip_fs") ? mirrored_depth_func(fn) : fn));
+        F->rec.set_depth_compare_op(vk_compare_op(fs_list_matches("depth_func_flip_fs") ? mirrored_depth_func(fn) : fn));
     } else {         // the decision was taken by the pre-pass: the depth test must not reject anything a second time
-        vkCmdSetDepthTestEnable(cb, VK_FALSE);
-        vkCmdSetDepthWriteEnable(cb, VK_FALSE);
-        if (S.depth_bounds && device().features().depth_bounds) vkCmdSetDepthBoundsTestEnable(cb, VK_FALSE);
+        F->rec.set_depth_test_enable(VK_FALSE);
+        F->rec.set_depth_write_enable(VK_FALSE);
+        if (S.depth_bounds && device().features().depth_bounds) F->rec.set_depth_bounds_test_enable(VK_FALSE);
     }
 }
 
 void earlyz_stencil_state(bool prepass) {
-    VkCommandBuffer cb = F->cmd();
-    vkCmdSetStencilTestEnable(cb, P.has_stencil ? VK_TRUE : VK_FALSE);
+    F->rec.set_stencil_test_enable(P.has_stencil ? VK_TRUE : VK_FALSE);
     for (int f = 0; f < 2; ++f) {
         const VkStencilFaceFlags face = f == 0 ? VK_STENCIL_FACE_FRONT_BIT : VK_STENCIL_FACE_BACK_BIT;
         if (prepass) {
             // fail: KEEP (a later face of the same light volume hits a bit an earlier face cleared; the game's ZERO would clear nothing
             // there, since a failed one-bit EQUAL test means that bit is already 0). pass: INVERT sets our bit and clears the game's.
-            vkCmdSetStencilOp(cb, face, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_INVERT, VK_STENCIL_OP_ZERO,
+            F->rec.set_stencil_op(face, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_INVERT, VK_STENCIL_OP_ZERO,
                               vk_compare_op(S.ds.stencil_func[f] ? S.ds.stencil_func[f] : NVN_STENCIL_FUNC_ALWAYS));
-            vkCmdSetStencilReference(cb, face, S.stencil_ref[f]);
-            vkCmdSetStencilCompareMask(cb, face, S.stencil_vmask[f]);
-            vkCmdSetStencilWriteMask(cb, face, S.stencil_wmask[f] | g_earlyz_bit);
+            F->rec.set_stencil_reference(face, S.stencil_ref[f]);
+            F->rec.set_stencil_compare_mask(face, S.stencil_vmask[f]);
+            F->rec.set_stencil_write_mask(face, S.stencil_wmask[f] | g_earlyz_bit);
         } else {
-            vkCmdSetStencilOp(cb, face, VK_STENCIL_OP_ZERO, VK_STENCIL_OP_ZERO, VK_STENCIL_OP_ZERO, VK_COMPARE_OP_EQUAL);
-            vkCmdSetStencilReference(cb, face, g_earlyz_bit);
-            vkCmdSetStencilCompareMask(cb, face, g_earlyz_bit);
-            vkCmdSetStencilWriteMask(cb, face, g_earlyz_bit);
+            F->rec.set_stencil_op(face, VK_STENCIL_OP_ZERO, VK_STENCIL_OP_ZERO, VK_STENCIL_OP_ZERO, VK_COMPARE_OP_EQUAL);
+            F->rec.set_stencil_reference(face, g_earlyz_bit);
+            F->rec.set_stencil_compare_mask(face, g_earlyz_bit);
+            F->rec.set_stencil_write_mask(face, g_earlyz_bit);
         }
     }
 }
@@ -4759,7 +4757,7 @@ void earlyz_plan(const ProgLayout& pl) {
 
 // Before the pre-pass geometry: the masked pipeline, the draw's depth test, our stencil operations, the scratch storage images.
 void earlyz_prepass_begin(const ProgLayout& pl) {
-    vkCmdBindPipeline(F->cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, g_earlyz_pipe);
+    F->rec.bind_pipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, g_earlyz_pipe);
     g_bound_pipeline = g_earlyz_pipe;
     earlyz_depth_state(true);
     earlyz_stencil_state(true);
@@ -4770,7 +4768,7 @@ void earlyz_prepass_begin(const ProgLayout& pl) {
 
 // After the pre-pass geometry: the real pipeline, the game's storage images, no depth test and the stencil gate.
 void earlyz_prepass_end(const ProgLayout& pl) {
-    vkCmdBindPipeline(F->cmd(), VK_PIPELINE_BIND_POINT_GRAPHICS, g_pipe);
+    F->rec.bind_pipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, g_pipe);
     g_bound_pipeline = g_pipe;
     earlyz_depth_state(false);
     earlyz_stencil_state(false);
@@ -4922,11 +4920,11 @@ void earlyz_mask_rebuild() {
     const VkExtent3D e = tex_image_extent(list, 0);
     if (first_time_key("earlyz_mask extent"))
         NXLOG_I(kTag, "earlyz_mask: rebuild dispatch extent %ux%u", e.width, e.height);
-    vkCmdBindPipeline(F->cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, g_ezm.pipe);
-    vkCmdBindDescriptorSets(F->cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, g_ezm.layout, 0, 1, &ds, 0, nullptr);
+    F->rec.bind_pipeline(VK_PIPELINE_BIND_POINT_COMPUTE, g_ezm.pipe);
+    F->rec.bind_descriptor_sets(VK_PIPELINE_BIND_POINT_COMPUTE, g_ezm.layout, 0, 1, &ds, 0, nullptr);
     const uint32_t ext[2] = {e.width, e.height};
-    vkCmdPushConstants(F->cmd(), g_ezm.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof ext, ext);
-    vkCmdDispatch(F->cmd(), (e.width + 7) / 8, (e.height + 7) / 8, 1);
+    F->rec.push_constants(g_ezm.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof ext, ext);
+    F->rec.dispatch((e.width + 7) / 8, (e.height + 7) / 8, 1);
     tex_mark_gpu_written(mask);
     // Narrow barrier: only make the compute shader's writes to `mask` visible to the next fragment draw's storage image reads/writes
     // (instead of an ALL_COMMANDS -> ALL_COMMANDS global GPU stall).
@@ -4939,7 +4937,7 @@ void earlyz_mask_rebuild() {
         VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
         di.memoryBarrierCount = 1;
         di.pMemoryBarriers = &mb;
-        vkCmdPipelineBarrier2(F->cmd(), &di);
+        F->rec.pipeline_barrier2(&di);
     }
     ++g_earlyz_mask_draws;
     static uint64_t logged = 0;
