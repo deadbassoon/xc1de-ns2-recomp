@@ -45,6 +45,7 @@ struct RecStats {
     uint64_t records = 0;        // records queued
     uint64_t publishes = 0;      // hand-overs to the back end
     uint64_t busy_cyc = 0;       // back end: time spent playing records
+    uint64_t async_ends = 0;     // submissions ended on the back end (Rec::end_async, issue 0083)
 };
 RecStats rec_stats();
 // Frame::cmd() synced records (loopback / thread) for a direct site: counted per call site. The `backend thread` rstats line lists the

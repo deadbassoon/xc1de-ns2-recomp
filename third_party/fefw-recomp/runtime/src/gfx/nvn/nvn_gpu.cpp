@@ -1059,10 +1059,11 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
     }
     bool aborted = false;
     // Issue 0083 (A3): in thread mode the submission ends on nvn-vk (async_submit_play) when nothing after the draw path needs the buffer
-    // on this thread: no frame trace / GPU pass tail timestamps, no rec_hash (its per-submission compare needs the played stream whole at
-    // sub_end), one kernel submission per replay submission ([nvn] submit_batch = 1, the batch empty) and a serial to signal.
+    // on this thread: no GPU pass profiler tail ([prof] gpu_passes), no rec_hash (its per-submission compare needs the played stream whole
+    // at sub_end), one kernel submission per replay submission ([nvn] submit_batch = 1, the batch empty) and a serial to signal. The
+    // GPU-busy tail timestamp (qpool) is recorded through Rec.
     static const bool async_on = nxrt::config_get_bool("nvn", "rec_async_end", true);   // debug key: false = A2's synced end
-    const bool async_end = async_on && f.rec.threaded() && !unsignalled && !g->gpool && !g->qpool && !rechash::on() && !g->frame_batch && g->batch_max <= 1 &&
+    const bool async_end = async_on && f.rec.threaded() && !unsignalled && !g->gpool && !rechash::on() && !g->frame_batch && g->batch_max <= 1 &&
                            g->batch.empty();
     try {
         test_throw(g_test_records);
@@ -1087,6 +1088,7 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
         aborted = true;
     }
     if (async_end && !aborted) {
+        if (g->qpool) f.rec.write_timestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g->qpool, qi + 1);
         s.pro_final = end_prologue(s);   // the front's own pool: ended here, submitted by nvn-vk right before s.cb
         AsyncSubmit a = {s.pro_final, serial, VK_NULL_HANDLE, 0};
         if (g->present_timeline && g->batch_wait_present > g->present_completed && g->batch_wait_present > read_present_completed()) {

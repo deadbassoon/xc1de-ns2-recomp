@@ -890,10 +890,11 @@ void rs_report() {
     if (rec_mode() == RecMode::Thread) {
         const RecStats rc = rec_stats();
         auto cms = [&](uint64_t a, uint64_t b) { return static_cast<double>(a - b) * us_per_cyc / 1000.0 / all_frames; };
-        NXLOG_I("nvn.rstats", "backend thread: syncs/frame %.1f (%.1f waited, %.3f ms/frame waiting), records/frame %.0f, publishes/frame %.1f, back end busy %.2f ms/frame",
+        NXLOG_I("nvn.rstats", "backend thread: syncs/frame %.1f (%.1f waited, %.3f ms/frame waiting), records/frame %.0f, publishes/frame %.1f, back end busy %.2f ms/frame, ended on the back end %.1f/frame",
                 static_cast<double>(rc.syncs - last_rec.syncs) * pf, static_cast<double>(rc.sync_waits - last_rec.sync_waits) * pf,
                 cms(rc.sync_wait_cyc, last_rec.sync_wait_cyc), static_cast<double>(rc.records - last_rec.records) * pf,
-                static_cast<double>(rc.publishes - last_rec.publishes) * pf, cms(rc.busy_cyc, last_rec.busy_cyc));
+                static_cast<double>(rc.publishes - last_rec.publishes) * pf, cms(rc.busy_cyc, last_rec.busy_cyc),
+                static_cast<double>(rc.async_ends - last_rec.async_ends) * pf);
         NXLOG_I("nvn.rstats", "backend thread: syncs/frame by direct site: %s", rec_sync_sites(all_frames, 12).c_str());
         last_rec = rc;
     }

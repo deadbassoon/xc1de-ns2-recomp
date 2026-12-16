@@ -152,7 +152,10 @@ public:
     // The records queued from here on go into cb (a control record: the back end may still be playing an earlier submission's tail).
     void target(VkCommandBuffer cb) { std::memcpy(control(play_target, 3), &cb, sizeof cb); }
     // The record just queued is a submission's end_async player: drain_submits() waits for it.
-    void mark_submit() { submit_mark_.store(queued_, std::memory_order_release); }
+    void mark_submit() {
+        submit_mark_.store(queued_, std::memory_order_release);
+        ++st_async_;
+    }
     // Any thread: waits until every end_async player queued so far has run.
     void drain_submits() {
         const uint64_t m = submit_mark_.load(std::memory_order_acquire);
@@ -190,6 +193,7 @@ public:
         s.records = st_records_;
         s.publishes = st_publishes_;
         s.busy_cyc = busy_cyc_.load(std::memory_order_relaxed);
+        s.async_ends = st_async_;
         return s;
     }
 
@@ -297,7 +301,7 @@ private:
     std::vector<std::unique_ptr<TChunk>> all_;
     uint64_t retired_ = 0, queued_ = 0;
     uint32_t since_pub_ = 0;
-    uint64_t st_syncs_ = 0, st_waits_ = 0, st_wait_cyc_ = 0, st_records_ = 0, st_publishes_ = 0;
+    uint64_t st_syncs_ = 0, st_waits_ = 0, st_wait_cyc_ = 0, st_records_ = 0, st_publishes_ = 0, st_async_ = 0;
     // consumer only
     TChunk* rd_ = nullptr;
     size_t rpos_ = 0;
