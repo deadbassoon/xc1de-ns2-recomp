@@ -177,3 +177,29 @@ NXTEST(registry_unopenable_name_counts_as_held) {
     CloseHandle(m);
     CHECK_EQ(r.others() >> p & 1, 0ull);
 }
+
+// Issue 0082: nvn-vk goes into the render thread's L3 domain, off the render thread's physical core.
+NXTEST(vk_place_follows_the_render_thread_domain) {
+    using nxrt::kernel::pick_vk_place;
+    std::string why;
+    auto r = pick_vk_place(x3d(), 1ull << 0, &why);        // render on core 0 (CCD 0): the other cores of CCD 0, an SMT sibling of a console core
+    std::printf("    7900X3D, render 0: aff %llx ideal %d (%s)\n", (unsigned long long)r.aff, r.ideal, why.c_str());
+    CHECK_EQ(r.aff, 0xffcull);
+    CHECK_EQ(r.ideal, 3);
+    r = pick_vk_place(x3d(), 1ull << 14, &why);            // render on CCD 1: a core there that no console core uses
+    CHECK_EQ(r.aff & ~0xfff000ull, 0ull);
+    CHECK_EQ(r.aff & 0xc000ull, 0ull);                     // not the render core's own sibling pair
+    CHECK_EQ(r.aff != 0, true);
+    PlaceInput one = eight();                              // one L3 domain, render on core 7: any other core
+    r = pick_vk_place(one, 1ull << 14, &why);
+    CHECK_EQ(r.aff & 0xc000ull, 0ull);
+    PlaceInput lone;                                       // a single core: it shares it
+    add_cores(lone, 0, 1, 2, 0);
+    lone.l3 = {3ull};
+    lone.allowed = 3ull;
+    r = pick_vk_place(lone, 1ull, &why);
+    CHECK_EQ(r.aff, 3ull);
+    PlaceInput none = x3d();
+    none.allowed = 0ull;
+    CHECK_EQ(pick_vk_place(none, 1ull, &why).aff, 0ull);
+}
