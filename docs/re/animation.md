@@ -25,14 +25,13 @@ Open: who fills a pose's local array (the animation sampler) and who reads the t
   The copy (slot 0) copies +0x00..+0x93 (the vec3 slots' fourth word too); the blend reads only the fields above. [read] (0075)
 - Bone record (0xe0): +0x00..+0x1f not written by the blend; three 4x4 f32 matrices, column major (4 columns of 16 bytes):
   **+0x20 the blended matrix**, +0x60 the matrix of pose B alone, +0xa0 the matrix of pose A alone (A = `this`, see below). [read] (0075)
-- Matrix of a local record: **`M = M2 * (D * (M1 * M0))`** (column vectors), `Mi = T(Ti) * (R(Ri) * S(Si))`, `D = diag(k, k, k, 0)`;
-  corrected 2026-12-16 (0075 step 2; the first reading said `((M2*D)*M1)*M0` with `D = diag(k,k,k,1)`: wrong, found by comparing
-  every output bit with the lift). Consequences: the last transform's translation T2 is **not** in the result, and row 3 (w) of all
-  three output matrices is +0. Every product is a full 4x4 product, column j = `a0*b[0][j]`, then fused `a1*b[1][j]`, `a2*b[2][j]`,
-  `a3*b[3][j]` (the compiler kept the `0 * x` terms: they decide the sign of every zero); the 4th column of R and S is (0,0,0,1) (the
-  constant at `main+0xa07490`), T's is (tx, ty, tz, 1) and **`Mi`'s own 4th column is T's, taken straight** (no `+ 0` terms, so a
-  -0 translation stays -0). A uniform scale `k = +-0` gives zero signs this reading does not reproduce (not seen in play). [measured:
-  0 differing bits in 2M random bones incl. signed zeros, 0075 `xc1de_pose_blend_equiv_test`] (0075)
+- Matrix of a local record: **`M = M2 * (D * (M1 * M0))`** (column vectors; the first reading said `((M2*D)*M1)*M0`, wrong in the
+  association), `Mi = T(Ti) * (R(Ri) * S(Si))`, `D = diag(k, k, k, 1)`. Every product is a full 4x4 product, column j = `a0*b[0][j]`,
+  then fused `a1*b[1][j]`, `a2*b[2][j]`, `a3*b[3][j]` (the compiler kept the `0 * x` terms: they decide the sign of every zero). The
+  4th column of R, S and D is the constant (0,0,0,1) at `main+0xa07490`, T's is (tx, ty, tz, 1) and **`Mi`'s own 4th column is T's, taken
+  straight** (no `+ 0` terms, so a -0 translation stays -0). The w lane of the T and S vec3 slots is not read. [measured: 0 differing
+  bits in 2M random bones incl. signed zeros, issue 0075 `xc1de_pose_blend_equiv_test`; the test must map the constant at 64 KB-aligned
+  0x7100a00000: VirtualAlloc at 0x7100a07000 rounds down and leaves the constant zero, which gave a wrong reading with no T2 and w = 0]
 - `R(q)` (single precision, unfused): `x2 = x+x, y2 = y+y, z2 = z+z; xx = x*x2, xy = x*y2, xz = x*z2, yy = y*y2, yz = y*z2,
   zz = z*z2, wx = x2*w, wy = y2*w, wz = w*z2`; columns `(1-(yy+zz), xy+wz, xz-wy, 0)`, `(xy-wz, 1-(xx+zz), yz+wx, 0)`,
   `(xz+wy, yz-wx, 1-(xx+yy), 0)`. [read] (0075)

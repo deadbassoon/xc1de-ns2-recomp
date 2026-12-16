@@ -6,7 +6,7 @@
 //
 // Per bone: T, S and k of the two poses are blended by fma(t, b, (1-t)*a), the three quaternions by a slerp (normalise with the Arm
 // reciprocal-square-root estimate and two Newton steps, zero under a squared length of 1e-5, shortest arc, acosf, linear under theta
-// 1e-6, else sinf weights), and each of the blended, B's and A's local transforms becomes M2 * (D * (M1 * M0)), D = diag(k,k,k,0),
+// 1e-6, else sinf weights), and each of the blended, B's and A's local transforms becomes M2 * (D * (M1 * M0)), D = diag(k,k,k,1),
 // Mi = T * (R(q) * S), as full 4x4 products, the way the game's code computes them (the 0 * x terms stay: they decide signed zeros).
 #pragma once
 
@@ -141,11 +141,11 @@ NPB_FMA inline void store_mat(uint8_t *p, const Mat &m) {
     _mm256_storeu_ps(reinterpret_cast<float *>(p + 32), m.hi);
 }
 
-// M2 * (D * (M1 * M0)) with D = diag(k, k, k, 0): the game's result has no translation of the last transform and a zero w row
+// M2 * (D * (M1 * M0)) with D = diag(k, k, k, 1) (its 4th column is the constant (0,0,0,1) at main+0xa07490)
 NPB_FMA inline Mat chain(const Mat &m0, const Mat &m1, const Mat &m2, float k) {
     Mat D;
     D.lo = _mm256_setr_ps(k, 0.0f, 0.0f, 0.0f, 0.0f, k, 0.0f, 0.0f);
-    D.hi = _mm256_setr_ps(0.0f, 0.0f, k, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    D.hi = _mm256_setr_ps(0.0f, 0.0f, k, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
     return mul(m2, mul(D, mul(m1, m0)));
 }
 
@@ -167,9 +167,6 @@ inline bool inputs_finite(const uint8_t *L, size_t n) {
         }
         const __m128i k = _mm_loadu_si128(reinterpret_cast<const __m128i *>(L + 0x90));
         bad = _mm_or_si128(bad, _mm_and_si128(_mm_cmpeq_epi32(_mm_and_si128(k, exp), exp), m1));
-        // k = +-0 (a uniform scale of zero: never in play) is left to the game's code: the sign of every zero the products make
-        // depends on its summation order, which is not reproduced here
-        bad = _mm_or_si128(bad, _mm_and_si128(_mm_cmpeq_epi32(_mm_and_si128(k, _mm_set1_epi32(0x7fffffff)), none), m1));
     }
     return _mm_movemask_epi8(bad) == 0;
 }
@@ -186,7 +183,6 @@ inline bool outputs_nan(const uint8_t *O, size_t n) {
 }
 
 // The blend itself: A, B = local arrays, out = the n bone records. No checks.
-// Returns false (outputs not complete) when a blended k came out zero.
 template <class Trig> NPB_FMA bool blend_core(const uint8_t *A, const uint8_t *B, uint8_t *out, size_t n, float t, Trig &trig) {
     const float u = 1.0f - t;
     const __m128 vt = _mm_set1_ps(t), vu = _mm_set1_ps(u);
@@ -211,7 +207,6 @@ template <class Trig> NPB_FMA bool blend_core(const uint8_t *A, const uint8_t *B
             mb[j] = local_mat(tb[j], rb[j], sb[j]);
         }
         const float kl = ::fmaf(t, kb, u * ka);
-        if (kl == 0.0f) return false;
         store_mat(out + 0x20, chain(bl[0], bl[1], bl[2], kl));
         store_mat(out + 0x60, chain(mb[0], mb[1], mb[2], kb));
         store_mat(out + 0xa0, chain(ma[0], ma[1], ma[2], ka));

@@ -173,11 +173,12 @@ int main(int argc, char **argv) {
         return 0;
     }
     const int cases = argc > 1 ? std::atoi(argv[1]) : 4000;
-    void *ro = VirtualAlloc(reinterpret_cast<void *>(0x7100a07000ull), 0x1000, 0x3000, 0x04);
-    if (!ro) { std::printf("cannot map main+0xa07000\n"); return 2; }
+    void *ro = VirtualAlloc(reinterpret_cast<void *>(0x7100a00000ull), 0x10000, 0x3000, 0x04);   // 64 KB granularity: the page is inside
+    if (ro != reinterpret_cast<void *>(0x7100a00000ull)) { std::printf("cannot map main+0xa00000\n"); return 2; }
     float row[4] = {0.f, 0.f, 0.f, 1.f};
     if (const char *e = std::getenv("ROW_W")) row[3] = static_cast<float>(std::atof(e));
-    std::memcpy(reinterpret_cast<uint8_t *>(ro) + 0x490, row, 16);
+    std::memcpy(reinterpret_cast<uint8_t *>(0x7100a07490ull), row, 16);
+    if (std::getenv("SHOW_RO")) std::printf("ro %p, at 0x7100a07490: %g %g %g %g\n", ro, ((float *)0x7100a07490ull)[0], ((float *)0x7100a07490ull)[1], ((float *)0x7100a07490ull)[2], ((float *)0x7100a07490ull)[3]);
 
     std::mt19937 g(12345);
     std::uniform_real_distribution<float> ut(0.f, 1.f);
