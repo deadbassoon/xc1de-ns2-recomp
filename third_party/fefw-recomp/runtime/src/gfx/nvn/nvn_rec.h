@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <memory>
 #include <new>
+#include <string>
 #include <tuple>
 #include <type_traits>
 #include <vector>
@@ -44,6 +45,10 @@ struct RecStats {
     uint64_t busy_cyc = 0;       // back end: time spent playing records
 };
 RecStats rec_stats();
+// Frame::cmd() synced records (loopback / thread) for a direct site: counted per call site. The `backend thread` rstats line lists the
+// sites that synced most since the last line (and clears the counts). Render thread.
+void rec_note_sync(const char* file, uint32_t line);
+std::string rec_sync_sites(double frames, int top);
 // Render thread: the Rec that records through the back end now (if any) syncs. For paths that destroy objects at once (after idling the
 // GPU), so no queued record still names them.
 void rec_sync_active();
@@ -91,6 +96,7 @@ public:
         if (pending_) play();
     }
     uint64_t records_played() const { return played_; }
+    uint32_t pending() const { return pending_; }
 
     // ---- values only ----
     void draw(uint32_t vc, uint32_t ic, uint32_t fv, uint32_t fi) { cmd<&vkCmdDraw>(vc, ic, fv, fi); }

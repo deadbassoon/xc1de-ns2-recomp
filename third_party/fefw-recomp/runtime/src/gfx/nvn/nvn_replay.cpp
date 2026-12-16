@@ -894,6 +894,7 @@ void rs_report() {
                 static_cast<double>(rc.syncs - last_rec.syncs) * pf, static_cast<double>(rc.sync_waits - last_rec.sync_waits) * pf,
                 cms(rc.sync_wait_cyc, last_rec.sync_wait_cyc), static_cast<double>(rc.records - last_rec.records) * pf,
                 static_cast<double>(rc.publishes - last_rec.publishes) * pf, cms(rc.busy_cyc, last_rec.busy_cyc));
+        NXLOG_I("nvn.rstats", "backend thread: syncs/frame by direct site: %s", rec_sync_sites(all_frames, 12).c_str());
         last_rec = rc;
     }
     // [nvn] push_uniforms: what the set 0 pushes cost (writes pushed a frame, and how many of them changed the set)

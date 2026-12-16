@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <string>
@@ -242,6 +243,45 @@ Backend& backend() {
 }  // namespace
 
 RecStats rec_stats() { return g_backend ? g_backend->stats() : RecStats{}; }
+
+namespace {
+struct SyncSite { const char* file = nullptr; uint32_t line = 0; uint64_t n = 0; };
+SyncSite g_sites[128];
+uint64_t g_sites_other = 0;   // the table was full
+}  // namespace
+
+void rec_note_sync(const char* file, uint32_t line) {
+    size_t h = (reinterpret_cast<uintptr_t>(file) >> 3) * 31u + line;
+    for (size_t k = 0; k < 128; ++k) {
+        SyncSite& s = g_sites[(h + k) & 127];
+        if (s.file == file && s.line == line) { ++s.n; return; }
+        if (!s.file) { s.file = file; s.line = line; s.n = 1; return; }
+    }
+    ++g_sites_other;
+}
+
+std::string rec_sync_sites(double frames, int top) {
+    std::vector<const SyncSite*> v;
+    for (const SyncSite& s : g_sites)
+        if (s.file && s.n) v.push_back(&s);
+    std::sort(v.begin(), v.end(), [](const SyncSite* a, const SyncSite* b) { return a->n > b->n; });
+    std::string out;
+    char b[160];
+    for (int i = 0; i < top && i < static_cast<int>(v.size()); ++i) {
+        const char* f = v[i]->file;
+        for (const char* p = f; *p; ++p)
+            if (*p == '/' || *p == '\\') f = p + 1;
+        std::snprintf(b, sizeof b, "%s%s:%u %.1f", out.empty() ? "" : ", ", f, v[i]->line, static_cast<double>(v[i]->n) / frames);
+        out += b;
+    }
+    if (g_sites_other) {
+        std::snprintf(b, sizeof b, ", (table full) %.1f", static_cast<double>(g_sites_other) / frames);
+        out += b;
+    }
+    for (SyncSite& s : g_sites) s.n = 0;
+    g_sites_other = 0;
+    return out;
+}
 
 void rec_sync_active() {
     if (g_backend && g_backend->owner) g_backend->owner->sync();

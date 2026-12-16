@@ -54,9 +54,53 @@ Out of bounds: default flips, A3's submit move, A4's descriptor moves, Stage B. 
 ## Evidence
 
 ## Root cause
-<!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+Not a defect: step A2 of the MT replay plan (the Vulkan back-end thread).
 
 ## Fix
+**`[nvn] replay_backend = thread`** (debug key, like `loopback`; default stays `inline`). `RT/src/gfx/nvn/nvn_rec.{h,cpp}`:
+- `RecMode { Inline, Loopback, Thread }` (`rec_mode()`, read once); `Rec::reset(cb, mode)`.
+- **Back end** (`Backend` in nvn_rec.cpp, one per process, created at the first thread-mode reset, thread `nvn-vk` registered with
+  `diag_register_thread`): a single-producer / single-consumer stream of 64 KiB chunks (an oversized record gets its own). The front writes
+  records exactly as loopback does (same encoders, same header = player + size); publish = `chunk->pub` (words readable) then `published_`
+  (records, release). A full chunk: its final `pub`, then `next` (release) to a recycled or new chunk. The consumer plays until it has played
+  `published_`, follows `next` at a chunk end, counts left chunks (`chunks_done_`, the producer recycles them in order), then `played_`
+  (release). Hand-over: every pass end (`Rec::end_rendering`) and every `[nvn] rec_publish` records (default 32; checked before a new record is
+  allocated, so a published record is always complete).
+- `sync()` (every `Frame::cmd()`, i.e. every unconverted site, plus the end of the submission): publish, then wait until `played_` = queued
+  (spin `[nvn] rec_spin` pauses, then `SwitchToThread`). After it the back end touches no buffer until the next publish, so direct recording,
+  `vkEndCommandBuffer`, submit, pool reset and `retarget` (split_flush) are safe. The target buffer changes only while it is idle.
+- The back end spins (then yields) while a submission is open and sleeps (`std::atomic::wait`) between submissions: `Rec::end()` after the
+  submission's last sync (`nvn_gpu.cpp` `submit_on_render_thread`, before the tail timestamps / `vkEndCommandBuffer`); the next `reset` wakes it.
+- `Rec::drop()` (abort path): loopback drops the pending records; thread waits until the back end has played them into the buffer about to be
+  discarded. `~Rec` ends and releases the back end; a second thread-mode Rec (a nested submission) syncs the first and turns it inline.
+- `nvn_gpu.cpp`: the prologue has its own command pool `Slot::pro_pool` (created, reset in `acquire_slot` and the abort path, destroyed at
+  shutdown): the front records the prologue while the back end records `cb` (one pool = one thread at a time).
+- rec_hash (`nvn_rec_hash.cpp`): the submission target (`t_main`) and the played stream (`g_played`) are no longer thread-local: the back end's
+  played calls and the front's direct calls hash into the same submission hash (in true order, since sync orders them; a spin lock covers a site
+  that missed its sync, which is then counted as unsynced). The front stream and the prologue stay per thread. So loopback's in-run compare works
+  unchanged for thread.
+- rstats (`[nvn] replay_stats`): `nvn.rstats: backend thread: syncs/frame S (W waited, X ms/frame waiting), records/frame, publishes/frame, back
+  end busy Y ms/frame` (`rec_stats()`); the line's `replay ms/frame` is the front's, waits included.
+
+**Lifetime audit** (plan "Lifetime"; records hold raw handles; every vkDestroy / destroy_* in `RT/src/gfx/nvn/*.cpp` was read):
+- Deferred by serial (`Frame::defer`, `defer_destroy`, run by `retire()` for serials <= completed): the submission that named the object has
+  ended, i.e. passed `Rec::end()` (everything played). Safe. `retire()` also runs mid-recording (`Frame::upload` when the upload pool is empty),
+  still only for completed serials; the active slot (serial 0) is skipped.
+- `retire()` on a lost device runs **everything** (done = UINT64_MAX), also what the submission being recorded names: now `rec_sync_active()`
+  first (nvn_gpu.cpp retire).
+- `flush_deferred_destroys()` (pool import retry, render thread, can be mid-recording): idles the GPU and runs every deferred destroy: now
+  `rec_sync_active()` first.
+- `replay_abort_submit` / the abort path in `submit_on_render_thread`: `f.rec.drop()` before `vkResetCommandPool` (thread: the back end is done
+  with `s.cb`); replay_abort_submit itself destroys nothing.
+- Immediate destroys that no record can name: import failure paths (`destroy_chunk` in `import_range`'s fail, span import; chunks never bound),
+  readback buffers after their copy landed (`nvn_replay.cpp` film probe :423, rt readback :1331), temporaries never recorded (:3507, :7444 failure
+  branches), dummy images on a failed clear, pipelines of the prewarm / GPL discard (`nvn_pipeline.cpp` :1557, `nvn_gpl.cpp` :425), DLSS image
+  cache eviction (`api_dlss_replay.cpp` `stash`: those images are only named by direct `f.cmd()` sites: synced), texture snapshot/dump buffers
+  (after their own wait), shutdown paths (`replay_shutdown`, `tex_shutdown`, `pool_shutdown`, `nvn_mask_clear`, `nvn_present_pass`: device idle,
+  no submission open). `pool_gpu_destroy` / `tex_destroy` / `mirror_destroy` (and the `buffer_views_forget` / `forget_buffer_views` in them) run
+  deferred, or at shutdown.
+- Descriptor pools: reset in `acquire_slot` (every earlier submission ended). `vkUpdateDescriptorSets` of pool-array sets (`update_copy`) on the
+  front while the back end binds: the bind does not need the set externally synchronised.
 
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,

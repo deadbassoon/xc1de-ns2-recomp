@@ -10,6 +10,7 @@
 #pragma once
 #include "nvn_rec.h"
 #include <memory>
+#include <source_location>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -78,8 +79,11 @@ struct Frame {
     // The submission's command buffer. The replay's draw path records through `rec` (issue 0078, [nvn] replay_backend); every other
     // site records directly into cmd(), which first plays what rec holds (a no-op inline), so the order stays the order of the calls.
     Rec rec;
-    VkCommandBuffer cmd() {
-        rec.sync();
+    VkCommandBuffer cmd(std::source_location at = std::source_location::current()) {
+        if (rec.pending()) {
+            rec_note_sync(at.file_name(), at.line());   // [nvn] replay_stats: which direct sites make the front wait (issue 0081)
+            rec.sync();
+        }
         return rec.handle();
     }
     uint64_t serial = 0;          // the timeline value this submission signals when the GPU has run it
