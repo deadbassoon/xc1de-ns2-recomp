@@ -138,6 +138,67 @@ Every scene runs >= 90 s after the place is reached so one 60 s summary lands th
    is the heaviest effect scene known).
 Decision rule: a heap whose scene peak reaches >= 80% of its size is a part-2 candidate; the summary table goes into Evidence.
 
+### Measurement 2026-12-15 (xc1de-feature, leg 2; probe `memory.heap_probe=5`, DLL of feature/memory-partitions, ini tests/ini/reference.ini)
+Settings off defaults: `memory.heap_probe=5`, `xc1de.fps=120`, debug mode (+ `xc1de.grass_distance=1|4` for the Gaur runs). One run per scene,
+folders `F:\Games\XB\work\sandbox\memory-partitions\runs\`: title 20261215-200126 (100 s), cutscene 20261215-202444 (event_theater_0026,
+420 s, PASS), Colony 9 `colony9-shadow-tree` 20261215-203202, Gaur Plain d1 20261215-203509, d4 20261215-203837 (perf_rotate.tt, 220 s,
+PASS; place checked: `mpfmap/ma0101` loaded; a first set at 150 s ended before PERF_END = FAIL and is not used). Battle: skipped (no cheap script).
+**The probe's decoding is right on the real game**: 50 heaps at boot; the tree matches the survey (R_b 1536 MiB = heap 3, G0 1318.1 MiB = heap 12,
+its children 170 / 1024 / 114 / 10 MiB = 14 / 15 / 16 / 17, default heap 1024 MiB = heap 25, renderer block 30.25 MiB = heap 37). Type-3
+heaps exceed their budgets (heap 8 0.66 MiB budget, peak 13 MiB; heap 30 128 MiB budget, 506 MiB in the cutscene): confirms budgets are labels.
+Peak MiB (percent of size) per scene; type 1 `used` = size - topsize, so G0 (12) and R_b (3) read full because their children are carved
+out of them: read their children, not them. Type 3 with size 0 has no budget (soft heaps over SDK malloc; heap 2 = the default, ~4.1 GiB live):
+
+| heap | type | parent | size MiB | title | cutscene | colony9 | gaur d1 | gaur d4 |
+|---|---|---|---|---|---|---|---|---|
+| 8 | 3 | 2 | 0.7 | 8 (1144%) | 27 (4041%) | 13 (2015%) | 13 (2012%) | 13 (1985%) |
+| 30 | 3 | 24 | 128.0 | 2 (2%) | 506 (395%) | 2 (2%) | 7 (6%) | 7 (6%) |
+| 34 | 3 | 32 | 4.0 | 0 (1%) | 7 (168%) | 1 (26%) | 1 (16%) | 1 (16%) |
+| 9 | 3 | 2 | 4.2 | 7 (163%) | 7 (163%) | 7 (163%) | 7 (163%) | 7 (163%) |
+| 26 | 3 | 24 | 12.0 | 14 (116%) | 14 (116%) | 14 (116%) | 14 (116%) | 14 (116%) |
+| 22 | 3 | 2 | 32.0 | 12 (36%) | 34 (108%) | 21 (65%) | 23 (71%) | 23 (71%) |
+| 47 | 3 | 45 | 12.0 | 6 (53%) | 7 (59%) | 13 (105%) | 12 (104%) | 12 (104%) |
+| 43 | 3 | 42 | 10.0 | 9 (90%) | 10 (103%) | 9 (91%) | 9 (92%) | 9 (92%) |
+| 12 | 1 | 3 | 1318.1 | 1318 (100%) | 1318 (100%) | 1318 (100%) | 1318 (100%) | 1318 (100%) |
+| 35 | 3 | 32 | 13.0 | 5 (40%) | 13 (100%) | 8 (65%) | 8 (59%) | 8 (59%) |
+| 49 | 3 | 2 | 12.5 | 12 (98%) | 12 (98%) | 12 (98%) | 12 (98%) | 12 (98%) |
+| 6 | 3 | 2 | 1.1 | 1 (97%) | 1 (97%) | 1 (97%) | 1 (97%) | 1 (97%) |
+| 37 | 1 | 0 | 30.2 | 27 (88%) | 27 (88%) | 27 (88%) | 27 (88%) | 27 (88%) |
+| 3 | 1 | 0 | 1536.0 | 1319 (86%) | 1319 (86%) | 1319 (86%) | 1319 (86%) | 1319 (86%) |
+| 40 | 3 | 39 | 4.0 | 3 (85%) | 3 (85%) | 3 (85%) | 3 (85%) | 3 (85%) |
+| 29 | 3 | 24 | 2.0 | 0 (0%) | 1 (68%) | 1 (68%) | 0 (25%) | 0 (25%) |
+| 23 | 3 | 2 | 320.0 | 203 (64%) | 203 (64%) | 203 (64%) | 203 (64%) | 203 (64%) |
+| 14 | 1 | 12 | 170.0 | 105 (62%) | 105 (62%) | 105 (62%) | 105 (62%) | 105 (62%) |
+| 32 | 3 | 2 | 52.0 | 30 (58%) | 30 (58%) | 30 (58%) | 30 (58%) | 30 (58%) |
+| 46 | 3 | 45 | 2.0 | 1 (57%) | 1 (57%) | 1 (57%) | 1 (57%) | 1 (57%) |
+| 44 | 3 | 42 | 3.0 | 1 (38%) | 1 (43%) | 1 (38%) | 1 (47%) | 1 (47%) |
+| 25 | 1 | 0 | 1024.0 | 415 (41%) | 450 (44%) | 457 (45%) | 455 (44%) | 455 (44%) |
+| 16 | 1 | 12 | 114.0 | 12 (10%) | 48 (42%) | 12 (11%) | 12 (11%) | 12 (11%) |
+| 33 | 3 | 32 | 3.0 | 1 (23%) | 1 (39%) | 1 (24%) | 1 (24%) | 1 (24%) |
+| 18 | 3 | 2 | 5.2 | 1 (14%) | 2 (34%) | 1 (26%) | 1 (24%) | 1 (24%) |
+| 31 | 3 | 2 | 3.0 | 0 (5%) | 1 (34%) | 0 (16%) | 0 (15%) | 0 (15%) |
+| 15 | 1 | 12 | 1024.0 | 168 (16%) | 211 (21%) | 172 (17%) | 172 (17%) | 172 (17%) |
+| 17 | 1 | 12 | 10.0 | 1 (11%) | 2 (15%) | 2 (16%) | 1 (14%) | 1 (14%) |
+| 2 | 3 | 0 | 0.0 | 3960 | 4171 | 4161 | 4143 | 4143 |
+| 4 | 3 | 0 | 0.0 | 12 | 12 | 12 | 12 | 12 |
+| 5 | 3 | 2 | 0.0 | 50 | 319 | 183 | 132 | 133 |
+| 24 | 3 | 2 | 0.0 | 2 | 17 | 2 | 2 | 2 |
+
+Reading (the peak is a max over 5 s samples of the whole session incl. load, so the title column is the load/boot baseline):
+1. **Real hard limits (type 1), fullest first**: renderer block heap 37 (30.25 MiB) 88% already at the title and in every scene (load-time
+   allocation, constant); G0 child heap 14 (170 MiB) 62% constant; default game heap 25 (1024 MiB) 41-45%; heap 16 (114 MiB) 11% but **42% in the
+   cutscene**; heap 15 (1024 MiB) 16-21%; R_b/G0 have ~217 MiB / 0 spare (G0 is exactly its children). Nothing is close to full in play.
+2. **Grass changes nothing here**: Gaur d1 and d4 differ by < 1 MiB in every type-1 heap, Colony 9 and Gaur are within 3 MiB of each other. The
+   grass instance stream is a 6 MiB (this branch) pool buffer and its 24 MiB growth (0064) is small against heap 15/16.
+3. **Only the cutscene moves things**: heap 16 12 -> 48 MiB, heap 15 168 -> 211 MiB, heap 25 +40 MiB, soft heap 30 2 -> 506 MiB (soft), heap 5
+   (soft, no budget) 133 -> 319 MiB.
+4. **Part 2 candidates, ranked**: (a) heap 37, the 30.25 MiB renderer block, 88% full from boot with nothing to spare: the first one to hit if
+   renderer features (more draw lists, extra passes) are added; sized by an immediate at 0x6762bc, grow with the create-site entryhook (needs
+   the user's re-lift). (b) heap 14 (170 MiB), 62%, constant: the headroom for game-side higher-res assets that go through this heap; its
+   five rodata sizes (main+0xa0e4f0..0xa0e500) can be raised without re-lift. (c) default heap 25 and heap 16 (cutscene 42%): comfortable.
+   (d) Not partitions: soft heaps and the SDK malloc (~4.2 GiB of 10.5 GiB) have headroom and `[memory] app_memory_mb`; no mechanism needed.
+   Conclusion: no heap needs growing today; the mechanism (Fix A) is only for heap 37 / 14 once a feature needs them.
+
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
 (Feature, so no defect.) What limits the game's memory, in order of how hard it is [read in code, findings 1-5]:
@@ -195,7 +256,7 @@ Deviations from the investigator's proposal: (a) no mallinfo through vtable+0x88
 the type-1 peak is the max of size - topsize, an upper bound (a hole below the top counts as used, so it never under-reports);
 (b) no summary at exit (no exit hook; the 60 s summary is the last word, so a scene needs >= 60 s or read the `peak grew` lines);
 (c) the mapped-ceiling counter main+0xc1b6c0 is logged raw (units unconfirmed). Promote or remove when 0066 resolves.
-Original proposal text, for reference: debug key `[memory] heap_probe` (seconds between samples,
+Verified on the real game in leg 2 (Evidence). Original proposal text, for reference: debug key `[memory] heap_probe` (seconds between samples,
 0 = off, in `kDebugKeys`), module `xc1de/src/features/mem_partitions.cpp`, channel `xc1de.mem`. Read-only, no hook, no re-lift:
 on the game thread's frame begin (the callback fx_arena uses), every N s: table = [main+0xc28798]; for each set bit of the
 bitmap at table+0xac000, entry = table + i*0x560: alloc obj [e+0x30], base [e+0x38], size [e+0x40], count [e+0x48], parent
@@ -218,3 +279,4 @@ ranked summary (peak / size) every 60 s and at exit. Grass pool, effect arena an
 - 2026-12-15 14:26: status triaged -> in-progress; branch  -> feature/memory-partitions
 - 2026-12-15 (xc1de-investigator): part 1 survey, static only (game runs held by the coordinator). Heap manager mapped (512-entry table at [main+0xc28798]; type 1 = dlmalloc over a fixed block, type 3 = unenforced budget over SDK malloc); tree with sizes and creation sites in Evidence; SDK malloc ceiling = RT svc_total_memory (10.5 GiB S2), the 4.4 s MapPhysicalMemory warning is malloc measuring it. No scene measured. Next: xc1de-feature writes the `[memory] heap_probe` probe, then one run per scene; part 2 mechanism proposed in Fix (create-site entryhook on 0x9bb3c0 + shared kernel-region reserve).
 - 2026-12-15 (xc1de-feature, leg 1): merged dev; built the heap probe (`[memory] heap_probe`, mem_partitions.cpp/_rules.h, unit test) and wrote the per-scene plan under Evidence. Build ok, check.ps1 ok. No game run (machine time held for 0064). Next leg: the runs of the plan, then part 2.
+- 2026-12-15 (xc1de-feature, leg 2): measured title, Colony 9, Gaur Plain d1/d4, cutscene (battle skipped); decoding correct; table + ranking in Evidence. No part-2 growth is needed yet.
