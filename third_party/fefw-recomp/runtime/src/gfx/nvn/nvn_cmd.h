@@ -43,7 +43,13 @@ enum class Op : uint16_t {
 const char* op_name(Op op);
 
 // ---- payloads (all trivially copyable) ---------------------------------------------------------------------------------------
-struct P_BindProgram { Program* program; uint32_t stages; uint32_t pad; };                  // stages: NVN shader stage bits
+// stages: NVN shader stage bits. stage[] is the program's shaders at record time (a bind copies them on NVN hardware; the game rewrites a Program
+// with nvnProgramSetShaders while frames recorded with it are not replayed yet, issue 0073); serial is Program::serial then.
+struct P_BindProgram { Program* program; uint32_t stages; uint32_t serial; const ShaderInfo* stage[6]; };
+// The shader a replayed bind sets for stage `st`: the recorded one ([nvn] bind_snapshot, default on) or the program's current one (old behaviour).
+const ShaderInfo* bind_program_stage(const P_BindProgram& p, int st);
+// [nvn] trace_program_rewrite (debug): counters of the rewrite race, logged at the first mismatches.
+extern std::atomic<uint32_t> g_prog_rewrite_sets, g_prog_rewrite_binds;
 enum BufferKind : uint32_t { kBufVertex = 0, kBufUniform = 1, kBufStorage = 2, kBufXfb = 3 };
 struct P_BindBuffers { uint32_t kind, stage, first, count; };                                 // blob: NVNbufferRange[count]
 struct P_BindTextures { uint32_t stage, first, count, pad; };                                 // blob: u64 handles[count]

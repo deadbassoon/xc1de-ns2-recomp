@@ -7621,7 +7621,7 @@ void do_write_memory(uint64_t gpu_addr, const void* data, uint32_t size) {
 // ---- the interpreter ----------------------------------------------------------------------------------------------------------
 void apply_bind_program(const P_BindProgram& p) {
     for (int st = 0; st < 6; ++st)
-        if (p.stages & (1u << st)) S.stage[st] = p.program ? p.program->stage[st] : nullptr;
+        if (p.stages & (1u << st)) S.stage[st] = bind_program_stage(p, st);
     if (g_trace && (p.stages & (1u << kCompute))) {
         g_cs_missing = (p.program && !p.program->stage[kCompute]) ? std::string(p.program->missing) : std::string();
         if (!g_cs_missing.empty()) TRACE("bind program: compute block(s) %s not in the shader cache", g_cs_missing.c_str());
@@ -7668,7 +7668,7 @@ bool bind_is_same(const RecordReader& r) {
         case Op::BindProgram: {
             const auto& p = r.payload<P_BindProgram>();
             for (int st = 0; st < 6; ++st)
-                if ((p.stages & (1u << st)) && S.stage[st] != (p.program ? p.program->stage[st] : nullptr)) return false;
+                if ((p.stages & (1u << st)) && S.stage[st] != bind_program_stage(p, st)) return false;
             return true;
         }
         case Op::BindBuffers: {
@@ -7844,7 +7844,7 @@ void run_list(const CmdList& list, int depth) {
                 if (check_same) ++g_rs.binds;
                 for (int st = 0; st < 6; ++st) {
                     if (p.stages & (1u << st)) {
-                        const ShaderInfo* ns = p.program ? p.program->stage[st] : nullptr;
+                        const ShaderInfo* ns = bind_program_stage(p, st);
                         if (S.stage[st] != ns) { same = false; S.stage[st] = ns; }
                     }
                 }

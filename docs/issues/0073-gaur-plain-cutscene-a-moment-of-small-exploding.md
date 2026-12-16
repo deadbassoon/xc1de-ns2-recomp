@@ -94,6 +94,12 @@ a new `Program`, which is safe: the command list holds the old one), and "new to
 cutscene on the recomp; the gaur-plain fixture is after meeting Juju, so ask).
 
 ## Fix
+Done (feature/cutscene-glitch): `P_BindProgram` now carries the program's six `stage[]` pointers and `serial` as of record time
+(`api_cmd_state.cpp` nvnCommandBufferBindProgram); the replay (`apply_bind_program`, `bind_is_same`, the run_list BindProgram) reads
+them through `bind_program_stage` (`api_program.cpp`), as NVN hardware's bind copies state. `[nvn] bind_snapshot` (default 1; 0 =
+old live read, for A/B). SetShaders itself is unchanged (the null-then-fill window no longer matters: no replay reads the live
+`stage[]`). The cause is NOT confirmed by a game run (see Root cause); the change is correct by NVN semantics regardless.
+
 Step 1 (xc1de-feature, probe, debug key `[nvn] trace_program_rewrite` in `kDebugKeys`): in `nvnCommandBufferBindProgram` store
 `prog->serial` in `P_BindProgram.pad`; in `apply_bind_program` and the `same_binds` path (`nvn_replay.cpp:7622`, `:7841`) count
 binds whose `p.pad != p.program->serial` (the program was rewritten after the bind was recorded), and log the first ~20 with
@@ -114,17 +120,30 @@ Original triage suspects: split the suspects with A/B runs on the fixture before
   upscaler (DLSS on a camera cut) as the other suspects; also whether it shows without OBS.
 
 ## Regression check
+Unit test `program_and_pool_objects_are_held` (RT tests/gfx/test_nvn_cmd_state.cpp) extended: records a bind, then rewrites the
+program (stage[0] = null, serial++), and checks the recorded payload and `bind_program_stage` still give the recorded shader. It
+cannot be built against the old payload (no `stage[]` field): before the fix a replay read the live program by construction.
+ctest: 166/166 pass (tools\ci\unit-tests.ps1). Game: run 20261215-234811 (`nvn.trace_program_rewrite=1, nvn.bind_snapshot=0`, user
+ini, fixture script): PASS, 0 rewritten binds replayed, no glitch in the shots (1 in 4 baseline), so the old behaviour did not
+mismatch in that run either; the race is unconfirmed in game. See Root cause.
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
 The RT unit test of step 2 (deterministic), plus `tests/tt/cutscene_glitch_0073.tt` with the step-1 probe on: rewritten-bind
 count 0 after the fix. The shots alone are not a check: the glitch showed in 1 of 4 runs before any fix.
 
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+- `[nvn] trace_program_rewrite` (debug key, kDebugKeys, config/key-docs.tsv): logs the first 20 replayed binds whose program was
+  rewritten since recording and differs in a stage, and the first 20 (then every 1024th) SetShaders calls on programs bound in
+  recorded commands. Kept as a debug key (cheap; static-bool gated).
+- `[nvn] bind_snapshot` (normal key, default 1): the fix's A/B switch (0 = old live read). Remove with the issue's soak if wanted.
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Dev build, `grass_distance 4` etc. as before, load the Gaur Plain save before the trigger, walk forward into the cutscene several
+   times (it is intermittent: 3 or more tries). The cut to Juju and the old man shows no black spikes or black patches.
+2. If it still glitches: set `[debug] enabled 1`, `[nvn] trace_program_rewrite 1`, reproduce, and send the log (a `program rewrite: bind`
+   line means the race was real and something else remains; none means the cause is elsewhere, next suspect `mirror_capture`
+   A/B in Fix step 1).
 
 ## History
 - 2026-12-15 22:56: new
@@ -140,3 +159,4 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
   not a regression signal (not tied to 0060/0064). Next (fresh session): xc1de-feature, Fix step 1 (the
   `[nvn] trace_program_rewrite` probe), then step 2 if confirmed.
 - 2026-12-15 23:41: status in-progress -> in-progress; branch feature/cutscene-glitch -> feature/cutscene-glitch
+- 2026-12-16 (xc1de-feature): probe + snapshot fix + unit test built and checked (check.ps1 ok, 166/166 ctest). Probe run: 0 rewritten binds, glitch did not show; cause unconfirmed, fix is NVN-correct hardening. Status fix-ready for the user's try.
