@@ -97,6 +97,35 @@ Not a visible defect: a design simplification. The 0057 review findings (its His
    [W+8] (fn 0x775c50); fn 0x75b6f0's buffer object at W+0x18 (u64 storage, u32 [W+0x20] kind 6/7, 5 = empty: fn 0x75bc60's free
    then only clears it), the GPU address at [W+0x28]. The u16 count: 0x6a88c8 / 0x6aa620.
 
+8. [read in code, xc1de-investigator 2026-12-15, `work\fps120\main_ns2.bin` / `main_ns2_reloc.bin` with `disasm.py`, `bl.py`
+   (direct B/BL callers), `ptr.py` (8-byte data pointers + ADRP refs), `xref.py`; lift `F:\Games\XB\build\lift\main`; no game runs]
+   **The W bound: N = 1. At most one renderer / ctx / W is ever made in the process, not only alive at once.** The chain, top down
+   (addresses are main offsets; "only caller" = the only direct B/BL in .text and no 8-byte pointer in the image unless named):
+   | level | made by | held at | once because |
+   |---|---|---|---|
+   | root process (0x1b0, vtable sym 0xbcd3e0) | 0x9b6f00 (ctor 0x9b6bb0) | - | 0x9b6f00's only caller 0x9c6a00 in the engine run 0x9c6760 (only caller 0x9b69e0 <- game main 0x71c0 at 0x7314), before its frame loop 0x9c6a0c..0x9c6a2c; no branch returns above 0x9c6a00 |
+   | parent process (0x1a8, vtable 0xbccc38) | 0x9a8d20 (ctor 0x9a8b40) | - | only caller 0x9b6e20 in the root's init handler 0x9b6da0 (vtable slot +0x70), which sets state [+0x4c] = 2 right after (0x9b6e2c) |
+   | framework (0x278, vtable 0xbccad8) | 0x9a8c48 (ctor 0x9a7040) | - | only reached from the parent's init slot 0x9a8c30 (data 0xbccca8), which ends in 0x9af4b0 (state 2) |
+   | app ("title", 0x680, class vtable 0xb81830; base ctor 0x4980) | creator 0x500 | registry 0xbf0010 = {"title", 0x500}, {"title_melia", 0x5d0}, {0} | creators are named only by the registry (data 0xbf0018 / 0xbf0028); 0x9a7de0 copies each into a 0x70 entry (+0x50) in [fw+0x208]; entry+0x50 is called only in the framework's init slot 0x9a76e0 (0x9a793c: entry[0] when bit 3 of [0xc25c50] is set, which 0x59a0 always does via 0x9a7630(reg, 1); 0x9a79d8: the entry named by `-app <name>`), which then tail-calls 0x9af4b0 (state 2). The process dispatcher 0x9af220 calls slot +0x70 only in state 1 (0x9af40c..0x9af418). `-app` comes from nn::os::GetHostArgc/Argv (0x7208..0x7238), which this runtime does not implement (dispatch.cpp ~463: returns 0), so no args, one app. |
+   | component table [app+0x238] (vector) | 0x7bc0 from 0x4c20 | [[app+0x238] + i*8] | 0x4c20's only caller 0x55c0 = app update 0x5480 in state [app+0x200] == 0, which sets 1. States only move forward: 0 -> 1 (0x4c20) -> 2 (owner+0x38 != 0, 0x56a0) -> 3 -> 4 (0x5480), 4 -> 5 -> 6 -> 7 -> 8 -> 9 -> 10 (shutdown, 0x5180). Nothing else writes [app+0x200] (the scan's other +0x200 store, 0x3b54, is a render object from 0x652f70). 0x7bc0: table[i] = factory[i](heap 4, i) for the vector the app fills through vtable +0x90 (0x440 -> 0x46de0, 0x47be0 pushed first) |
+   | H, component 0 (0x1a0, vtable 0xb83af8; ctor 0x38cf0, factory 0x47be0 sets class id u32 0xbf0078 = i; slot 10 0x39820 sets it -1) | 0x47be0 | table[0] | one factory call per table build. H's lifecycle slots, each driven by one loop over the table: +0x18 init 0x39350 (loop 0x7d20, only from 0x4c20 at 0x4f78), +0x38 0x39470 (0x7e20 from 0x4fa0), +0x40 0x39640 (0x7ea0, state 2), +0x48 0x397b0 and +0x30 release 0x39410 (0x7f20 / 0x7da0, state 7), +0x50 then delete +0x10 (0x7c80, state 9). Getter of H's owner: 0x4b20 (class check vs 0xbfc3d0, returns [H+8]) |
+   | owner O (0xe50, vtable sym 0xbcc108; ctor 0x99b120, factory 0x99ce50; refcount u32 [O+0x10]; ctor stores `this` in the global 0xbfb4a0, dtor clears it) | 0x99ce50 at 0x393b8 in H init 0x39350 | [H+8] | H init runs once (above). O+0x38 = 0 at construction (0x99b168) |
+   | renderer handle (0x18, vtable 0xbb9458, deleting dtor 0x653b80 -> 0x653b20) | job 0x653d50 (fn ptr only at data 0xbe3500, loaded only by 0x653d10 at 0x653d28; 0x653d10's only caller 0x393f4 in H init) | [O+0x38] (0x653da0) | the job returns at once if [O+0x38] != 0 |
+   | renderer (0x3b40, vtable 0xbb9f58; ctor 0x675c50, dtor 0x6768e0, deleting 0x676e70) | 0x653ab0 (only caller 0x653d9c) | [handle+0x10] (0x653b08) | 0x675c50's only caller 0x653b04 |
+   | render ctx (0x3b8; ctor 0x67c320, teardown 0x67c570) | 0x675c50 at 0x676648 (straight line, no loop) | [renderer+0x88] (0x676658) | 0x67c320's only caller 0x676648 |
+   | S (0x18; maker 0x6dd980, free 0x6dda00) | 0x67c320 at 0x67c3c0 | [ctx+8] (0x67c3c8) | 0x6dd980's only caller 0x67c3c0 |
+   | W (0x30; ctor 0x775b70, storage init 0x775bb0 with size u32 [0xbf60d8]) | 0x6dd980 at 0x6dd9c4 / 0x6dd9dc | [S+0x10] (0x6dd9c8) | one per S; the other 0x775bb0 / 0x775b70 callers (0x728f40, 0x7344a0, 0x741840 x2, 0x7a7f80) init their own fresh objects with other sizes |
+   Teardown (only at app shutdown): app state 7 -> 0x7da0 -> H slot +0x30 0x39410: --[O+0x10], at 1 O's secondary-base deleting
+   dtor ([O+8] vtable +8, 0x99b710) -> dtor 0x99b500 -> 0x99b560 queues job 0x99bac0 (fn ptr data 0xbe6760) -> deletes [O+0x38]
+   through its vtable +8 and **clears [O+0x38]** (0x99bae8) -> handle dtor 0x653b20 deletes [handle+0x10] (renderer vtable +8,
+   0x676e70) -> 0x6768e0 -> 0x67c570 (at 0x67693c, ctx = [renderer+0x88]) -> 0x6dda00 (at 0x67c634, S = [ctx+8]) frees W. Nothing
+   re-makes the renderer afterwards: O is gone, H init does not run again, the app goes on to states 8-10.
+   Unproven, small: (a) that the queued job 0x653d50 runs once per queueing (0x9b31a0 not read; a second run is a no-op through
+   the guard anyway); (b) that no code reaches H's +0x18 slot except the 0x7d20 loop (a scan of `ldr x8,[x8,#0x18]; blr x8` within
+   40 instructions of a `[#0x238]` load found only allocator frees in 0x4e8ac0, 0x4e9340, 0x637408, 0x641068); (c) the `-app` path
+   (two apps, so two W) needs host args, which neither the console's retail boot nor this runtime gives. Consistent with
+   [measured] run 20261215-182128: one distinct W over a title return and 3 area changes.
+
 ## Root cause
 0057's design could see X only at the effect renderer's frame begin (the draw thunk main+0x653c10, the one hook it had), so X's
 construction, rebuild and teardown were guessed from its free list and arena layout, and the dense cap was decided at the area's
@@ -538,3 +567,12 @@ Debug mode on, `[xc1de] grass_distance = 4`, `grass_dense_max = 2.5`, `[memory] 
   and I cannot prove that is 1 from the lift. Runtime evidence only: W high-water 1 over 3 area changes (run 20261215-182128). The
   arena comment's "at most 2" is about X (drawing + retiring), not W. `kHeapExtra` stays kPool x 18 MiB + 4 MiB. Stopped here for the
   main session and the user to decide (a vtable scan of the NSO data for the owner's class would settle the owner count).
+- 2026-12-15 (xc1de-investigator, W bound, no game runs, lift + main_ns2.bin only): **proven N = 1** (Evidence 8): W <- S <- ctx <-
+  renderer <- handle at [O+0x38] <- job 0x653d50 <- 0x653d10 <- H::init 0x39350 (component 0 of the app's table, built once in app
+  state 0 by 0x4c20) <- app "title" (one, created by the framework's init 0x9a76e0 through the registry 0xbf0010; `-app` needs host
+  args the runtime does not give) <- framework <- parent <- root, each made once in its parent's process-init slot (state 1 -> 2).
+  [O+0x38] is cleared only by the owner's teardown job 0x99bac0 at app shutdown, and nothing re-makes the renderer. So one W per
+  process lifetime, also across title returns (matches run 20261215-182128). Proposed for the main session: `kHeapExtra` =
+  1 x 18 MiB + margin, with Evidence 8's addresses in its comment; keep the W-count I/W lines as the tripwire for the unproven bits
+  (a)-(c). Regression check: one pool_grass.tt run with the new size: "W high-water 1", no W line past the budget, `grass_pool_check.py`
+  PASS, the GPU heap line 114 MiB + the new extra.
