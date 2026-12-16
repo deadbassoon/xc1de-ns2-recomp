@@ -1,8 +1,8 @@
 ---
-id: NEW
+id: 0071
 title: Heap growth: raise a game heap's size behind [memory] settings when a feature needs it (renderer block, G0 child)
 type: feature
-status: new
+status: triaged
 severity: S4
 area: runtime
 found_in: dev@19a74e9
@@ -57,3 +57,4 @@ None yet (uses `[memory] heap_probe`, promoted in 0066).
 
 ## History
 - 2026-12-15: split from 0066 part 2 (xc1de-feature), not numbered yet (the main session numbers it on merge).
+- 2026-12-15 21:13: status new -> triaged
