@@ -2,11 +2,11 @@
 id: 0075
 title: Native pose blend: a host SIMD version of main+0x19e20 (0047 item 9, 4-core track)
 type: feature
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@75edcb6
-branch:
+branch: feature/pose-blend
 plan:
 reports: []
 soak:
@@ -70,3 +70,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-15 23:46: new
 - 2026-12-15 23:46: status new -> triaged
+- 2026-12-15 23:46: status triaged -> in-progress; branch  -> feature/pose-blend
