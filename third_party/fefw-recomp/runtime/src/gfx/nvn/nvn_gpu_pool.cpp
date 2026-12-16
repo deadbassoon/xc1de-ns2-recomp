@@ -700,6 +700,12 @@ bool cpu_snapshot_on() {
     static const bool on = config_get_bool("nvn", "mirror_cpu_snapshot", true);
     return on;
 }
+// [nvn] snap_paths (debug key, issue 0073 bisection): which snapshot paths run; 1 vertex / index reads, 2 uniform reads (resolve_read),
+// 4 mirror_fill, 8 the wanted-page copies of mirror_begin_submit. Default 15 (all).
+int snap_paths() {
+    static const int v = static_cast<int>(config_get_int("nvn", "snap_paths", 15));
+    return v;
+}
 Frame* g_cur_frame = nullptr;           // the submission being recorded (mirror_begin_submit)
 uint64_t g_snap_used = 0;               // its CPU-snapshot bytes so far
 // Zero-allocation generation-stamped flat hash table for per-submission CPU snapshots (replaces std::unordered_map heap churn)
@@ -2070,7 +2076,7 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
     bit_set_range(m->want, first, last);
     m->any_want = true;
     ++g_sub_host_binds;
-    if (cpu_snapshot_on() && g_cur_frame && size <= kSnapMax) {   // the CPU's bytes now, not when the GPU gets to the draw
+    if (cpu_snapshot_on() && g_cur_frame && size <= kSnapMax && (snap_paths() & (use == kReadUniform ? 2 : 1))) {   // the CPU's bytes now, not when the GPU gets to the draw
         // Issue 0073: never a snapshot (made now or cached earlier in this submission) over pages a GPU write not yet complete wrote:
         // the host bytes do not hold that write; the pool is read in GPU order (nvn_snap_rules.h).
         // Pages newer in the copy (a compute result held there, gpu_new) are not in the host bytes either.
@@ -2238,7 +2244,7 @@ bool mirror_fill(VkCommandBuffer cb, uint64_t gpu_address, uint64_t size, uint64
             }
             const uint64_t len = (q - p) * kPageBytes;
             UploadAlloc su;
-            if (cpu_snapshot_on() && g_cur_frame && gpu_wr_done(m, p, q - 1) && g_snap_used + len <= kSnapBudget) su = g_cur_frame->upload(len, 256);
+            if (cpu_snapshot_on() && (snap_paths() & 4) && g_cur_frame && gpu_wr_done(m, p, q - 1) && g_snap_used + len <= kSnapBudget) su = g_cur_frame->upload(len, 256);
             if (su) {   // [nvn] mirror_cpu_snapshot: the CPU's bytes now (armed above, so a later write invalidates the page)
                 std::memcpy(su.ptr, m.pg->base + p * kPageBytes, static_cast<size_t>(len));
                 g_snap_used += len;
@@ -2414,7 +2420,7 @@ void mirror_begin_submit(Frame& f, bool on) {
             }
             const uint64_t len = (q - p) * kPageBytes;
             UploadAlloc su;
-            if (armed && cpu_snapshot_on() && gpu_wr_done(m, p, q - 1) && g_snap_used + len <= kSnapBudget) su = f.upload(len, 256);
+            if (armed && cpu_snapshot_on() && (snap_paths() & 8) && gpu_wr_done(m, p, q - 1) && g_snap_used + len <= kSnapBudget) su = f.upload(len, 256);
             if (armed && su) {   // armed first, then read: a CPU write after the arm faults and invalidates the page again
                 std::memcpy(su.ptr, m.pg->base + p * kPageBytes, static_cast<size_t>(len));
                 g_snap_used += len;
