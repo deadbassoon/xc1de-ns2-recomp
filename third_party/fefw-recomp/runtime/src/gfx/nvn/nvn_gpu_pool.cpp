@@ -780,10 +780,11 @@ bool vb_clobber_trace_on() {
     return on;
 }
 bool snap_track_on() { return cpu_snapshot_on() && !mirror_capture_on(); }   // snapshots exist only without the capture (resolve_read)
-constexpr int kClobKinds = 6;
+constexpr int kClobKinds = 7;
 const char* const kClobName[kClobKinds] = {"snapshot over in-flight GPU write refused", "GPU write over a served snapshot (bindings resolved again)",
                                             "capture over GPU-only bytes (vertex buffer)", "capture over GPU-only bytes (other)",
-                                            "first-use copy over GPU-only bytes", "uniform bytes served from a snapshot changed before the recording ended"};
+                                            "first-use copy over GPU-only bytes", "uniform bytes served from a snapshot changed before the recording ended",
+                                            "uniform bytes served from a snapshot changed before the GPU completed the submission"};
 std::atomic<int64_t> g_clob_n[kClobKinds];
 std::atomic<int64_t> g_clob_bytes[kClobKinds];
 std::mutex g_clob_hash_mu;
@@ -827,6 +828,23 @@ void clob_ubo_end() {
         }
     }
     (void)reads;
+    {   // kind 6: keep a hash of each read's bytes until its submission completes
+        struct Late { uint64_t ser; const uint8_t* host; uint64_t size, gpu, h; };
+        static std::deque<Late> late;
+        auto hash = [](const uint8_t* p, uint64_t n) { uint64_t h = 1469598103934665603ull; for (uint64_t i = 0; i < n; ++i) { h ^= p[i]; h *= 1099511628211ull; } return h; };
+        const uint64_t done = completed_serial();
+        while (!late.empty() && late.front().ser <= done) {
+            const Late& l = late.front();
+            if (hash(l.host, l.size) != l.h && clob_note(6, l.size))
+                NXLOG_I(kTag, "trace_vb_clobber [6] %s: ubo 0x%llx %llu B of serial %llu (done %llu, recording %llu), present %u (#%lld)", kClobName[6],
+                        static_cast<unsigned long long>(l.gpu), static_cast<unsigned long long>(l.size), static_cast<unsigned long long>(l.ser),
+                        static_cast<unsigned long long>(done), static_cast<unsigned long long>(current_serial()), presents_now(), (long long)g_clob_n[6].load(std::memory_order_relaxed));
+            late.pop_front();
+        }
+        if (late.size() < 200000)
+            for (const ClobUboRead& r : g_clob_ubo)
+                if (r.size <= 4096) late.push_back({current_serial(), r.host, r.size, r.gpu, hash(r.host, r.size)});
+    }
     g_clob_ubo.clear();
     g_clob_ubo_blk.clear();
 }
@@ -836,10 +854,11 @@ void clob_log() {   // every 10 s while the key is on
     const auto now = std::chrono::steady_clock::now();
     if (now - last < std::chrono::seconds(10)) return;
     last = now;
-    NXLOG_I(kTag, "trace_vb_clobber, total: [0] %lld (%lld KiB) [1] %lld (%lld KiB) [2] %lld (%lld KiB) [3] %lld (%lld KiB) [4] %lld (%lld KiB) [5] %lld (%lld B)",
+    NXLOG_I(kTag, "trace_vb_clobber, total: [0] %lld (%lld KiB) [1] %lld (%lld KiB) [2] %lld (%lld KiB) [3] %lld (%lld KiB) [4] %lld (%lld KiB) [5] %lld (%lld B) [6] %lld (%lld KiB)",
             (long long)g_clob_n[0].load(), (long long)(g_clob_bytes[0].load() >> 10), (long long)g_clob_n[1].load(), (long long)(g_clob_bytes[1].load() >> 10),
             (long long)g_clob_n[2].load(), (long long)(g_clob_bytes[2].load() >> 10), (long long)g_clob_n[3].load(), (long long)(g_clob_bytes[3].load() >> 10),
-            (long long)g_clob_n[4].load(), (long long)(g_clob_bytes[4].load() >> 10), (long long)g_clob_n[5].load(), (long long)g_clob_bytes[5].load());
+            (long long)g_clob_n[4].load(), (long long)(g_clob_bytes[4].load() >> 10), (long long)g_clob_n[5].load(), (long long)g_clob_bytes[5].load(),
+            (long long)g_clob_n[6].load(), (long long)(g_clob_bytes[6].load() >> 10));
 }
 // Kind 0: a read of m (at poff, size bytes, use) over pages with a GPU write in flight, which a snapshot of this submission covers.
 void clob_snap_hit(const Mirror& m, uint64_t poff, uint64_t size, int use, const char* where) {
