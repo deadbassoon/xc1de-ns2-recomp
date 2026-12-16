@@ -62,15 +62,57 @@ pacing. Perf: A B A B CPU-side (OBS may be attached), inline vs thread, front ms
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+Not a defect: step A3 of the MT replay plan.
 
 ## Fix
+**Leg 1: the hot direct sites record through `Rec`** (commit 309fd5b). Every site of the pointer list now records through `Frame::rec`
+instead of `Frame::cmd()` (no sync in thread mode; inline makes the same calls as before):
+- `nvn_replay.cpp`: `flush_pending_reports` (barriers, report copies, `copy_query_pool_results`, update), `do_write_memory` (barriers,
+  update), the masked colour / depth-stencil clears (`MaskClear::record*(Rec&)`, `nvn_mask_clear.cpp` through an emitter so the unit test's
+  `VkCommandBuffer` overloads stay), `flush_rt_cpu_readback` (image->buffer copies, the 1.0 host barrier), `try_bypass_upscaled_output_compute`
+  (copy / blit, barrier). `nvn_gpu_texture.cpp` `copy_regions_to_image`. `nvn_gpu_pool.cpp` `mirror_capture_update` and
+  `mirror_capture_end` take `Rec&` (the write-back copies at each submission end).
+- `nvn_rec.{h,cpp}`: new records `copy_query_pool_results`, `write_timestamp`, `set_viewport` / `set_scissor` (1.0 forms), `copy_buffer_to_image`,
+  `copy_image_to_buffer`, `copy_image`, `blit_image`, `pipeline_barrier` (1.0; a pNext chain falls back to sync + direct); unit tests for each
+  (`test_nvn_rec.cpp`, poisoned sources, front hash == played hash).
+Left direct (synced): NGX / DLSS evaluate (`api_dlss_replay.cpp:445`, `:747`: the SDK records into the buffer itself), and cold paths
+(snapshots, traces, untile, first uploads into the prologue).
+
 
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+Runs under `F:\Games\XB\work\sandbox\rec-a3\runs\<stamp>`, all `-DebugMode`; reference ini unless `-UserIni`; `settings` off default besides
+the reference ini's and agent-run's own (`xc1de.fps=120`, `debug.enabled=1`, ...) are the `-Set` keys listed per run.
+
+**Leg 1** (DLLs: base = c73fbab = dev 0740435 + issue commits, `work\base-rt`; leg 1 = 309fd5b, `work\l1-rt`):
+1. Unit tests (`tools\ci\unit-tests.ps1`): `gfx_nvn_rec` 11/11 with the 9 new record checks (before: they do not build without the records);
+   `gfx_nvn_mask_clear` 3/3 (the emitter refactor); suite 169/170 with the game running beside it (`gfx_pacing` 120 fps timing), 170/170 alone.
+2. Syncs per frame, thread mode (`nvn.replay_backend=thread, nvn.replay_stats=600, nvn.rec_hash=600`):
+   | script | base | leg 1 |
+   |---|---|---|
+   | cutscene_glitch_0073 (`-Save cutscene-glitch -UserIni`) | `075600`: 20.0-24.4 (6927 9-13, 7306 2, 1293 2, 7601 2, 6756 1, DLSS 2, texture 0.2-1.2) | `075914`: **5.0** (DLSS 445 + 747, `mirror_capture_end` 1; the rest are end-of-submission syncs) |
+   | perf_rotate (`-Save film-0027`) | 25.4-25.6 (perf runs below) | `080416`: **5.0** (DLSS 2) |
+   rec_hash in both leg-1 runs: **0 mismatches, 0 unsynced** (14178 and 18511 submissions); `mpfmap/ma0301` resp. 2x `mpfmap/ma0101` loaded,
+   shot `end` = commercial district in combat, intact. (`mirror_capture_end` was converted after `075914`: its 1.0 is gone in `080416`.)
+3. Performance, perf_rotate, A B A B (`-Save film-0027`, `nvn.replay_stats=600` + `nvn.replay_backend=thread`; no compiler running at each
+   start; OBS may be attached: CPU-side numbers only; place checked: 2 `mpfmap/ma0101` loads, PERF_END reached). us/draw = front replay
+   ms / draws over the rstats windows inside PERF_MEASURE..PERF_END:
+   | run | DLL | us/draw | front ms/frame | back end busy | syncs/frame |
+   |---|---|---|---|---|---|
+   | `080716` | base thread | 1.652 | 3.03 | 1.23 | 25.6 |
+   | `081042` | leg 1 thread | 1.624 | 3.00 | 1.29 | 5.0 |
+   | `081407` | base thread | 1.704 | 3.13 | 1.25 | 25.4 |
+   | `081732` | leg 1 thread | 1.620 | 2.76 (1702 draws) | 1.23 | 5.0 |
+   | `082055` | leg 1 inline (reference) | 2.270 | 4.18 | - | - |
+   **Leg 1: -0.056 us/draw (1.678 -> 1.622, -3.3 %)** against A2+0082 in thread mode; thread vs inline on this DLL -0.65 us/draw (-28 %),
+   front ~-1.2 ms/frame. Hitch mean fps 106.5/107.7 (base) vs 107.6/110.7 (leg 1), display-bound; the inline run's 1 % low (44.1) is far
+   above the thread runs' (24.5-27.6): one run, not interleaved: leg 2's series repeats inline beside thread before anything is read into it.
+
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+- None in leg 1 (the existing `backend thread` rstats lines measured it).
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
@@ -80,3 +122,5 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-16 07:51: new
 - 2026-12-16 08:00: triaged (main session): next: fix (xc1de-feature, Opus: design of the submit move)
 - 2026-12-16 07:52: status triaged -> in-progress; branch  -> feature/rec-a3
+- 2026-12-16 08:30 (xc1de-feature): leg 1 done (309fd5b): syncs/frame 20-26 -> 5.0 in Colony 9 and the 0073 cutscene, rec_hash 0/0,
+  -0.056 us/draw against base thread. Leg 2 (submit on nvn-vk) next.
