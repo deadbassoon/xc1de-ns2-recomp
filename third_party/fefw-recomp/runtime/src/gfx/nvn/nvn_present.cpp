@@ -169,7 +169,7 @@ void present_on_render_thread(Window* w, int index, bool again) {
     { NXFT("present.acquire"); nxrt::HitchTimer ht(nxrt::kHpRenderAcquire); if (!rend->begin_frame(&fi)) return; }
     ft::frame();
     Frame f;
-    f.cb = fi.cmd;
+    f.rec.reset(fi.cmd);
     f.serial = current_serial();
     const extras::HdrState hs = extras::hdr_state();
     VkImageView src = VK_NULL_HANDLE;

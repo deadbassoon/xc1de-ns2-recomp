@@ -8,6 +8,7 @@
 //   nvn_present.cpp      window texture -> swapchain
 // Everything declared here must be called on the render thread (gpu::on_render_thread()) unless it says otherwise.
 #pragma once
+#include "nvn_rec.h"
 #include <memory>
 #include <atomic>
 #include <cstdint>
@@ -74,7 +75,13 @@ struct UploadAlloc {
 };
 
 struct Frame {
-    VkCommandBuffer cb = VK_NULL_HANDLE;
+    // The submission's command buffer. The replay's draw path records through `rec` (issue 0078, [nvn] replay_backend); every other
+    // site records directly into cmd(), which first plays what rec holds (a no-op inline), so the order stays the order of the calls.
+    Rec rec;
+    VkCommandBuffer cmd() {
+        rec.sync();
+        return rec.handle();
+    }
     uint64_t serial = 0;          // the timeline value this submission signals when the GPU has run it
     void* slot = nullptr;         // nvn_gpu.cpp: the submission slot (command pool, descriptor pools, upload memory)
     // Host-visible memory valid until the submission has completed: small per-draw data (support buffer, driver constants,

@@ -125,12 +125,12 @@ void hudless_capture(Frame& f, Texture* t) {
         return;
     }
     tex_transition(t, f, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    c.to(f.cb, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    c.to(f.cmd(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkImageCopy r = {};
     r.srcSubresource = r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     r.extent = e;
-    vkCmdCopyImage(f.cb, tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, c.img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
-    memory_barrier(f.cb);
+    vkCmdCopyImage(f.cmd(), tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, c.img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+    memory_barrier(f.cmd());
     s.captured = t;
     ++s.captures;
 }
@@ -143,7 +143,7 @@ VkImageView hudless_view(Texture* presented, Frame& f, bool again) {
     State& s = st();
     if (!again) s.shown = (presented && s.captured == presented) ? &s.copy[s.cur] : nullptr;
     if (!s.shown || !s.shown->img.image) return VK_NULL_HANDLE;
-    s.shown->to(f.cb, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    s.shown->to(f.cmd(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     return s.shown->img.view;
 }
 

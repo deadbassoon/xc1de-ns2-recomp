@@ -343,7 +343,7 @@ bool ensure(NetGpu& n, Img& i, VkExtent2D e, VkFormat fmt, const char* name) {
 
 void to_general(Frame& f, Img& i) {
     if (i.init) return;
-    gpu::image_barrier(f.cb, i.img.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1);
+    gpu::image_barrier(f.cmd(), i.img.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1);
     i.init = true;
 }
 
@@ -442,8 +442,8 @@ void blit_out(Frame& f, const gfx::Image& src, Texture* out, const Region& o) {
     const int32_t x0 = std::min(static_cast<int32_t>(std::lround(o.x * o.sc)), o.img_w - 1), y0 = std::min(static_cast<int32_t>(std::lround(o.y * o.sc)), o.img_h - 1);
     b.dstOffsets[0] = {x0, y0, 0};
     b.dstOffsets[1] = {std::min(x0 + static_cast<int32_t>(src.extent.width), o.img_w), std::min(y0 + static_cast<int32_t>(src.extent.height), o.img_h), 1};
-    vkCmdBlitImage(f.cb, src.image, VK_IMAGE_LAYOUT_GENERAL, gpu::tex_image(out), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_NEAREST);
-    gpu::memory_barrier(f.cb);
+    vkCmdBlitImage(f.cmd(), src.image, VK_IMAGE_LAYOUT_GENERAL, gpu::tex_image(out), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_NEAREST);
+    gpu::memory_barrier(f.cmd());
 }
 
 float half_to_float(uint16_t h) {
@@ -646,22 +646,22 @@ void maybe_dump(Frame& f, NetGpu& n, const DlssEval& e, const Region& c, const R
     b.srcOffsets[1] = {x0 + static_cast<int32_t>(in.width), y0 + static_cast<int32_t>(in.height), 1};
     b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     b.dstOffsets[1] = {static_cast<int32_t>(in.width), static_cast<int32_t>(in.height), 1};
-    vkCmdBlitImage(f.cb, gpu::tex_image(color), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, n.dump.img.image, VK_IMAGE_LAYOUT_GENERAL, 1, &b, VK_FILTER_NEAREST);
+    vkCmdBlitImage(f.cmd(), gpu::tex_image(color), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, n.dump.img.image, VK_IMAGE_LAYOUT_GENERAL, 1, &b, VK_FILTER_NEAREST);
     if (mv_ok) {
         gpu::tex_transition(motion, f, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         VkBufferImageCopy r = {};
         r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, rm.level, rm.layer, 1};
         r.imageOffset = {static_cast<int32_t>(std::lround(rm.x * rm.sc)), static_cast<int32_t>(std::lround(rm.y * rm.sc)), 0};
         r.imageExtent = {mv.width, mv.height, 1};
-        vkCmdCopyImageToBuffer(f.cb, gpu::tex_image(motion), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, bm.buffer, 1, &r);
+        vkCmdCopyImageToBuffer(f.cmd(), gpu::tex_image(motion), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, bm.buffer, 1, &r);
     }
-    gpu::memory_barrier(f.cb);
+    gpu::memory_barrier(f.cmd());
     VkBufferImageCopy r = {};
     r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     r.imageExtent = {in.width, in.height, 1};
-    vkCmdCopyImageToBuffer(f.cb, n.dump.img.image, VK_IMAGE_LAYOUT_GENERAL, bi.buffer, 1, &r);
+    vkCmdCopyImageToBuffer(f.cmd(), n.dump.img.image, VK_IMAGE_LAYOUT_GENERAL, bi.buffer, 1, &r);
     r.imageExtent = {result.extent.width, result.extent.height, 1};
-    vkCmdCopyImageToBuffer(f.cb, result.image, VK_IMAGE_LAYOUT_GENERAL, bo.buffer, 1, &r);
+    vkCmdCopyImageToBuffer(f.cmd(), result.image, VK_IMAGE_LAYOUT_GENERAL, bo.buffer, 1, &r);
     // The game's output texture, read back through the same region blit_out wrote: black here with a good result image means
     // the blit (or the layout it assumes) is wrong, not the upscaler.
     bool final_ok = false;
@@ -677,17 +677,17 @@ void maybe_dump(Frame& f, NetGpu& n, const DlssEval& e, const Region& c, const R
         fb.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         fb.dstOffsets[1] = {static_cast<int32_t>(result.extent.width), static_cast<int32_t>(result.extent.height), 1};
         if (fb.srcOffsets[1].x > fb.srcOffsets[0].x && fb.srcOffsets[1].y > fb.srcOffsets[0].y) {
-            vkCmdBlitImage(f.cb, gpu::tex_image(final_tex), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, n.dump.img.image,
+            vkCmdBlitImage(f.cmd(), gpu::tex_image(final_tex), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, n.dump.img.image,
                            VK_IMAGE_LAYOUT_GENERAL, 1, &fb, VK_FILTER_NEAREST);
-            gpu::memory_barrier(f.cb);
+            gpu::memory_barrier(f.cmd());
             VkBufferImageCopy fr = {};
             fr.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
             fr.imageExtent = {result.extent.width, result.extent.height, 1};
-            vkCmdCopyImageToBuffer(f.cb, n.dump.img.image, VK_IMAGE_LAYOUT_GENERAL, bf.buffer, 1, &fr);
+            vkCmdCopyImageToBuffer(f.cmd(), n.dump.img.image, VK_IMAGE_LAYOUT_GENERAL, bf.buffer, 1, &fr);
             final_ok = true;
         }
     }
-    gpu::memory_barrier(f.cb);
+    gpu::memory_barrier(f.cmd());
     char base[64], info[256];
     std::snprintf(base, sizeof base, "dlss_%u_%llu", e.net->id, static_cast<unsigned long long>(n.evals));
     std::snprintf(info, sizeof info, "in %u %u\njitter %.9g %.9g\nmv_scale %.9g %.9g\nmv %u %u\nmv_low_res %d\nreset %d\n", in.width, in.height,
@@ -744,14 +744,14 @@ bool run_sdk(Frame& f, Upscaler u, NetGpu& n, const DlssEval& e, const extras::T
         return false;
     VkDescriptorSet set = f.alloc_set(t->prep_set_layout());
     if (!set) return false;
-    gpu::memory_barrier(f.cb);
+    gpu::memory_barrier(f.cmd());
     for (Img& i : n.sdk) to_general(f, i);
     extras::TaauPrepFrame p = prep;
     p.out_color = n.sdk[0].img.view;
     p.out_depth = n.sdk[1].img.view;
     p.out_motion = n.sdk[2].img.view;
-    t->record_prep(f.cb, set, p);
-    gpu::memory_barrier(f.cb);
+    t->record_prep(f.cmd(), set, p);
+    gpu::memory_barrier(f.cmd());
     auto as_input = [](const Img& i) {
         extras::TemporalImage o;
         o.image = i.img.image;
@@ -778,15 +778,15 @@ bool run_sdk(Frame& f, Upscaler u, NetGpu& n, const DlssEval& e, const extras::T
     tf.sharpness = settings().sharpness;
     static const float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     for (float* m : {tf.view_to_clip, tf.clip_to_view, tf.clip_to_prev_clip, tf.prev_clip_to_clip}) std::memcpy(m, kIdentity, sizeof kIdentity);
-    if (!be->evaluate(f.cb, tf)) return false;
-    gpu::memory_barrier(f.cb);
+    if (!be->evaluate(f.cmd(), tf)) return false;
+    gpu::memory_barrier(f.cmd());
     // SDK upscalers (notably FSR 4.1.2, issue #96) may leave output.a = 0.0. XC1DE's DLSS output
     // texture is RGBA8 and screens like Blade Resonance composite it onto a black swapchain with
     // SRC_ALPHA, turning the 3D scene completely black while UI renders on top. Force alpha = 1.0
     // before blit_out().
     if (VkDescriptorSet aset = f.alloc_set(t->alpha_set_layout())) {
-        t->record_opaque_alpha(f.cb, aset, n.sdk[3].img.view, out);
-        gpu::memory_barrier(f.cb);
+        t->record_opaque_alpha(f.cmd(), aset, n.sdk[3].img.view, out);
+        gpu::memory_barrier(f.cmd());
     }
     return true;
 }
@@ -802,15 +802,15 @@ void feed_framegen(Frame& f, NetGpu& n, const extras::TaauPrepFrame& prep, VkExt
             return;
         VkDescriptorSet set = f.alloc_set(t->prep_set_layout());
         if (!set) return;
-        gpu::memory_barrier(f.cb);
+        gpu::memory_barrier(f.cmd());
         for (int i = 0; i < 3; ++i) to_general(f, n.sdk[i]);
         extras::TaauPrepFrame p = prep;
         p.out_color = n.sdk[0].img.view;
         p.out_depth = n.sdk[1].img.view;
         p.out_motion = n.sdk[2].img.view;
-        t->record_prep(f.cb, set, p);
+        t->record_prep(f.cmd(), set, p);
     }
-    gpu::memory_barrier(f.cb);
+    gpu::memory_barrier(f.cmd());
     extras::FramegenInputs fi;
     fi.depth = n.sdk[1].img.image;
     fi.motion = n.sdk[2].img.image;
@@ -820,7 +820,7 @@ void feed_framegen(Frame& f, NetGpu& n, const extras::TaauPrepFrame& prep, VkExt
     fi.reset = reset;
     fi.depth_inverted = depth_inverted;
     fi.flip_y = gpu::window_origin_mode() == NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT;
-    extras::framegen_inputs(&device(), f.cb, fi);
+    extras::framegen_inputs(&device(), f.cmd(), fi);
     gpu::fg_note_eval();
 }
 
@@ -1007,7 +1007,7 @@ void dlss_replay(gpu::Frame& f, Obj* o) {
     }
     VkDescriptorSet set = f.alloc_set(t->set_layout());
     if (!set) return;
-    gpu::memory_barrier(f.cb);
+    gpu::memory_barrier(f.cmd());
     to_general(f, h.img[0]);
     to_general(f, h.img[1]);
     Img& dst = h.img[h.cur];
@@ -1017,8 +1017,8 @@ void dlss_replay(gpu::Frame& f, Obj* o) {
     tf.out = out_img;
     tf.reset = reset;
     tf.spatial = u == Upscaler::Bilinear;
-    t->record(f.cb, set, tf);
-    gpu::memory_barrier(f.cb);
+    t->record(f.cmd(), set, tf);
+    gpu::memory_barrier(f.cmd());
     blit_out(f, dst.img, out, ro);
     h.cur ^= 1u;
     h.valid = !tf.spatial;

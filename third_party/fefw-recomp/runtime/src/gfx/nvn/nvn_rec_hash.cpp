@@ -179,6 +179,11 @@ void ser_bytes(Rec& r, const void* p, size_t n) {
 namespace {
 struct Tgt { VkCommandBuffer cb = VK_NULL_HANDLE; uint64_t serial = 0; Rec rec; };
 thread_local Tgt t_main, t_pro;
+thread_local Rec t_front, t_played;     // [nvn] replay_backend = loopback: records hashed at Rec's API / as Rec played them
+thread_local bool t_pending = false, t_playing = false;
+const VkCommandBuffer kFrontCb = reinterpret_cast<VkCommandBuffer>(static_cast<uintptr_t>(0x5EC0F0F0F0F0F0F1ull));
+std::vector<const void*> g_shims;       // the installed shim addresses (sorted): Rec hashes at its API only through these
+uint64_t g_loop_subs = 0, g_loop_bad = 0, g_unsynced = 0, g_loop_bad_win = 0, g_unsynced_win = 0, g_loop_subs_win = 0;
 thread_local const VkDescriptorBufferInfo* t_tmpl = nullptr;
 thread_local uint32_t t_tmpl_n = 0;
 bool g_on = false;
@@ -188,10 +193,20 @@ struct Entry { const char* name; void (*inst)(); };
 std::vector<Entry>& reg() { static std::vector<Entry> v; return v; }
 uint32_t add(const char* name, void (*inst)()) { reg().push_back({name, inst}); return static_cast<uint32_t>(reg().size() - 1); }
 
-inline Rec* target(VkCommandBuffer cb) {
-    if (cb == t_main.cb && cb) return &t_main.rec;
-    if (cb == t_pro.cb && cb) return &t_pro.rec;
-    return nullptr;
+const char* fn_name(uint32_t id);
+void note_unsynced(uint32_t id);
+// The accumulators a call is hashed into (at most two: the submission's and, while Rec plays, the played one).
+inline int targets(VkCommandBuffer cb, uint32_t id, Rec** ts) {
+    if (!cb) return 0;
+    if (cb == kFrontCb) { ts[0] = &t_front; return 1; }
+    if (cb == t_main.cb) {
+        ts[0] = &t_main.rec;
+        if (t_playing) { ts[1] = &t_played; return 2; }
+        if (t_pending) note_unsynced(id);
+        return 1;
+    }
+    if (cb == t_pro.cb) { ts[0] = &t_pro.rec; return 1; }
+    return 0;
 }
 
 // The 10 s summary and the log trigger (render thread only).
@@ -208,10 +223,16 @@ struct Stats {
     PFN_##NAME real_##NAME;                                                                       \
     uint32_t id_##NAME;                                                                           \
     void VKAPI_CALL shim_##NAME SIG {                                                             \
-        if (Rec* r_ = target(cb)) { r_->begin(id_##NAME); BODY }                                  \
+        Rec* ts_[2];                                                                              \
+        const int nt_ = targets(cb, id_##NAME, ts_);                                              \
+        for (int k_ = 0; k_ < nt_; ++k_) { Rec* r_ = ts_[k_]; r_->begin(id_##NAME); BODY }       \
+        if (cb == kFrontCb) return;                                                               \
         real_##NAME CALL;                                                                         \
     }                                                                                             \
-    void inst_##NAME() { real_##NAME = NAME; if (real_##NAME) NAME = shim_##NAME; }               \
+    void inst_##NAME() {                                                                          \
+        real_##NAME = NAME;                                                                       \
+        if (real_##NAME) { NAME = shim_##NAME; g_shims.push_back(reinterpret_cast<const void*>(shim_##NAME)); } \
+    }                                                                                             \
     const bool reg_##NAME = (id_##NAME = add(#NAME, inst_##NAME), true);                          \
     }
 
@@ -244,7 +265,7 @@ SHIM(vkCmdPushDescriptorSetKHR, (VkCommandBuffer cb, VkPipelineBindPoint bp, VkP
 SHIM(vkCmdPushDescriptorSetWithTemplateKHR, (VkCommandBuffer cb, VkDescriptorUpdateTemplate t, VkPipelineLayout l, uint32_t set, const void* data), (cb, t, l, set, data),
      H(t); H(l); V(set);
      if (t_tmpl && static_cast<const void*>(t_tmpl) == data) { V(t_tmpl_n); for (uint32_t i = 0; i < t_tmpl_n; ++i) { H(t_tmpl[i].buffer); O(t_tmpl[i].offset); V(t_tmpl[i].range); } } else V(0xdeadull);
-     t_tmpl = nullptr;)
+     if (k_ + 1 == nt_) t_tmpl = nullptr;)
 SHIM(vkCmdPushConstants, (VkCommandBuffer cb, VkPipelineLayout l, VkShaderStageFlags st, uint32_t o, uint32_t sz, const void* d), (cb, l, st, o, sz, d), H(l); V(st); V(o); ser_bytes(*r_, d, sz);)
 SHIM(vkCmdSetViewport, (VkCommandBuffer cb, uint32_t f, uint32_t n, const VkViewport* p), (cb, f, n, p), V(f); ser_viewports(*r_, n, p);)
 SHIM(vkCmdSetViewportWithCount, (VkCommandBuffer cb, uint32_t n, const VkViewport* p), (cb, n, p), ser_viewports(*r_, n, p);)
@@ -309,6 +330,7 @@ SHIM(vkCmdWriteTimestamp2, (VkCommandBuffer cb, VkPipelineStageFlags2 s, VkQuery
 SHIM(vkCmdCopyQueryPoolResults, (VkCommandBuffer cb, VkQueryPool p, uint32_t f, uint32_t n, VkBuffer d, VkDeviceSize o, VkDeviceSize st, VkQueryResultFlags fl), (cb, p, f, n, d, o, st, fl), H(p); V(f); V(n); H(d); O(o); V(st); V(fl);)
 SHIM(vkCmdBeginDebugUtilsLabelEXT, (VkCommandBuffer cb, const VkDebugUtilsLabelEXT* l), (cb, l), r_->str(l->pLabelName); for (int k = 0; k < 4; ++k) r_->f(l->color[k]);)
 SHIM(vkCmdEndDebugUtilsLabelEXT, (VkCommandBuffer cb), (cb), )
+SHIM(vkCmdSetCheckpointNV, (VkCommandBuffer cb, const void* m), (cb, m), H(m);)
 
 // ---- install and the per-submission API ----
 bool on() { return g_on; }
@@ -317,6 +339,7 @@ void install() {
     g_every = nxrt::config_get_int("nvn", "rec_hash", 0);
     if (g_every <= 0) return;
     for (auto& e : reg()) e.inst();
+    std::sort(g_shims.begin(), g_shims.end());
     g_on = true;
     NXLOG_I("nvn.rechash", "on: %zu vkCmd* functions hashed, a line every %lld submissions and at each script @hash; template pushes hash their buffer infos when the call site notes them",
             reg().size(), static_cast<long long>(g_every));
@@ -335,7 +358,34 @@ void sub_begin(VkCommandBuffer cb, uint64_t serial) {
     t_main.rec.reset();
     t_pro.cb = VK_NULL_HANDLE;
     t_pro.rec.reset();
+    t_front.reset();
+    t_played.reset();
 }
+
+VkCommandBuffer front_cb() { return kFrontCb; }
+bool is_shim(const void* fn) { return g_on && std::binary_search(g_shims.begin(), g_shims.end(), fn); }
+void set_pending(bool on) { t_pending = on; }
+void set_playing(bool on) { t_playing = on; }
+LoopCheck loop_check() {
+    LoopCheck c;
+    c.front = t_front.full;
+    c.played = t_played.full;
+    c.front_calls = t_front.calls;
+    c.played_calls = t_played.calls;
+    c.subs = g_loop_subs;
+    c.mismatches = g_loop_bad;
+    c.unsynced = g_unsynced;
+    return c;
+}
+namespace {
+const char* fn_name(uint32_t id) { return id < reg().size() ? reg()[id].name : "?"; }
+void note_unsynced(uint32_t id) {
+    ++g_unsynced;
+    ++g_unsynced_win;
+    if (g_unsynced <= 20)
+        NXLOG_W("nvn.rechash", "loopback: %s recorded directly while Rec records were pending (a site without sync: the order differs from inline)", fn_name(id));
+}
+}  // namespace
 
 void pro_begin(VkCommandBuffer pro) {
     if (!g_on) return;
@@ -353,6 +403,18 @@ void sub_end(uint64_t frame) {
     ++st.subs;
     ++st.total;
     st.calls += t_main.rec.calls + t_pro.rec.calls;
+    if (t_front.calls || t_played.calls) {   // [nvn] replay_backend = loopback
+        ++g_loop_subs;
+        ++g_loop_subs_win;
+        if (t_front.full != t_played.full || t_front.calls != t_played.calls) {
+            ++g_loop_bad;
+            ++g_loop_bad_win;
+            if (g_loop_bad <= 10)
+                NXLOG_W("nvn.rechash", "loopback: sub %llu: records at the API %u calls %016llx, played %u calls %016llx: MISMATCH",
+                        static_cast<unsigned long long>(t_main.serial), t_front.calls, static_cast<unsigned long long>(t_front.full), t_played.calls,
+                        static_cast<unsigned long long>(t_played.full));
+        }
+    }
     for (uint32_t i = 0; i < kMaxFn; ++i) st.fn[i] += t_main.rec.per_fn[i] + t_pro.rec.per_fn[i];
     const uint32_t cp = nxrt::tt::checkpoint_count();
     const bool mark = cp != st.last_cp;
@@ -377,6 +439,11 @@ void sub_end(uint64_t frame) {
         len += std::snprintf(top + len, sizeof(top) - len, " %s=%.1f", reg()[idx[k]].name + 5, static_cast<double>(st.fn[idx[k]]) / static_cast<double>(frames));
     NXLOG_I("nvn.rechash", "vk calls/frame %.1f over %llu frames (%llu submissions); per frame:%s", static_cast<double>(st.calls) / static_cast<double>(frames),
             static_cast<unsigned long long>(frames), static_cast<unsigned long long>(st.subs), top);
+    if (g_loop_subs)
+        NXLOG_I("nvn.rechash", "loopback: %llu submissions compared, %llu mismatches, %llu unsynced direct calls (10 s); totals %llu / %llu / %llu",
+                static_cast<unsigned long long>(g_loop_subs_win), static_cast<unsigned long long>(g_loop_bad_win), static_cast<unsigned long long>(g_unsynced_win),
+                static_cast<unsigned long long>(g_loop_subs), static_cast<unsigned long long>(g_loop_bad), static_cast<unsigned long long>(g_unsynced));
+    g_loop_subs_win = g_loop_bad_win = g_unsynced_win = 0;
     st.calls = 0;
     st.subs = 0;
     std::memset(st.fn, 0, sizeof(st.fn));
