@@ -7273,7 +7273,7 @@ void do_clear_color(const P_ClearColor& p) {
     ca.colorAttachment = p.target;
     std::memcpy(ca.clearValue.color.uint32, p.value, 16);
     VkClearRect r = full_rect();
-    vkCmdClearAttachments(F->cmd(), 1, &ca, 1, &r);
+    F->rec.clear_attachments(1, &ca, 1, &r);
     counters().clears.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -7307,7 +7307,7 @@ void do_clear_depth_stencil(const P_ClearDepthStencil& p) {
     }
     ca.clearValue.depthStencil = {p.depth, static_cast<uint32_t>(p.stencil)};
     VkClearRect r = full_rect();
-    vkCmdClearAttachments(F->cmd(), 1, &ca, 1, &r);
+    F->rec.clear_attachments(1, &ca, 1, &r);
     counters().clears.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -7350,11 +7350,11 @@ void do_clear_texture(const P_ClearTexture& p) {
     if (tex_is_depth(t)) {
         VkClearDepthStencilValue v = {};
         std::memcpy(&v.depth, &p.value[0], 4);
-        vkCmdClearDepthStencilImage(F->cmd(), tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &rng);
+        F->rec.clear_depth_stencil_image(tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &rng);
     } else {
         VkClearColorValue v = {};
         std::memcpy(v.uint32, p.value, 16);
-        vkCmdClearColorImage(F->cmd(), tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &rng);
+        F->rec.clear_color_image(tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &rng);
     }
     counters().clears.fetch_add(1, std::memory_order_relaxed);
     gstamp("clear texture");
@@ -7779,8 +7779,8 @@ bool cw_ready(CounterWindow& w, bool xfb) {
 
 void cw_end_query(CounterWindow& w, bool xfb) {
     if (w.active < 0) return;
-    if (xfb) vkCmdEndQueryIndexedEXT(F->cmd(), w.pool, static_cast<uint32_t>(w.active), 0);
-    else vkCmdEndQuery(F->cmd(), w.pool, static_cast<uint32_t>(w.active));
+    if (xfb) F->rec.end_query_indexed(w.pool, static_cast<uint32_t>(w.active), 0);
+    else F->rec.end_query(w.pool, static_cast<uint32_t>(w.active));
 }
 
 // Does the window that a ResetCounter of `type` opens (up to the next report or reset of that type in the same list) hold a draw whose
@@ -7815,7 +7815,7 @@ bool occ_window_one_draw(RecordReader look) {
 void occ_end_query() {
     if (g_occ_active < 0) return;
     if (!g_occ_in_pass) end_pass(true);
-    vkCmdEndQuery(F->cmd(), g_occ_pool, static_cast<uint32_t>(g_occ_active));
+    F->rec.end_query(g_occ_pool, static_cast<uint32_t>(g_occ_active));
     g_occ_last = g_occ_active;
     g_occ_active = -1;
     g_occ_in_pass = false;
@@ -8226,13 +8226,13 @@ void run_list(const CmdList& list, int depth) {
                 if (emit_dbg_labels && device().features().debug_labels && vkCmdBeginDebugUtilsLabelEXT) {
                     VkDebugUtilsLabelEXT l = {VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT};
                     l.pLabelName = reinterpret_cast<const char*>(r.blob<P_DebugGroup>());
-                    vkCmdBeginDebugUtilsLabelEXT(F->cmd(), &l);
+                    F->rec.begin_debug_label(&l);
                     ++g_dbg_depth;
                 }
                 break;
             }
             case Op::PopDebugGroup:
-                if (g_dbg_depth > 0 && vkCmdEndDebugUtilsLabelEXT) { vkCmdEndDebugUtilsLabelEXT(F->cmd()); --g_dbg_depth; }   // a pop whose push was in an earlier submission has nothing to close
+                if (g_dbg_depth > 0 && vkCmdEndDebugUtilsLabelEXT) { F->rec.end_debug_label(); --g_dbg_depth; }   // a pop whose push was in an earlier submission has nothing to close
                 break;
             case Op::DrawTexture: note_unsupported("DrawTexture"); break;
             case Op::ClearColor: g_fb_valid.clear(); do_clear_color(r.payload<P_ClearColor>()); break;
@@ -8353,8 +8353,8 @@ void run_list(const CmdList& list, int depth) {
                           g_occ_lazy >= 0 ? g_occ_lazy : g_occ_active >= 0 ? g_occ_active : g_occ_last,
                           g_occ_lazy >= 0 ? ", no draw" : g_occ_active < 0 ? ", ended" : g_occ_in_pass ? ", in the pass" : ", outside");
                     if (g_occ_lazy >= 0) {   // [nvn] occ_in_pass: the window's draw was skipped; an empty query reports its 0 (both calls on the same side of the pass)
-                        vkCmdBeginQuery(F->cmd(), g_occ_pool, static_cast<uint32_t>(g_occ_lazy), 0);
-                        vkCmdEndQuery(F->cmd(), g_occ_pool, static_cast<uint32_t>(g_occ_lazy));
+                        F->rec.begin_query(g_occ_pool, static_cast<uint32_t>(g_occ_lazy), 0);
+                        F->rec.end_query(g_occ_pool, static_cast<uint32_t>(g_occ_lazy));
                         g_occ_last = g_occ_lazy;
                         g_occ_lazy = -1;
                     } else if (g_occ_active >= 0) {
@@ -8416,7 +8416,7 @@ void run_list(const CmdList& list, int depth) {
                                 break;
                             }
                         }
-                        vkCmdResetQueryPool(F->cmd(), g_occ_pool, bstart, kOccBlock);
+                        F->rec.reset_query_pool(g_occ_pool, bstart, kOccBlock);
                         g_occ_reset_block = block;
                     } else if (!g_pending_reports.empty()) {
                         flush_pending_reports_for_query(g_occ_pool, slot);
@@ -8425,7 +8425,7 @@ void run_list(const CmdList& list, int depth) {
                     if (lazy) {
                         g_occ_lazy = static_cast<int32_t>(slot);   // begins at the window's draw (begin_draw)
                     } else {
-                        vkCmdBeginQuery(F->cmd(), g_occ_pool, slot, device().features().occlusion_query_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+                        F->rec.begin_query(g_occ_pool, slot, device().features().occlusion_query_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
                         g_occ_active = static_cast<int32_t>(slot);
                         g_occ_in_pass = false;
                     }
@@ -8440,9 +8440,9 @@ void run_list(const CmdList& list, int depth) {
                         end_pass(true);
                         const uint32_t slot = cw.next++ % kCounterSlots;
                         flush_pending_reports_for_query(cw.pool, slot);
-                        vkCmdResetQueryPool(F->cmd(), cw.pool, slot, 1);
-                        if (gen) vkCmdBeginQuery(F->cmd(), cw.pool, slot, 0);
-                        else vkCmdBeginQueryIndexedEXT(F->cmd(), cw.pool, slot, 0, 0);
+                        F->rec.reset_query_pool(cw.pool, slot, 1);
+                        if (gen) F->rec.begin_query(cw.pool, slot, 0);
+                        else F->rec.begin_query_indexed(cw.pool, slot, 0, 0);
                         cw.active = static_cast<int32_t>(slot);
                     }
                 }
@@ -8477,7 +8477,7 @@ void run_list(const CmdList& list, int depth) {
                     VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
                     di.memoryBarrierCount = 1;
                     di.pMemoryBarriers = &mb;
-                    vkCmdPipelineBarrier2(F->cmd(), &di);
+                    F->rec.pipeline_barrier2(&di);
                     break;
                 }
                 if (P.open) {
@@ -8495,7 +8495,7 @@ void run_list(const CmdList& list, int depth) {
                 if (P.open) {
                     end_pass();
                 } else {
-                    memory_barrier(F->cmd());
+                    memory_barrier(F->rec);
                     g_pending.clear();
                     g_pending_write_mem = false;
                     g_wm_last_addr = g_wm_last_size = 0;
