@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <mutex>
 #include <string>
@@ -37,6 +38,7 @@ bool g_done = false;
 SchedInfo g_info;
 HANDLE g_slot_mutex = nullptr;
 uint64_t g_slot_usable = 0;                 // the processors the slots were counted in (init_locked), for sched_slots_held_elsewhere
+std::atomic<uint32_t> g_model_gen{1};       // bumped whenever the scheduling model (sched_info) is re-read: invalidates every thread's applied state
 int g_slot_kind = 0;                        // 1: a slot of take_core_slot, 2: of take_slot, 0: none of ours
 
 // The physical cores of processor group 0 inside `proc`, fastest first (a hybrid CPU reports a higher EfficiencyClass for its performance cores), each
@@ -329,6 +331,7 @@ void sched_reset_for_tests() {
     g_info = SchedInfo{};
     g_slot_usable = 0;
     g_slot_kind = 0;
+    g_model_gen.fetch_add(1, std::memory_order_relaxed);
     if (g_slot_mutex) { CloseHandle(g_slot_mutex); g_slot_mutex = nullptr; }     // so the next sched_info() can take the same slot again
 }
 
@@ -399,32 +402,64 @@ int sched_current_core() {
     return t ? (t->ideal_core >= 0 ? t->ideal_core : 0) : 0;
 }
 
+namespace {
+SchedHostOps g_ops;
+
+void host_affinity(void* h, uint64_t m) {
+    if (g_ops.set_affinity) g_ops.set_affinity(h, m); else SetThreadAffinityMask(static_cast<HANDLE>(h), static_cast<DWORD_PTR>(m));
+}
+void host_ideal(void* h, int proc) {
+    if (g_ops.set_ideal) { g_ops.set_ideal(h, proc); return; }
+    PROCESSOR_NUMBER pn{};
+    pn.Group = 0;
+    pn.Number = static_cast<BYTE>(proc);
+    SetThreadIdealProcessorEx(static_cast<HANDLE>(h), &pn, nullptr);
+}
+void host_boost_off(void* h) {
+    if (g_ops.set_boost_off) g_ops.set_boost_off(h); else SetThreadPriorityBoost(static_cast<HANDLE>(h), TRUE);   // Windows' dynamic boost off
+}
+void host_priority(void* h, int p) {
+    if (g_ops.set_priority) g_ops.set_priority(h, p); else SetThreadPriority(static_cast<HANDLE>(h), p);
+}
+}  // namespace
+
+void sched_set_host_ops_for_tests(const SchedHostOps& ops) {
+    g_ops = ops;
+    g_model_gen.fetch_add(1, std::memory_order_relaxed);
+}
+
 void sched_apply(KThread& t) {
-    HANDLE h = static_cast<HANDLE>(t.host_handle);
+    void* h = t.host_handle;
     if (!h) return;
     SchedInfo si = sched_info();
-    if (si.active && si.soft) {
-        // The pool as affinity, the console core's processor as the ideal one: Windows runs the thread there when it is free and on any idle
-        // processor of the pool otherwise, instead of leaving it ready behind whatever holds that one processor.
-        const int c = t.ideal_core >= 0 && (t.core_mask >> t.ideal_core & 1) ? t.ideal_core : (t.core_mask ? lowest_bit(t.core_mask) : 0);
-        const DWORD_PTR m = static_cast<DWORD_PTR>(si.pool);
-        SetThreadAffinityMask(h, m);
-        PROCESSOR_NUMBER pn{};
-        pn.Group = 0;
-        pn.Number = static_cast<BYTE>(lowest_bit(si.host_masks[c % si.cores]));
-        SetThreadIdealProcessorEx(h, &pn, nullptr);
-        SetThreadPriorityBoost(h, TRUE);            // Windows' dynamic boost off
+    const uint32_t gen = g_model_gen.load(std::memory_order_relaxed);
+    const bool known = t.applied_gen.load(std::memory_order_relaxed) == gen;   // else every call below is made
+    const int prio = sched_host_priority(t.prio);
+    if (si.active) {
+        uint64_t m = 0;
+        int ideal = -1;
+        if (si.soft) {
+            // The pool as affinity, the console core's processor as the ideal one: Windows runs the thread there when it is free and on any idle
+            // processor of the pool otherwise, instead of leaving it ready behind whatever holds that one processor.
+            const int c = t.ideal_core >= 0 && (t.core_mask >> t.ideal_core & 1) ? t.ideal_core : (t.core_mask ? lowest_bit(t.core_mask) : 0);
+            m = si.pool;
+            ideal = lowest_bit(si.host_masks[c % si.cores]);
+        } else {
+            for (int i = 0; i < 16; i++)            // a core the model lacks (core 3..5 under a 3-core model) shares a host processor
+                if (t.core_mask >> i & 1) m |= si.host_masks[i % si.cores];
+            if (!m) m = si.host_masks[0];
+        }
+        const bool same_aff = known && t.applied_affinity.load(std::memory_order_relaxed) == m;
+        if (!same_aff) host_affinity(h, m);
+        if (ideal >= 0 && !(known && t.applied_ideal.load(std::memory_order_relaxed) == ideal)) host_ideal(h, ideal);
+        if (!same_aff) host_boost_off(h);           // boost is a per-thread setting that never changes once off: set with the first affinity
         t.host_affinity.store(m, std::memory_order_relaxed);
-    } else if (si.active) {
-        DWORD_PTR m = 0;
-        for (int i = 0; i < 16; i++)                // a core the model lacks (core 3..5 under a 3-core model) shares a host processor
-            if (t.core_mask >> i & 1) m |= static_cast<DWORD_PTR>(si.host_masks[i % si.cores]);
-        if (!m) m = static_cast<DWORD_PTR>(si.host_masks[0]);
-        SetThreadAffinityMask(h, m);
-        SetThreadPriorityBoost(h, TRUE);            // Windows' dynamic boost off
-        t.host_affinity.store(m, std::memory_order_relaxed);
+        t.applied_affinity.store(m, std::memory_order_relaxed);
+        t.applied_ideal.store(ideal, std::memory_order_relaxed);
     }
-    SetThreadPriority(h, sched_host_priority(t.prio));
+    if (!(known && t.applied_prio.load(std::memory_order_relaxed) == prio)) host_priority(h, prio);
+    t.applied_prio.store(prio, std::memory_order_relaxed);
+    t.applied_gen.store(gen, std::memory_order_relaxed);
 }
 
 }  // namespace nxrt::kernel

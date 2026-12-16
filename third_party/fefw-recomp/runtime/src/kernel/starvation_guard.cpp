@@ -252,6 +252,7 @@ void loop(Guard* g, int poll_ms, int idle_poll_ms, int need_polls) {
                     t->host_affinity.store(si.pool, std::memory_order_relaxed);
                 }
                 SetThreadPriority(h, THREAD_PRIORITY_TIME_CRITICAL);
+                t->applied_gen.store(0, std::memory_order_relaxed);   // the host thread no longer holds what sched_apply gave it: the next apply makes every call
                 t->aged = true;                                 // its yields keep the processor while it is aged
                 s.boosted = true;
                 s.boost_polls = 0;

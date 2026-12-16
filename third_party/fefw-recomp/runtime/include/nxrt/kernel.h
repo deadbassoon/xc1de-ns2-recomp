@@ -103,6 +103,10 @@ struct KThread : KObject {
     std::atomic<bool> exited{false};    // written under the kernel lock (thread_mark_exited), read under the thread-list lock and elsewhere
     std::atomic<bool> aged{false};      // starvation guard (starvation_guard.cpp): the host leaves this thread ready, so its yields keep the processor
     std::atomic<uint64_t> host_affinity{0};   // the host affinity mask sched_apply (or a starvation boost) last gave the host thread
+    // What sched_apply last gave the host thread (skips the host calls whose value is unchanged); gen 0 = nothing known (a starvation boost wrote the host thread).
+    std::atomic<uint32_t> applied_gen{0};
+    std::atomic<uint64_t> applied_affinity{0};
+    std::atomic<int> applied_ideal{-1}, applied_prio{0};
     std::atomic<int> last_proc{-1};     // host processor the thread was on at its last SVC (svc_dispatch), for the starvation line
     int occ_group = 0;                  // [kernel] occupancy (occupancy.cpp): 0 none, 1 main, 2.. a named game pool; set before the thread starts
     // wait state, protected by the kernel lock (kernel_sync.cpp)
@@ -165,7 +169,15 @@ int sched_current_core();
 // background CPU load a woken thread waits a full scheduler quantum for its processor (debug 180, S10 measurements: 100 to 200 ms
 // stalls and half the frame rate with every core busy); a class above the background keeps the hand-overs immediate.
 void sched_set_process_priority(bool interactive);
-void sched_apply(KThread& t);            // (re)applies affinity + priority of t to its host thread
+void sched_apply(KThread& t);            // (re)applies affinity + priority of t to its host thread; a host call whose value is unchanged since the last apply is skipped
+// The four host calls of sched_apply behind a seam, so a test counts them. nullptr entries keep the Win32 call.
+struct SchedHostOps {
+    void (*set_affinity)(void* h, uint64_t mask) = nullptr;
+    void (*set_ideal)(void* h, int proc) = nullptr;
+    void (*set_boost_off)(void* h) = nullptr;
+    void (*set_priority)(void* h, int prio) = nullptr;
+};
+void sched_set_host_ops_for_tests(const SchedHostOps& ops);   // {} restores the Win32 calls
 std::string sync_wait_report();          // the guest threads blocked in WaitForAddress / process-wide keys / mutex hand-overs, with the word each waits on (watchdog dump; never blocks)
 void yield_host();                       // the calling thread offers its processor to another ready thread (SwitchToThread), unless the starvation guard aged it
 void starvation_guard_start();           // ages guest threads the host leaves ready but never runs (starvation_guard.cpp, [sched] starvation_guard)
