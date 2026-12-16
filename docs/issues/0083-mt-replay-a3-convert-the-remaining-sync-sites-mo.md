@@ -2,11 +2,11 @@
 id: 0083
 title: MT replay A3: convert the remaining sync sites, move the submit to the back end
 type: feature
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@75edcb6
-branch:
+branch: feature/rec-a3
 plan: docs/plans/mt-replay.md
 reports: []
 soak:
@@ -79,3 +79,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-16 07:51: new
 - 2026-12-16 08:00: triaged (main session): next: fix (xc1de-feature, Opus: design of the submit move)
+- 2026-12-16 07:52: status triaged -> in-progress; branch  -> feature/rec-a3
