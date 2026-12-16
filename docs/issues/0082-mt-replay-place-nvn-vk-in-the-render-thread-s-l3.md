@@ -105,3 +105,11 @@ None new: `[sched] vk_place` is a user-facing setting (documented in key-docs); 
 - 2026-12-16 06:59: status triaged -> in-progress; branch  -> feature/vk-place
 - 2026-12-16 07:45: fix-ready (xc1de-feature): vk_place implemented, unit test, A B A B + C runs in Regression check
 - 2026-12-16 07:43: status in-progress -> fix-ready
+- 2026-12-16 07:52: review (`/code-review medium`, main session): four findings, fixed in the commit after 553de71. (1) auto pinned nvn-vk on
+  every machine: now only with more than one L3 domain and the render thread confined to one (single L3 such as the 4-core track: left
+  to Windows); (2) `replay_backend = Thread` ran nvn-vk unplaced (case-sensitive compare): lowercased as rec_mode() does; (3) the
+  fallback could use another nxrt process's reserved processors: excluded; (4) with the render thread left to Windows
+  (`render_place = off`, or auto finding no core) nvn-vk was pinned to its ideal processor's CCD and could not follow it: now
+  pick_vk_place takes the affinity place() applied and leaves nvn-vk to Windows when it is not confined. Unit test
+  `kernel_render_place` 8/8 (cases added). Run `20261216-074740` (`nvn.replay_backend=Thread`, place_log): PASS, 0 errors; nvn-vk
+  affinity ffc beside the render core (affinity 3), back end busy 1.29 ms/frame (the agent's B runs 1.23).
