@@ -108,6 +108,13 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+- `[nvn] replay_backend = thread` (debug key, `kDebugKeys`, `config/keys.tsv`): the A2 mode itself; stays a debug key until A5's policy.
+- `[nvn] rec_publish`, `[nvn] rec_spin` (debug keys): the hand-over interval and the spin-before-yield count, for A5's tuning.
+- `[nvn] test_device_lost` (debug key, tests only, like `test_throw_every`): a simulated device loss at the Nth batch submit (the device-lost guard).
+- rstats (`[nvn] replay_stats`, debug): `backend thread:` line (syncs/frame, waits, front wait ms, records, publishes, back end busy ms) and
+  `backend thread: syncs/frame by direct site:` (per `Frame::cmd()` call site via `std::source_location`): A3's work list. Promoted: documented in
+  `docs/DIAGNOSTICS.md` (row "Recorder equality").
+- rec_hash's loopback compare now also covers `thread` (shared submission / played targets across threads).
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
