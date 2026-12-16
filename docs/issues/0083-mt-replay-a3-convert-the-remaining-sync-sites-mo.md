@@ -78,6 +78,33 @@ instead of `Frame::cmd()` (no sync in thread mode; inline makes the same calls a
 Left direct (synced): NGX / DLSS evaluate (`api_dlss_replay.cpp:445`, `:747`: the SDK records into the buffer itself), and cold paths
 (snapshots, traces, untile, first uploads into the prologue).
 
+**Leg 2: the submission ends on the back end** (commits aa92204, b6975ac, ee229e6, ddfdef1). Thread mode only; inline unchanged.
+- `Rec::end_async(play, payload)` (`nvn_rec.cpp`): the submission's end is queued as its last record, a *control* record (header flag): it runs
+  on `nvn-vk` after every record before it, also after a record that threw (it takes the fault: `rec_take_fault`) or inside a dropped range.
+  The front returns at once; the Rec records nothing more. The command-buffer switch is a control record too (`target`, queued by every
+  `Rec::reset` / `retarget`), so the next submission's records follow in the same stream while the back end still plays the previous tail.
+  `drop()` skips only its own submission's records (`[start_, queued)`), earlier submissions' records and ends still play.
+- `nvn_gpu.cpp` `submit_on_render_thread`: when `f.rec.threaded()` and nothing after the draw path needs the buffer on the render thread
+  (no `[prof] gpu_passes` tail, no `rec_hash`, `[nvn] submit_batch = 1` with the batch empty, a signalling serial), the GPU-busy tail
+  timestamp goes through Rec (`write_timestamp`), the front ends its prologue (own pool), and `async_submit_play` is queued with
+  {prologue, serial, present-timeline wait}: on nvn-vk it runs `vkEndCommandBuffer` and the `vkQueueSubmit2` that `flush_batch` would have made
+  (same signal and wait, `test_device_lost` counted, failures through the shared `submit_failed`); a fault drops the commands and submits
+  only the signal (as the front's abort path). The front sets `submitted` / `flushed` as if flushed (handed over in order).
+- Queue order: everything else that puts work on the queue or idles it waits for the owed submits first: `rec_drain_submits()` (any thread,
+  waits until the last queued end record has played) at the top of `flush_batch` (so `split_flush`, `submit_recorded`, the sparse bind and the
+  debug sync submit), `take_batch_for_present` (the present's submit and the RENDERSUBMIT_END marker come after the frame's submits), and
+  `gfx::Device::submit_once` / `wait_idle` through a new queue-order hook (`set_queue_order_hook`, set at `bring_up`, cleared at shutdown).
+  `rec_sync_active` (device-lost retire, `flush_deferred_destroys`, shutdown) also waits for what earlier submissions left.
+- Lifetime (A2's audit, re-read for an end that runs after the front moved on): deferred destroys are keyed by serial and run after the GPU
+  completed it, which needs the back end's submit first; slot reuse waits for the slot's serial the same way; the immediate destroys after an
+  idle go through `wait_idle` (hook: drained) or `rec_sync_active`.
+- Wake-up: nvn-vk used to sleep on `active_` (0 -> 1 at the next submission); with end_async deactivating while records are still queued, a
+  whole submission between its check and its wait left it asleep with the end unplayed: the first boot froze (run `083201`: nvn-vk in atomic
+  wait, the render thread in `rec_drain_submits`). It now sleeps on the publish counter, with a sleeping flag the producer reads after every
+  publish (seq_cst on both sides). (The old protocol had the same window in A2, narrower: a whole submission between check and wait.)
+- Debug key `[nvn] rec_async_end` (default on): `false` keeps A2's synced end, for the A/B below. rstats `backend thread:` counts the
+  submissions ended on the back end per frame.
+
 
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
@@ -110,9 +137,36 @@ the reference ini's and agent-run's own (`xc1de.fps=120`, `debug.enabled=1`, ...
    above the thread runs' (24.5-27.6): one run, not interleaved: leg 2's series repeats inline beside thread before anything is read into it.
 
 
+**Leg 2** (DLL ee229e6, `work\l2-rt`):
+4. Unit test `gfx_nvn_rec.thread_end_async_many_short_submissions_never_stall` (3000 short end_async submissions with pauses; a stall fails
+   after 30 s): **before** (nvn_rec.cpp of b6975ac, the old wake-up) "stalled", **after** (ee229e6) pass; with it `gfx_nvn_rec` 15/15 (also
+   stream order, a record that threw, drop after end_async). Suite: 169/170, the failure is `play_pad_live` (virtual pad / gamepad count:
+   Steam was running; it passed at 08:24 on the leg-2 code, no input code is touched): environment.
+5. Freeze found and fixed: run `083201` (b6975ac, cutscene) froze at boot (nvn-vk asleep, render thread in `rec_drain_submits`); after the
+   wake fix `083526` (ee229e6, cutscene_glitch_0073 `-UserIni`, `nvn.replay_backend=thread, nvn.replay_stats=600`): PASS, `mpfmap/ma0301`,
+   shot c60 (the cut to Juju and the old man) intact, errors 0; **syncs/frame 2.0 (DLSS only), 1.0 submission/frame ended on the back end**.
+6. Performance, perf_rotate, interleaved I S T I S T on one DLL (ee229e6; `nvn.replay_stats=600`; S = `nvn.replay_backend=thread,
+   nvn.rec_async_end=0` (A2's synced end), T = thread (async end); no compiler at each start; place checked: 2 `mpfmap/ma0101`, PERF_END):
+   | run | variant | us/draw | front ms/frame | busy | syncs/frame | hitch mean / 1 % low |
+   |---|---|---|---|---|---|---|
+   | `084025` | I inline | 2.221 | 4.10 | - | - | 116.0 / 87.8 |
+   | `084330` | S thread, synced end | 1.578 | 2.93 | 1.33 | 6.0 | 116.0 / 92.1 |
+   | `084658` | T thread, async end | 1.611 | 2.97 | 1.40 | 3.0 | 115.6 / 88.7 |
+   | `085026` | I inline | 2.205 | 4.06 | - | - | 116.0 / 97.2 |
+   | `085354` | S | 1.612 | 2.95 | 1.31 | 6.0 | 116.0 / 98.5 |
+   | `085723` | T | 1.591 | 2.90 | 1.37 | 3.0 | 114.1 / 86.0 |
+   Means: I 2.213, S 1.595, T 1.601 us/draw. **Thread vs inline -0.61 us/draw (-28 %), front -1.15 ms/frame. Async end vs synced end: no
+   difference (+0.006, noise)**: in Colony 9 one replay submission a frame ends on the back end, and the front's end wait was already tiny
+   (0.006 ms/frame waiting); the submit (~0.1 ms) moves off the render thread but the present drains right after. 1 % lows interleaved:
+   inline and thread alike (the leg-1 inline 44 vs thread 25 was time of day).
+   Not yet run (series stopped for the pause): validation (`gfx.validation=1`, thread async), device-lost (`nvn.test_device_lost=4000`, thread
+   async), film_0027 + `film_slots.py` (pacing, thread async), the 60 s default smoke, `tools\ci\check.ps1`.
+
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 - None in leg 1 (the existing `backend thread` rstats lines measured it).
+- Leg 2: debug key `[nvn] rec_async_end` (kDebugKeys, keys.tsv, DIAGNOSTICS row "Recorder equality"); rstats `backend thread:` field
+  "ended on the back end N/frame". Both meant to stay (A5's policy / A/B); promote or drop at review.
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
@@ -124,3 +178,12 @@ the reference ini's and agent-run's own (`xc1de.fps=120`, `debug.enabled=1`, ...
 - 2026-12-16 07:52: status triaged -> in-progress; branch  -> feature/rec-a3
 - 2026-12-16 08:30 (xc1de-feature): leg 1 done (309fd5b): syncs/frame 20-26 -> 5.0 in Colony 9 and the 0073 cutscene, rec_hash 0/0,
   -0.056 us/draw against base thread. Leg 2 (submit on nvn-vk) next.
+- 2026-12-16 09:05 (xc1de-feature): **paused at the user's request** (token budget). Done and committed: leg 1 (309fd5b), leg 2 (aa92204,
+  b6975ac, ee229e6 wake fix, ddfdef1 stall test), docs (DIAGNOSTICS row, MODIFICATIONS.md row, this file). Numbers: Regression check 1-6.
+  Result: syncs/frame single-digit (Colony 9 3.0, cutscene 2.0; DLSS evaluate is the rest); leg 2 gives no measurable CPU gain here (one
+  submission a frame), so whether to keep it (risk: queue order, new freeze class just fixed) or default `rec_async_end` off is a review /
+  user call. Nothing uncommitted. **Next step**: run the remaining guards on `work\l2-rt` (ee229e6 DLL; rebuild with build-dll.ps1 if gone):
+  validation perf_rotate `-Seconds 300 -Set xc1de.fps=120,nvn.replay_backend=thread,gfx.validation=1` (no new VUID); device-lost
+  `-Seconds 75 -Set xc1de.fps=120,nvn.replay_backend=thread,nvn.test_device_lost=4000` (report names a pass, no hang); film_0027.tt `-Seconds 440
+  -Set xc1de.fps=120,nvn.replay_backend=thread,nvn.film_slot_trace=1` + `py -3 tools\dev\film_slots.py <run>`; 60 s default smoke;
+  `tools\ci\check.ps1`; then fill Verify steps and set fix-ready. Scratch runner: series2.sh pattern (all `-DebugMode -Save film-0027`).
