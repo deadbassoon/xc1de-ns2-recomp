@@ -495,3 +495,13 @@ Debug mode on, `[xc1de] grass_distance = 4`, `grass_dense_max = 2.5`, `[memory] 
     nothing reserved, ... holds the dense grass ring at 1.5x (it needs 90 MiB ...)", no reservation, ring none.
   - no-site smoke, install's exe, defaults, 60 s: `...\runs\20261215-183233` PASS, 0 errors, no pool lines, 116 fps.
 - 2026-12-15 18:36: status in-progress -> fix-ready
+- 2026-12-15 (main session): review round 7 (`/code-review medium`, on 607d067): three small findings, all fail-closed fixes.
+  1. `fx_arena.cpp` ~376 `heap_hook`: a second call of 0x75b2a0 runs unhooked (g_heap_seen) while main+0xbf60d8 still says 24 MiB.
+     The lift shows one direct caller at boot, but fail closed anyway: on any later call put the stream size word back to
+     `kGameStreamSize` and mark the reservation unusable (`dense_ok` false, one W line) before running the creator.
+  2. `fx_arena.cpp` ~347: when the distinct-W count passes `rules::kPool`, also fall back (set the stream-bad state so the ring
+     drops to 1.5x) and put the stream size word back to `kGameStreamSize` for later W's, besides the W line.
+  3. `fx_arena.cpp` ~339 `stream_check`: W is recorded as seen before `is_mapped`; an unmapped first sight is never rechecked. Do
+     the mapped check before recording W (or undo the record on that path).
+  No game runs in this leg (the user's meeting): build, unit tests, check.ps1, commit. The 60 s no-site smoke and one
+  pool_grass.tt run follow after the meeting, then the final review, merge and install.
