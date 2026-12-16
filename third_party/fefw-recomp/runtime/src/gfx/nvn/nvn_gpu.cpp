@@ -249,6 +249,14 @@ void test_throw(std::atomic<uint64_t>& n) {
     if (every > 0 && (n.fetch_add(1) + 1) % static_cast<uint64_t>(every) == 0) throw std::bad_alloc();
 }
 std::atomic<uint64_t> g_test_records{0}, g_test_presents{0};
+// [nvn] test_device_lost = N (tests only, issue 0081): the Nth batch submit idles the queue and then reports VK_ERROR_DEVICE_LOST, so the
+// device-lost path (report with checkpoints, every later submission skipped, deferred destroys run at once) runs without a real GPU fault.
+// The device is not lost: the report's checkpoints come from a healthy queue.
+bool test_device_lost_due() {
+    static const int64_t n = nxrt::config_get_int("nvn", "test_device_lost", 0);
+    static uint64_t k = 0;
+    return n > 0 && ++k == static_cast<uint64_t>(n);
+}
 template <class Fn> struct OnExit { Fn fn; ~OnExit() { fn(); } };
 template <class Fn> OnExit<Fn> on_exit(Fn fn) { return OnExit<Fn>{std::move(fn)}; }
 std::atomic<int> g_render_throw_reports{0};
@@ -409,6 +417,11 @@ void flush_batch() {
         std::lock_guard<std::mutex> lk(g->dev->queue_mutex());
         nxrt::hitch_phase_add(nxrt::kHpRenderLockWait, nxrt::hitch_ticks() - tl);
         r = vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE);
+        if (r == VK_SUCCESS && test_device_lost_due()) {
+            vkQueueWaitIdle(g->dev->queue());
+            NXLOG_W(kTag, "[nvn] test_device_lost: this batch submit reports VK_ERROR_DEVICE_LOST (simulated: the queue was idled, the device is fine)");
+            r = VK_ERROR_DEVICE_LOST;
+        }
     }
     if (r != VK_SUCCESS) {
         g->dev->note_device_lost(r, "nvn flush_batch(vkQueueSubmit2)");
