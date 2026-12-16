@@ -122,14 +122,20 @@ void gpass_stamp(Frame& f, const char* label, uint32_t arg = 0);
 // ---- barriers ---------------------------------------------------------------------------------------------------------------
 void image_barrier(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkImageLayout to, VkImageAspectFlags aspect,
                    uint32_t base_level, uint32_t level_count, uint32_t base_layer, uint32_t layer_count);
+// The same through a Rec (the replay's draw path: recorded in loopback/thread order, issue 0078).
+void image_barrier(Rec& r, VkImage image, VkImageLayout from, VkImageLayout to, VkImageAspectFlags aspect,
+                   uint32_t base_level, uint32_t level_count, uint32_t base_layer, uint32_t layer_count);
 // True when [nvn] early_fragment_tests patched this fragment shader with hardware EarlyFragmentTests / EarlyAndLateFragmentTestsAMD.
 bool early_fragment_tests_patched(const std::string& fs_hash);
 
 // All commands before, all commands after, all memory (used after passes, dispatches, copies and fills).
 void memory_barrier(VkCommandBuffer cb);
+void memory_barrier(Rec& r);
 // Narrow transfer barriers for vkCmdUpdateBuffer (do_write_memory) to avoid full ALL_COMMANDS->ALL_COMMANDS stalls.
 void transfer_pre_barrier(VkCommandBuffer cb);
 void transfer_post_barrier(VkCommandBuffer cb);
+void transfer_pre_barrier(Rec& r);
+void transfer_post_barrier(Rec& r);
 uint64_t staging_overflow_count();
 // [nvn] pass_barriers = tracked (S38): image_barrier derives its stage and access masks from the two layouts instead of all commands and
 // all memory. Set by the replay for each submission; any thread may record image barriers, so it is an atomic.

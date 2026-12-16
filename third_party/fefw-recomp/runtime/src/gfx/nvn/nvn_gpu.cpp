@@ -834,8 +834,10 @@ void layout_scope(VkImageLayout layout, bool src, VkPipelineStageFlags2* stage, 
 
 void set_narrow_barriers(bool on) { g_narrow_barriers.store(on, std::memory_order_relaxed); }
 
-void image_barrier(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkImageLayout to, VkImageAspectFlags aspect, uint32_t base_level,
-                   uint32_t level_count, uint32_t base_layer, uint32_t layer_count) {
+namespace {
+template <class Emit>
+void image_barrier_to(Emit&& emit, VkImage image, VkImageLayout from, VkImageLayout to, VkImageAspectFlags aspect, uint32_t base_level,
+                      uint32_t level_count, uint32_t base_layer, uint32_t layer_count) {
     if (g && g->present_timeline && on_render_thread() && g->recording != 0 && !g->present_img_seq.empty()) {
         auto it = g->present_img_seq.find(image);
         if (it != g->present_img_seq.end() && it->second > g->present_completed && it->second > read_present_completed()) {
@@ -860,49 +862,60 @@ void image_barrier(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkImag
     VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.imageMemoryBarrierCount = 1;
     di.pImageMemoryBarriers = &b;
-    vkCmdPipelineBarrier2(cb, &di);
+    emit(di);
 }
-
-void memory_barrier(VkCommandBuffer cb) {
+template <class Emit> void mem_barrier_to(Emit&& emit, VkPipelineStageFlags2 ss, VkAccessFlags2 sa, VkPipelineStageFlags2 ds, VkAccessFlags2 da) {
     g_gauge_barriers_mem.add(1);
     VkMemoryBarrier2 b = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-    b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
-    b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    b.srcStageMask = ss;
+    b.srcAccessMask = sa;
+    b.dstStageMask = ds;
+    b.dstAccessMask = da;
     VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.memoryBarrierCount = 1;
     di.pMemoryBarriers = &b;
-    vkCmdPipelineBarrier2(cb, &di);
+    emit(di);
 }
+struct ToCb {
+    VkCommandBuffer cb;
+    void operator()(const VkDependencyInfo& di) const { vkCmdPipelineBarrier2(cb, &di); }
+};
+struct ToRec {
+    Rec& r;
+    void operator()(const VkDependencyInfo& di) const { r.pipeline_barrier2(&di); }
+};
+constexpr VkAccessFlags2 kPostTransferDst = VK_ACCESS_2_UNIFORM_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT |
+                                            VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT |
+                                            VK_ACCESS_2_TRANSFER_WRITE_BIT;
+constexpr VkPipelineStageFlags2 kPostTransferStages = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+template <class Emit> void memory_barrier_to(Emit&& e) {
+    mem_barrier_to(e, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                   VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+}
+template <class Emit> void transfer_pre_barrier_to(Emit&& e) {
+    mem_barrier_to(e, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                   VK_ACCESS_2_TRANSFER_WRITE_BIT);
+}
+template <class Emit> void transfer_post_barrier_to(Emit&& e) {
+    mem_barrier_to(e, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, kPostTransferStages, kPostTransferDst);
+}
+}  // namespace
 
-void transfer_pre_barrier(VkCommandBuffer cb) {
-    g_gauge_barriers_mem.add(1);
-    VkMemoryBarrier2 b = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-    b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    b.srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
-    b.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-    b.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-    VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-    di.memoryBarrierCount = 1;
-    di.pMemoryBarriers = &b;
-    vkCmdPipelineBarrier2(cb, &di);
+void image_barrier(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkImageLayout to, VkImageAspectFlags aspect, uint32_t base_level,
+                   uint32_t level_count, uint32_t base_layer, uint32_t layer_count) {
+    image_barrier_to(ToCb{cb}, image, from, to, aspect, base_level, level_count, base_layer, layer_count);
 }
+void image_barrier(Rec& r, VkImage image, VkImageLayout from, VkImageLayout to, VkImageAspectFlags aspect, uint32_t base_level,
+                   uint32_t level_count, uint32_t base_layer, uint32_t layer_count) {
+    image_barrier_to(ToRec{r}, image, from, to, aspect, base_level, level_count, base_layer, layer_count);
+}
+void memory_barrier(VkCommandBuffer cb) { memory_barrier_to(ToCb{cb}); }
+void memory_barrier(Rec& r) { memory_barrier_to(ToRec{r}); }
+void transfer_pre_barrier(VkCommandBuffer cb) { transfer_pre_barrier_to(ToCb{cb}); }
+void transfer_pre_barrier(Rec& r) { transfer_pre_barrier_to(ToRec{r}); }
+void transfer_post_barrier(VkCommandBuffer cb) { transfer_post_barrier_to(ToCb{cb}); }
+void transfer_post_barrier(Rec& r) { transfer_post_barrier_to(ToRec{r}); }
 
-void transfer_post_barrier(VkCommandBuffer cb) {
-    g_gauge_barriers_mem.add(1);
-    VkMemoryBarrier2 b = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-    b.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-    b.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-    b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-    b.dstAccessMask = VK_ACCESS_2_UNIFORM_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT |
-                      VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT |
-                      VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
-    VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-    di.memoryBarrierCount = 1;
-    di.pMemoryBarriers = &b;
-    vkCmdPipelineBarrier2(cb, &di);
-}
 
 // ---- submission --------------------------------------------------------------------------------------------------------
 namespace {

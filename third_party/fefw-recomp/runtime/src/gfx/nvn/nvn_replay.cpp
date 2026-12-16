@@ -175,7 +175,7 @@ uint64_t g_pass_verts = 0;      // vertices (indices for indexed draws) times in
 Frame* F = nullptr;
 inline void flush_write_mem_barrier() {
     if (g_pending_write_mem && F) {
-        transfer_post_barrier(F->cmd());
+        transfer_post_barrier(F->rec);
         g_pending_write_mem = false;
         g_wm_last_addr = g_wm_last_size = 0;
     }
@@ -1019,7 +1019,7 @@ void xfb_end_in_pass() {
     if (!g_xfb_began) return;
     VkBuffer cbuf = g_xfb_counter.buffer;
     const VkDeviceSize off = static_cast<VkDeviceSize>(g_xfb_cur) * kXfbSlotBytes;
-    vkCmdEndTransformFeedbackEXT(F->cmd(), 0, 1, &cbuf, &off);
+    F->rec.end_transform_feedback(0, 1, &cbuf, &off);
     g_xfb_began = false;
     g_xfb_have_counter = true;
     g_xfb_slot_written[g_xfb_cur] = true;
@@ -1044,7 +1044,7 @@ bool end_pass(bool to_pass = false, const char* rs_fn = __builtin_FUNCTION(), un
     if (!P.open) {
         if (!to_pass) {
             if (!g_pending.empty()) {
-                memory_barrier(F->cmd());
+                memory_barrier(F->rec);
                 g_pending.clear();
                 g_pending_write_mem = false;
                 g_wm_last_addr = g_wm_last_size = 0;
@@ -1056,12 +1056,12 @@ bool end_pass(bool to_pass = false, const char* rs_fn = __builtin_FUNCTION(), un
     }
     xfb_end_in_pass();
     if (g_occ_in_pass && g_occ_active >= 0) {   // [nvn] occ_in_pass: begun in this pass, so it ends in it; the report reads g_occ_last
-        vkCmdEndQuery(F->cmd(), g_occ_pool, static_cast<uint32_t>(g_occ_active));
+        F->rec.end_query(g_occ_pool, static_cast<uint32_t>(g_occ_active));
         g_occ_last = g_occ_active;
         g_occ_active = -1;
     }
     g_occ_in_pass = false;
-    vkCmdEndRendering(F->cmd());
+    F->rec.end_rendering();
     if (rs_on()) g_rs_pass.end(rs_fn, rs_line, to_pass, g_pass_draws);
     P.open = false;
     P.targets_clean = false;
@@ -1089,7 +1089,7 @@ bool end_pass(bool to_pass = false, const char* rs_fn = __builtin_FUNCTION(), un
                                                                          : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
         if (!P.depth_ro) remember(P.depth.tex, depth_pass_layout(P.depth_ro, P.depth_general));
     } else {
-        memory_barrier(F->cmd());
+        memory_barrier(F->rec);
         g_pending.clear();
         g_pending_write_mem = false;
         g_wm_last_addr = g_wm_last_size = 0;
@@ -1375,7 +1375,7 @@ bool ensure_pass(bool depth_ro = false, bool writes = false, bool depth_general 
             VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
             di.memoryBarrierCount = 1;
             di.pMemoryBarriers = &mb;
-            vkCmdPipelineBarrier2(F->cmd(), &di);
+            F->rec.pipeline_barrier2(&di);
             g_pending.clear();
         }
     }
@@ -1506,12 +1506,12 @@ bool ensure_pass(bool depth_ro = false, bool writes = false, bool depth_general 
                 stable = device().intern_checkpoint(cp);
                 tags[ntags++] = {extent.width, extent.height, S.ncolor, cf, df, stable};
             } else {
-                device().cmd_checkpoint(F->cmd(), cp);
+                if (const char* m = device().intern_checkpoint(cp); m && vkCmdSetCheckpointNV && !device().device_lost()) F->rec.set_checkpoint(m);
             }
         }
-        if (stable) device().cmd_checkpoint_stable(F->cmd(), stable);
+        if (stable && vkCmdSetCheckpointNV && !device().device_lost()) F->rec.set_checkpoint(stable);   // = Device::cmd_checkpoint_stable, through Rec
     }
-    vkCmdBeginRendering(F->cmd(), &ri);
+    F->rec.begin_rendering(&ri);
     P.open = true;
     P.targets_clean = true;
     P.int_outputs = want_int_out;
