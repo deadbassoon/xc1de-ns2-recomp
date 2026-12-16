@@ -38,6 +38,7 @@
 #include "nvn_impl.h"
 #include "nvn_pipeline.h"
 #include "nvn_present_pass.h"
+#include "nvn_rec_hash.h"
 #include "extras/output_pass.h"
 
 namespace nxrt::nvn::be::gpu {
@@ -560,6 +561,7 @@ VkCommandBuffer Frame::prologue() {
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     if (vkBeginCommandBuffer(c, &bi) != VK_SUCCESS) return VK_NULL_HANDLE;
     s.pro_cur = c;
+    rechash::pro_begin(c);
     return c;
 }
 
@@ -951,6 +953,7 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(s.cb, &bi);
+    rechash::sub_begin(s.cb, serial);
     const uint32_t qi = static_cast<uint32_t>(&s - g->slots) * 2;
     if (g->gpool) {
         vkCmdResetQueryPool(s.cb, g->gpool, static_cast<uint32_t>(&s - g->slots) * kGpMax, kGpMax);
@@ -977,6 +980,7 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
         s.pro_next = 0;
         s.pro_cur = s.pro_final = VK_NULL_HANDLE;
         vkBeginCommandBuffer(s.cb, &bi);
+        rechash::sub_begin(s.cb, serial);
         s.timed = false;
         s.gp_n = 0;
         s.gp_labels.clear();
@@ -984,6 +988,7 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
     }
     if (g->gpool && !aborted) gpass_stamp(f, "tail", 0);
     if (g->qpool && !aborted) vkCmdWriteTimestamp(s.cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g->qpool, qi + 1);
+    rechash::sub_end(counters().presents.load(std::memory_order_relaxed));
     vkEndCommandBuffer(s.cb);
     s.pro_final = end_prologue(s);
     if (!unsignalled) {

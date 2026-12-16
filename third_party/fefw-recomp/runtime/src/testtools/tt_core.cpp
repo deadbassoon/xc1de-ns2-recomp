@@ -5,6 +5,7 @@
 #include <psapi.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <chrono>
 #include <cstdio>
@@ -491,7 +492,9 @@ uint64_t frame() { return S().frames.load(); }
 const std::string& out_dir() { return S().out; }
 bool finished() { return S().finished; }
 int exit_code() { return S().exit_code; }
+namespace { std::atomic<uint32_t> g_cp_count{0}; }
 const std::vector<Checkpoint>& checkpoints() { return S().cps; }
+uint32_t checkpoint_count() { return g_cp_count.load(std::memory_order_acquire); }
 uint64_t last_hash() { return S().last_hash; }
 uint64_t chain_hash() { return S().chain; }
 const GameState& last_state() { return S().gs; }
@@ -617,6 +620,7 @@ uint64_t main_frame_count() { return S().frames.load(); }
 
 void add_checkpoint(const std::string& label) {
     State& s = S();
+    g_cp_count.fetch_add(1, std::memory_order_release);
     Checkpoint c;
     c.label = label;
     c.frame = s.frames.load() ? s.frames.load() - 1 : 0;

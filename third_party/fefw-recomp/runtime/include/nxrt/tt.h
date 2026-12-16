@@ -150,6 +150,7 @@ int exit_code();
 // Ends the run now. verdict: "pass" "fail" "crash" "freeze" "timeout" "error". Writes result.json and calls the exit handler.
 void end_run(int code, const char* verdict, const std::string& message);
 const std::vector<Checkpoint>& checkpoints();
+uint32_t checkpoint_count();               // marks issued so far, readable from any thread ([nvn] rec_hash logs a hash at each new mark)
 
 // Hot-path switch for frame_source=svc:N, read by the SVC dispatcher (kernel/svc.cpp): 0 = off.
 namespace detail {
