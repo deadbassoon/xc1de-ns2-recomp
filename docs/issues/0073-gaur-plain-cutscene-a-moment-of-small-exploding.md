@@ -2,10 +2,10 @@
 id: 0073
 title: Gaur Plain cutscene: a moment of small exploding vertices and random black texture flickers at the trigger
 type: bug
-status: fix-ready
+status: reopened
 severity: S2
 area: gfx
-found_in: dev@75edcb6
+found_in: dev@480e7f8
 branch: feature/cutscene-glitch
 plan:
 reports: []
@@ -95,6 +95,15 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    cut. What it did on screen in those runs (one dropped draw, 10-frame shot cadence) was not visible. The black-spike form
    needs the live program to hold another program's shaders instead of null, not seen yet.
 
+11. [user] 2026-12-16 ~12:29, installed dev @ 480e7f8 (bind_snapshot on by default; push_uniforms, ubo_only_rebind on),
+   user ini (shadow_scale 4, DLSS, grass x4, mirror_capture on, present_ahead 1), OBS open, once through the cutscene: still
+   exploding vertices, "less egregiously": a bit on Sharla at the cutscene's start, a bit on the far background cliffs, and on
+   Reyn's body. Log `F:\Games\XB\work\logs\play-1797452822.log` (ma0301 from 105.9 s, exit 263 s): no `draw without a vertex
+   shader`, no warning but one hitch at 161.5 s (61.6 ms, texture uploads). The cliffs are static terrain, not characters:
+   the program-rewrite race (evidence 8) is at most part of it. Suspects left: `mirror_capture` (Fix step 1), and the newer
+   `[nvn] push_uniforms` / `ubo_only_rebind` (the user also saw brief flashes at a warp to the Soldiers' Training Ground
+   the same day, unconfirmed). Fix still on dev as an NVN-correct change.
+
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
 Narrowed; the race is measured (evidence 10), its link to the black spikes is not. Leading hypothesis [read in code + measured correlation]: a record/replay race on
@@ -179,3 +188,5 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
 - 2026-12-16 (xc1de-feature): probe + snapshot fix + unit test built and checked (check.ps1 ok, 166/166 ctest). Probe run: 0 rewritten binds, glitch did not show; cause unconfirmed, fix is NVN-correct hardening. Status fix-ready for the user's try.
 - 2026-12-16 00:18: status in-progress -> fix-ready
 - 2026-12-16 (xc1de-feature, coordinator request): 5 old-behaviour runs, no glitch, 3 with a replayed rewritten bind (evidence 10); 3 more cancelled (queue). Snapshot kept (NVN semantics). Next if it recurs: mirror_capture A/B.
+- 2026-12-16: reopened: user still sees exploding vertices in the cutscene on dev @ 480e7f8 (evidence 11)
+- 2026-12-16 12:34: status fix-ready -> reopened; found_in dev@75edcb6 -> dev@480e7f8
