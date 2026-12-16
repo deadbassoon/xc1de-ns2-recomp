@@ -2,11 +2,11 @@
 id: 0073
 title: Gaur Plain cutscene: a moment of small exploding vertices and random black texture flickers at the trigger
 type: bug
-status: reopened
+status: in-progress
 severity: S2
 area: gfx
 found_in: dev@480e7f8
-branch: feature/cutscene-glitch
+branch: feature/cutscene-vertex
 plan:
 reports: []
 soak:
@@ -198,3 +198,4 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
 - 2026-12-16 (xc1de-feature, coordinator request): 5 old-behaviour runs, no glitch, 3 with a replayed rewritten bind (evidence 10); 3 more cancelled (queue). Snapshot kept (NVN semantics). Next if it recurs: mirror_capture A/B.
 - 2026-12-16: reopened: user still sees exploding vertices in the cutscene on dev @ 480e7f8 (evidence 11)
 - 2026-12-16 12:34: status fix-ready -> reopened; found_in dev@75edcb6 -> dev@480e7f8
+- 2026-12-16 13:20: status reopened -> in-progress; branch feature/cutscene-glitch -> feature/cutscene-vertex
