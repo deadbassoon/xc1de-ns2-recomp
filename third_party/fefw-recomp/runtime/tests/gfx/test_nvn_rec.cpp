@@ -45,6 +45,8 @@ void install_stubs() {
     STUB(vkCmdPushDescriptorSetWithTemplateKHR); STUB(vkCmdPushConstants); STUB(vkCmdBeginRendering); STUB(vkCmdPipelineBarrier2);
     STUB(vkCmdClearAttachments); STUB(vkCmdClearColorImage); STUB(vkCmdClearDepthStencilImage); STUB(vkCmdBeginDebugUtilsLabelEXT);
     STUB(vkCmdUpdateBuffer); STUB(vkCmdCopyBuffer);
+    STUB(vkCmdCopyQueryPoolResults); STUB(vkCmdWriteTimestamp); STUB(vkCmdSetViewport); STUB(vkCmdSetScissor); STUB(vkCmdCopyBufferToImage);
+    STUB(vkCmdCopyImageToBuffer); STUB(vkCmdCopyImage); STUB(vkCmdBlitImage); STUB(vkCmdPipelineBarrier);
 }
 
 const VkCommandBuffer kCb = reinterpret_cast<VkCommandBuffer>(static_cast<uintptr_t>(0xC0FFEE00));
@@ -126,6 +128,8 @@ void value_records() {
     check_one("end_rendering", [](Rec& r) { r.end_rendering(); });
     check_one("query", [](Rec& r) { r.begin_query_indexed(h<VkQueryPool>(5), 3, 0, 0); });
     check_one("checkpoint", [](Rec& r) { static const char m[] = "pass"; r.set_checkpoint(m); });
+    check_one("copy_query", [](Rec& r) { r.copy_query_pool_results(h<VkQueryPool>(6), 4, 3, h<VkBuffer>(7), 64, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT); });
+    check_one("timestamp", [](Rec& r) { r.write_timestamp(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, h<VkQueryPool>(8), 9); });
 }
 
 void pointer_records() {
@@ -232,6 +236,43 @@ void pointer_records() {
     });
     check_one("update_buffer", [](Rec& r) { uint64_t d[3] = {1, 2, 3}; r.update_buffer(h<VkBuffer>(80), 8, sizeof d, d); poison(d); r.sync(); });
     check_one("copy_buffer", [](Rec& r) { VkBufferCopy c[2] = {{0, 16, 8}, {32, 64, 4}}; r.copy_buffer(h<VkBuffer>(81), h<VkBuffer>(82), 2, c); poison(c); r.sync(); });
+    // issue 0083 (A3)
+    check_one("viewport1", [](Rec& r) { VkViewport v[2] = {{0, 0, 64, 32, 0.5f, 0.5f}, {8, 8, 16, 16, 0, 1}}; r.set_viewport(0, 2, v); poison(v); r.sync(); });
+    check_one("scissor1", [](Rec& r) { VkRect2D s[1] = {{{4, 4}, {60, 28}}}; r.set_scissor(0, 1, s); poison(s); r.sync(); });
+    check_one("buffer_to_image", [](Rec& r) {
+        VkBufferImageCopy c[2] = {};
+        c[0].bufferOffset = 256; c[0].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; c[0].imageExtent = {64, 32, 1};
+        c[1].bufferOffset = 8448; c[1].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 1, 0, 1}; c[1].imageExtent = {32, 16, 1};
+        r.copy_buffer_to_image(h<VkBuffer>(83), h<VkImage>(84), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 2, c);
+        poison(c); r.sync();
+    });
+    check_one("image_to_buffer", [](Rec& r) {
+        VkBufferImageCopy c = {};
+        c.bufferOffset = 64; c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; c.imageExtent = {1, 1, 1};
+        r.copy_image_to_buffer(h<VkImage>(85), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, h<VkBuffer>(86), 1, &c);
+        poison(c); r.sync();
+    });
+    check_one("copy_image", [](Rec& r) {
+        VkImageCopy c = {};
+        c.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; c.extent = {1920, 1080, 1};
+        r.copy_image(h<VkImage>(87), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, h<VkImage>(88), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+        poison(c); r.sync();
+    });
+    check_one("blit_image", [](Rec& r) {
+        VkImageBlit b = {};
+        b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        b.srcOffsets[1] = {1920, 1080, 1}; b.dstOffsets[1] = {3840, 2160, 1};
+        r.blit_image(h<VkImage>(89), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, h<VkImage>(90), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
+        poison(b); r.sync();
+    });
+    check_one("barrier1", [](Rec& r) {
+        VkMemoryBarrier m = {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        m.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; m.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+        VkImageMemoryBarrier i = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        i.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; i.newLayout = VK_IMAGE_LAYOUT_GENERAL; i.image = h<VkImage>(91); i.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        r.pipeline_barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &m, 0, nullptr, 1, &i);
+        poison(m); poison(i); r.sync();
+    });
 }
 
 NXTEST(value_records_hash_equal_after_play) {

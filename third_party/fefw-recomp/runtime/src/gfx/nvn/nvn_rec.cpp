@@ -559,6 +559,38 @@ void play_copy_buf(VkCommandBuffer cb, const void* p) {
     const RCopyBuf& r = of<RCopyBuf>(p);
     vkCmdCopyBuffer(cb, r.s, r.d, r.n, r.r);
 }
+
+struct RViewport1 { uint32_t f, n; const VkViewport* p; };
+void play_viewport1(VkCommandBuffer cb, const void* p) { vkCmdSetViewport(cb, of<RViewport1>(p).f, of<RViewport1>(p).n, of<RViewport1>(p).p); }
+struct RScissor1 { uint32_t f, n; const VkRect2D* p; };
+void play_scissor1(VkCommandBuffer cb, const void* p) { vkCmdSetScissor(cb, of<RScissor1>(p).f, of<RScissor1>(p).n, of<RScissor1>(p).p); }
+
+struct RBic { int to_buffer; VkImage i; VkImageLayout l; VkBuffer b; uint32_t n; const VkBufferImageCopy* r; };
+void play_bic(VkCommandBuffer cb, const void* p) {
+    const RBic& r = of<RBic>(p);
+    if (r.to_buffer) vkCmdCopyImageToBuffer(cb, r.i, r.l, r.b, r.n, r.r);
+    else vkCmdCopyBufferToImage(cb, r.b, r.i, r.l, r.n, r.r);
+}
+
+struct RCopyImg { VkImage s; VkImageLayout sl; VkImage d; VkImageLayout dl; uint32_t n; VkFilter f; const VkImageCopy* c; const VkImageBlit* b; };
+void play_copy_img(VkCommandBuffer cb, const void* p) {
+    const RCopyImg& r = of<RCopyImg>(p);
+    if (r.b) vkCmdBlitImage(cb, r.s, r.sl, r.d, r.dl, r.n, r.b, r.f);
+    else vkCmdCopyImage(cb, r.s, r.sl, r.d, r.dl, r.n, r.c);
+}
+
+struct RBarrier1 {
+    VkPipelineStageFlags ss, ds;
+    VkDependencyFlags fl;
+    uint32_t nm, nb, ni;
+    const VkMemoryBarrier* m;
+    const VkBufferMemoryBarrier* b;
+    const VkImageMemoryBarrier* i;
+};
+void play_barrier1(VkCommandBuffer cb, const void* p) {
+    const RBarrier1& r = of<RBarrier1>(p);
+    vkCmdPipelineBarrier(cb, r.ss, r.ds, r.fl, r.nm, r.m, r.nb, r.b, r.ni, r.i);
+}
 }  // namespace
 
 void Rec::enc_blend_constants(const float c[4]) {
@@ -805,6 +837,88 @@ void Rec::enc_copy_buffer(VkBuffer s, VkBuffer d, uint32_t n, const VkBufferCopy
     r->d = d;
     r->n = n;
     r->r = put(cur, rg, n);
+}
+
+void Rec::enc_viewport1(uint32_t f, uint32_t n, const VkViewport* p) {
+    FRONT(vkCmdSetViewport, f, n, p);
+    void* pl = alloc(r8(sizeof(RViewport1)) + arr(p, n), play_viewport1);
+    auto* r = at<RViewport1>(pl);
+    uint8_t* cur = static_cast<uint8_t*>(pl) + r8(sizeof(RViewport1));
+    r->f = f;
+    r->n = n;
+    r->p = put(cur, p, n);
+}
+
+void Rec::enc_scissor1(uint32_t f, uint32_t n, const VkRect2D* p) {
+    FRONT(vkCmdSetScissor, f, n, p);
+    void* pl = alloc(r8(sizeof(RScissor1)) + arr(p, n), play_scissor1);
+    auto* r = at<RScissor1>(pl);
+    uint8_t* cur = static_cast<uint8_t*>(pl) + r8(sizeof(RScissor1));
+    r->f = f;
+    r->n = n;
+    r->p = put(cur, p, n);
+}
+
+void Rec::enc_bic(int to_buffer, VkImage i, VkImageLayout l, VkBuffer b, uint32_t n, const VkBufferImageCopy* rg) {
+    if (to_buffer) {
+        FRONT(vkCmdCopyImageToBuffer, i, l, b, n, rg);
+    } else {
+        FRONT(vkCmdCopyBufferToImage, b, i, l, n, rg);
+    }
+    void* pl = alloc(r8(sizeof(RBic)) + arr(rg, n), play_bic);
+    auto* r = at<RBic>(pl);
+    uint8_t* cur = static_cast<uint8_t*>(pl) + r8(sizeof(RBic));
+    r->to_buffer = to_buffer;
+    r->i = i;
+    r->l = l;
+    r->b = b;
+    r->n = n;
+    r->r = put(cur, rg, n);
+}
+
+void Rec::enc_copy_image(VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageCopy* c, const VkImageBlit* b, VkFilter f) {
+    if (b) {
+        FRONT(vkCmdBlitImage, s, sl, d, dl, n, b, f);
+    } else {
+        FRONT(vkCmdCopyImage, s, sl, d, dl, n, c);
+    }
+    void* pl = alloc(r8(sizeof(RCopyImg)) + (b ? arr(b, n) : arr(c, n)), play_copy_img);
+    auto* r = at<RCopyImg>(pl);
+    uint8_t* cur = static_cast<uint8_t*>(pl) + r8(sizeof(RCopyImg));
+    r->s = s;
+    r->sl = sl;
+    r->d = d;
+    r->dl = dl;
+    r->n = n;
+    r->f = f;
+    r->c = b ? nullptr : put(cur, c, n);
+    r->b = b ? put(cur, b, n) : nullptr;
+}
+
+void Rec::enc_barrier1(VkPipelineStageFlags ss, VkPipelineStageFlags ds, VkDependencyFlags fl, uint32_t nm, const VkMemoryBarrier* m, uint32_t nb,
+                       const VkBufferMemoryBarrier* b, uint32_t ni, const VkImageMemoryBarrier* i) {
+    bool chained = false;
+    for (uint32_t k = 0; k < nm && !chained; ++k) chained = m[k].pNext != nullptr;
+    for (uint32_t k = 0; k < nb && !chained; ++k) chained = b[k].pNext != nullptr;
+    for (uint32_t k = 0; k < ni && !chained; ++k) chained = i[k].pNext != nullptr;
+    if (chained) {
+        sync();
+        vkCmdPipelineBarrier(cb_, ss, ds, fl, nm, m, nb, b, ni, i);
+        return;
+    }
+    FRONT(vkCmdPipelineBarrier, ss, ds, fl, nm, m, nb, b, ni, i);
+    void* pl = alloc(r8(sizeof(RBarrier1)) + arr(m, nm) + arr(b, nb) + arr(i, ni), play_barrier1);
+    auto* r = at<RBarrier1>(pl);
+    uint8_t* cur = static_cast<uint8_t*>(pl) + r8(sizeof(RBarrier1));
+    r->ss = ss;
+    r->ds = ds;
+    r->fl = fl;
+    r->nm = nm;
+    r->nb = nb;
+    r->ni = ni;
+    r->m = put(cur, m, nm);
+    r->b = put(cur, b, nb);
+    r->i = put(cur, i, ni);
 }
 
 }  // namespace nxrt::nvn

@@ -144,6 +144,10 @@ public:
     void end_debug_label() { cmd<&vkCmdEndDebugUtilsLabelEXT>(); }
     void set_checkpoint(const void* marker) { cmd<&vkCmdSetCheckpointNV>(marker); }   // an interned, stable marker (Device::intern_checkpoint)
     void fill_buffer(VkBuffer b, VkDeviceSize o, VkDeviceSize n, uint32_t v) { cmd<&vkCmdFillBuffer>(b, o, n, v); }
+    void copy_query_pool_results(VkQueryPool p, uint32_t f, uint32_t n, VkBuffer d, VkDeviceSize o, VkDeviceSize st, VkQueryResultFlags fl) {
+        cmd<&vkCmdCopyQueryPoolResults>(p, f, n, d, o, st, fl);
+    }
+    void write_timestamp(VkPipelineStageFlagBits s, VkQueryPool p, uint32_t q) { cmd<&vkCmdWriteTimestamp>(s, p, q); }
 
     // ---- pointer arguments: the data is copied into the record ----
     void set_blend_constants(const float c[4]) { if (!loop_) vkCmdSetBlendConstants(cb_, c); else enc_blend_constants(c); }
@@ -199,6 +203,26 @@ public:
         if (!loop_) vkCmdUpdateBuffer(cb_, b, o, n, d); else enc_update_buffer(b, o, n, d);
     }
     void copy_buffer(VkBuffer s, VkBuffer d, uint32_t n, const VkBufferCopy* r) { if (!loop_) vkCmdCopyBuffer(cb_, s, d, n, r); else enc_copy_buffer(s, d, n, r); }
+    // Issue 0083 (A3): the direct sites that synced most (reports, copies, masked clears, write-backs) record through these.
+    void set_viewport(uint32_t f, uint32_t n, const VkViewport* p) { if (!loop_) vkCmdSetViewport(cb_, f, n, p); else enc_viewport1(f, n, p); }
+    void set_scissor(uint32_t f, uint32_t n, const VkRect2D* p) { if (!loop_) vkCmdSetScissor(cb_, f, n, p); else enc_scissor1(f, n, p); }
+    void copy_buffer_to_image(VkBuffer s, VkImage d, VkImageLayout l, uint32_t n, const VkBufferImageCopy* r) {
+        if (!loop_) vkCmdCopyBufferToImage(cb_, s, d, l, n, r); else enc_bic(0, d, l, s, n, r);
+    }
+    void copy_image_to_buffer(VkImage s, VkImageLayout l, VkBuffer d, uint32_t n, const VkBufferImageCopy* r) {
+        if (!loop_) vkCmdCopyImageToBuffer(cb_, s, l, d, n, r); else enc_bic(1, s, l, d, n, r);
+    }
+    void copy_image(VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageCopy* r) {
+        if (!loop_) vkCmdCopyImage(cb_, s, sl, d, dl, n, r); else enc_copy_image(s, sl, d, dl, n, r, nullptr, VK_FILTER_NEAREST);
+    }
+    void blit_image(VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageBlit* r, VkFilter f) {
+        if (!loop_) vkCmdBlitImage(cb_, s, sl, d, dl, n, r, f); else enc_copy_image(s, sl, d, dl, n, nullptr, r, f);
+    }
+    // The Vulkan 1.0 barrier (a few direct sites use it; inline must keep making the same call).
+    void pipeline_barrier(VkPipelineStageFlags ss, VkPipelineStageFlags ds, VkDependencyFlags fl, uint32_t nm, const VkMemoryBarrier* m, uint32_t nb,
+                          const VkBufferMemoryBarrier* b, uint32_t ni, const VkImageMemoryBarrier* i) {
+        if (!loop_) vkCmdPipelineBarrier(cb_, ss, ds, fl, nm, m, nb, b, ni, i); else enc_barrier1(ss, ds, fl, nm, m, nb, b, ni, i);
+    }
 
     static constexpr size_t kChunkWords = 8192;   // 64 KiB; a larger record gets a chunk of its own
 
@@ -236,6 +260,12 @@ private:
     void enc_label(const VkDebugUtilsLabelEXT* l);
     void enc_update_buffer(VkBuffer b, VkDeviceSize o, VkDeviceSize n, const void* d);
     void enc_copy_buffer(VkBuffer s, VkBuffer d, uint32_t n, const VkBufferCopy* r);
+    void enc_viewport1(uint32_t f, uint32_t n, const VkViewport* p);
+    void enc_scissor1(uint32_t f, uint32_t n, const VkRect2D* p);
+    void enc_bic(int to_buffer, VkImage i, VkImageLayout l, VkBuffer b, uint32_t n, const VkBufferImageCopy* r);
+    void enc_copy_image(VkImage s, VkImageLayout sl, VkImage d, VkImageLayout dl, uint32_t n, const VkImageCopy* c, const VkImageBlit* b, VkFilter f);
+    void enc_barrier1(VkPipelineStageFlags ss, VkPipelineStageFlags ds, VkDependencyFlags fl, uint32_t nm, const VkMemoryBarrier* m, uint32_t nb,
+                      const VkBufferMemoryBarrier* b, uint32_t ni, const VkImageMemoryBarrier* i);
 
     VkCommandBuffer cb_ = VK_NULL_HANDLE;
     bool loop_ = false;      // records instead of calling (loopback or thread)
