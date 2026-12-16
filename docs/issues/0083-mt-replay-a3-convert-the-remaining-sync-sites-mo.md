@@ -49,7 +49,7 @@ call, plan A5 / G1).
 ## Repro
 1. perf_rotate, `nvn.replay_backend=thread, nvn.replay_stats=600`: the `backend thread:` rstats lines (syncs/frame by direct site).
 
-## Regression check (plan guards)
+## Guards (plan)
 A2's guards (rec_hash 0 mismatches / 0 unsynced on perf_rotate, cutscene_glitch_0073, film_0027, event_theater_0026, save_pictures_0011 +
 check; validation: no new VUID; device-lost path once) + `@shot` pairs inline/thread at fixed frames (0007's compare tolerance) + film_slots
 pacing. Perf: A B A B CPU-side (OBS may be attached), inline vs thread, front ms/frame and us/draw; syncs/frame single-digit.
