@@ -1,0 +1,36 @@
+# Issue 0091: the Event Theater close-up of issue 0073 with the frame strip instead of shots (no GPU waits): menu path of event_theater_0073.tt, 110 s to the close-up, then 4200 frames (~35 s) with no @shot, one shot at the end.
+#   powershell -File tools\dev\agent-run.ps1 -Save film-0027 -Script tests\tt\event_theater_0091_strip.tt -Seconds 300 -Strip 1 -UserIni -Set hdr.mode=off,nvn.mirror_capture=0,nvn.present_ahead=0,nvn.mirror_gfx_storage_writeback=1
+@timeout 0
+@sleep 75000
+@shot title
+press A for 12
+@sleep 6000
+@shot menu
+press DOWN for 12
+@sleep 800
+press DOWN for 12
+@sleep 800
+@shot menu_event_theater
+press A for 12
+@sleep 6000
+@shot theater
+press A for 12
+@sleep 6000
+@shot main_story
+press A for 12
+@sleep 6000
+@shot chapter1
+press DOWN for 12
+@sleep 2000
+@shot chapter1_pick
+press A for 12
+@log et0073  cutscene picked
+@sleep 3000
+@log et0073  skip to the close-up
+@sleep 110000
+@log et0073  shots begin
+wait 4200
+@shot end
+@log et0073  shots end
+@sleep 3000
+@pass

@@ -28,6 +28,11 @@
   Verdict: FAIL on a crash, freeze, fatal or device-lost report, or no presented frames; otherwise PASS (errors in
   the log are counted and listed, not judged: compare with a baseline run). With -Script the testtools verdict
   (result.json) decides.
+  HDR: the sandbox gets the same [hdr] settings as play (controls.ini is copied, reference.ini has mode = auto), but the output is
+  decided by the display the borderless window opens on (the primary one): summary.json "output" quotes the runtime's HDR and swapchain
+  lines. With the user's HDR monitor off (only a virtual display) every run is SDR8 whatever the settings. -Hdr asks for HDR and adds
+  a "why" line when the run was SDR; it does not change the verdict. Turn the HDR monitor on (primary) first.
+  -Strip N: frame strip (docs/DIAGNOSTICS.md): the run folder gets strip\strip.raw and the scan result in summary.json "strip".
 #>
 param(
     [string]$Build = '',
@@ -45,6 +50,8 @@ param(
     [switch]$Sound,
     [int]$Wait = 0,    # seconds to wait for another run's lock and for a sandbox game to end (0: refuse at once)
     [switch]$Windowed,   # the sandbox controls.ini gets [display] window_mode = windowed, so [gfx] window_width/height size a real window (the install's borderless takes the desktop size)
+    [int]$Strip = 0,     # [shot] strip = N: every Nth presented frame read back small without a GPU wait (issue 0091); scanned after the run by tools\dev\strip_scan.py
+    [switch]$Hdr,        # run with the user's HDR setup ([hdr] mode = auto); says so in the summary when the window did not land on an HDR display (issue 0091)
     [switch]$UserIni   # run on the install's nxrt.ini instead of tests\ini\reference.ini
 )
 . "$PSScriptRoot\common.ps1"
@@ -256,6 +263,8 @@ try {
     $envs['NXRT_NVN_PRESENT_INTERVAL_HZ'] = $hz
     if ($lang) { $envs['NXRT_SYSTEM_LANGUAGE'] = $lang }
     if ($DebugMode -or $Shots) { $envs['NXRT_DEBUG_ENABLED'] = '1' }
+    if ($Hdr) { $envs['NXRT_HDR_MODE'] = 'auto' }
+    if ($Strip -gt 0) { $envs['NXRT_SHOT_STRIP'] = [string]$Strip; $envs['NXRT_SHOT_STRIP_DIR'] = Join-Path $run 'strip'; $envs['NXRT_DEBUG_ENABLED'] = '1' }
     if ($Shots) { $envs['NXRT_NVN_SHOT_FRAMES'] = $Shots; $envs['NXRT_NVN_SHOT_DIR'] = Join-Path $run 'shots'; New-Item -ItemType Directory -Force -Path (Join-Path $run 'shots') | Out-Null }
     if ($Script) {
         $envs['NXRT_TEST_SCRIPT'] = (Resolve-Path $Script).Path
@@ -349,6 +358,31 @@ if (Test-Path -LiteralPath $log) {
     }
 }
 $verdict = 'PASS'; $why = @()
+$output = [ordered]@{}
+if (Test-Path -LiteralPath $log) {
+    foreach ($l in Get-Content -LiteralPath $log -TotalCount 600) {
+        if ($l -match 'gfx: HDR: surface offers') { $output['display'] = ($l -replace '^\[[^\]]*\]\s*', '') }
+        elseif ($l -match 'gfx: HDR: mode') { $output['hdr'] = ($l -replace '^\[[^\]]*\]\s*', '') }
+        elseif ($l -match 'gfx: swapchain ' -and -not $output.Contains('swapchain')) { $output['swapchain'] = ($l -replace '^\[[^\]]*\]\s*', '') }
+    }
+}
+if ($Hdr -and -not ($output['hdr'] -match 'scene HDR')) { $why += "-Hdr asked, but the run was SDR: $($output['display'])" }
+$stripScan = $null; $stripExit = $null
+$stripRaw = Join-Path $run 'strip\strip.raw'
+if ($Strip -gt 0 -and (Test-Path -LiteralPath $stripRaw)) {
+    # a scan failure must never cost the run's verdict: stderr to its own file, errors not terminating, exit code recorded (1 = flagged)
+    $stripScanOut = Join-Path $run 'strip\scan.txt'
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try {
+        & py -3 (Join-Path $PSScriptRoot 'strip_scan.py') $stripRaw --out (Join-Path $run 'strip\flagged') 1> $stripScanOut 2> (Join-Path $run 'strip\scan.err.txt')
+        $stripExit = $LASTEXITCODE
+    } catch { $stripExit = -1 }
+    $ErrorActionPreference = $eap
+    $stripScan = ''
+    if (Test-Path -LiteralPath $stripScanOut) { $stripScan = (Get-Content -LiteralPath $stripScanOut -TotalCount 40 | Out-String).Trim() }
+    if ($stripExit -gt 1 -or $stripExit -lt 0) { $stripScan = "scan failed (exit $stripExit, see strip\scan.err.txt)`n$stripScan" }
+    Write-Host $stripScan
+}
 if ($reports.Count) { $verdict = 'FAIL'; $why += "reports: $($reports -join ', ')" }
 if ($frames -eq 0) { $verdict = 'FAIL'; $why += 'no presented frames (no hitch summary in the log)' }
 if (-not $stopped -and -not $Script) { $verdict = 'FAIL'; $why += "the game exited by itself after less than $Seconds s (code $code)" }
@@ -361,7 +395,7 @@ $summary = [ordered]@{
     seconds = $Seconds; stopped_by_script = $stopped; exit_code = $code; frames = $frames
     last_hitch = ($hitch | Select-Object -Last 2); errors = $errors.Count; warnings = $warnCount
     top_errors = @($distinctErr | ForEach-Object { "$($_.Count)x $($_.Name)" }); missing_shader_files = $missing
-    ini = $iniMode; settings = $settings; ini_keys = $iniKeys; reports = $reports; run_dir = $run; log = $log; sets = $sets
+    ini = $iniMode; output = $output; strip = $stripScan; strip_scan_exit = $stripExit; settings = $settings; ini_keys = $iniKeys; reports = $reports; run_dir = $run; log = $log; sets = $sets
 }
 $summary | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $run 'summary.json') -Encoding utf8
 Write-Host ''
