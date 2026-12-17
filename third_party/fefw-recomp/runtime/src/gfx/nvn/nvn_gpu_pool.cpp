@@ -9,7 +9,9 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <cstdio>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <memory>
 #include <string>
@@ -775,9 +777,18 @@ bool gpu_wr_done(const Mirror& m, uint64_t first, uint64_t last) {   // no page 
 //  4 first-use copy over GPU-only bytes: a page's first use (again) copies the pool's bytes over such bytes.
 uint32_t presents_now();
 bool bits_any(const std::atomic<uint64_t>* bm, uint64_t first, uint64_t last);
-bool vb_clobber_trace_on() {
-    static const bool on = config_get_bool("nvn", "trace_vb_clobber", false);
-    return on;
+// trace_vb_clobber = 1: kinds 0-6; = N >= 2: kind 7 only, uniform reads served from a snapshot in the window [N, N + 40) seconds after start.
+int vb_clobber_mode() {
+    static const int v = static_cast<int>(config_get_int("nvn", "trace_vb_clobber", 0));
+    return v;
+}
+bool vb_clobber_trace_on() { return vb_clobber_mode() != 0; }
+const auto g_clob_t0 = std::chrono::steady_clock::now();
+bool clob_window_open() {   // kind 7 (mode >= 2): inside the window
+    const int m = vb_clobber_mode();
+    if (m < 2) return false;
+    const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_clob_t0).count();
+    return t >= m && t < m + 40;
 }
 bool snap_track_on() { return cpu_snapshot_on() && !mirror_capture_on(); }   // snapshots exist only without the capture (resolve_read)
 constexpr int kClobKinds = 7;
@@ -801,13 +812,88 @@ const char* clob_hash(uint16_t i) {
     return i < g_clob_hashes.size() ? g_clob_hashes[i].c_str() : "?";
 }
 // Kind 5: the uniform reads of this submission served from a CPU snapshot (render thread), compared with the pool when its recording ends.
-struct ClobUboRead { const uint8_t* host; const uint8_t* snap; uint64_t size, gpu; };
+struct ClobUboRead { const uint8_t* host; const uint8_t* snap; uint64_t size, gpu; int stage = -1, idx = -1; uint64_t decl = 0; const char* hash = "?"; };
 std::vector<ClobUboRead> g_clob_ubo;
 std::unordered_map<uint64_t, const uint8_t*> g_clob_ubo_blk;   // block key -> its snapshot bytes (this submission)
+struct ClobCtx { int stage = -1, idx = -1; uint64_t decl = 0; const char* hash = "?"; } g_clob_ctx;   // render thread: the uniform read being resolved
 void clob_ubo_read(const uint8_t* host, const uint8_t* snap, uint64_t size, uint64_t gpu) {
-    if (snap && g_clob_ubo.size() < 16384) g_clob_ubo.push_back({host, snap, size, gpu});
+    if (vb_clobber_mode() >= 2 && !clob_window_open()) return;
+    if (snap && g_clob_ubo.size() < 16384) g_clob_ubo.push_back({host, snap, size, gpu, g_clob_ctx.stage, g_clob_ctx.idx, g_clob_ctx.decl, g_clob_ctx.hash});
+}
+// Kind 7 (trace_vb_clobber = N >= 2, issue 0073): each snapshot-served uniform read of the window, compared over its declared size (not the
+// slack) with the pool at the end of its own recording and at every later recording end while its submission is in flight; every first
+// difference is logged with the stage, slot and shader, and a table per (shader, stage, slot, size) when the window closes.
+void clob_window_end(const std::vector<ClobUboRead>& reads) {
+    struct Late { uint64_t ser, gpu, decl; const uint8_t* host; std::vector<uint8_t> snap; int64_t t_ns; int stage, idx; const char* hash; bool hit; const uint8_t* sptr; bool shit; };
+    struct Agg { int64_t reads = 0, own = 0, late = 0, own_slack = 0, late_slack = 0, smem = 0; };
+    static std::deque<Late> late;
+    static std::map<std::string, Agg> agg;
+    static bool dumped = false;
+    static int64_t lines = 0;
+    const uint64_t done = poll_completed();
+    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    auto key = [](const char* h, int st, int ix, uint64_t decl) {
+        char k[160]; std::snprintf(k, sizeof k, "%s st%d ubo%d %llu B", h ? h : "?", st, ix, static_cast<unsigned long long>(decl)); return std::string(k);
+    };
+    auto diff = [](const uint8_t* a, const uint8_t* b, uint64_t n, uint64_t* at) {
+        uint64_t nd = 0; *at = UINT64_MAX;
+        for (uint64_t i = 0; i < n; ++i) if (a[i] != b[i]) { ++nd; if (*at == UINT64_MAX) *at = i; }
+        return nd;
+    };
+    auto log = [&](const char* when, uint64_t gpu, uint64_t decl, int st, int ix, const char* h, const uint8_t* host, const uint8_t* snap, uint64_t nd, uint64_t at, uint64_t ser, int64_t us) {
+        if (++lines > 4000) return;
+        float hv[4] = {}, sv[4] = {};
+        const uint64_t a = at & ~uint64_t{15};
+        std::memcpy(hv, host + a, static_cast<size_t>(std::min<uint64_t>(16, decl - a)));
+        std::memcpy(sv, snap + a, static_cast<size_t>(std::min<uint64_t>(16, decl - a)));
+        NXLOG_I(kTag, "trace_vb_clobber [7] %s: ubo 0x%llx decl %llu B stage %d slot %d shader %s: %llu B differ from +0x%llx: snapshot %g %g %g %g, pool %g %g %g %g; serial %llu (done %llu, recording %llu), %lld us after",
+                when, static_cast<unsigned long long>(gpu), static_cast<unsigned long long>(decl), st, ix, h, static_cast<unsigned long long>(nd),
+                static_cast<unsigned long long>(at), sv[0], sv[1], sv[2], sv[3], hv[0], hv[1], hv[2], hv[3], static_cast<unsigned long long>(ser),
+                static_cast<unsigned long long>(done), static_cast<unsigned long long>(current_serial()), static_cast<long long>(us));
+    };
+    auto smem_check = [&](Late& l, const char* when) {   // the snapshot's own memory (upload ring) changed after its recording ended
+        if (l.shit) return;
+        uint64_t at = 0;
+        const uint64_t nd = diff(l.sptr, l.snap.data(), l.snap.size(), &at);
+        if (!nd) return;
+        l.shit = true;
+        agg[key(l.hash, l.stage, l.idx, l.decl)].smem++;
+        log(when, l.gpu, l.snap.size(), l.stage, l.idx, l.hash, l.sptr, l.snap.data(), nd, at, l.ser, (now_ns - l.t_ns) / 1000);
+    };
+    while (!late.empty() && late.front().ser <= done) { smem_check(late.front(), "SNAPSHOT MEMORY changed by GPU completion"); late.pop_front(); }
+    for (Late& l : late) {
+        if (l.ser != current_serial()) smem_check(l, "SNAPSHOT MEMORY changed in flight");
+        if (l.hit || l.ser == current_serial()) continue;
+        uint64_t at = 0;
+        const uint64_t nd = diff(l.host, l.snap.data(), l.decl, &at);
+        uint64_t ats = 0;
+        const uint64_t nds = diff(l.host + l.decl, l.snap.data() + l.decl, l.snap.size() - l.decl, &ats);
+        if (!nd && !nds) continue;
+        l.hit = true;
+        Agg& g = agg[key(l.hash, l.stage, l.idx, l.decl)];
+        if (nd) { g.late++; log("changed in flight", l.gpu, l.decl, l.stage, l.idx, l.hash, l.host, l.snap.data(), nd, at, l.ser, (now_ns - l.t_ns) / 1000); }
+        else { g.late_slack++; if (g.late_slack <= 3) log("slack changed in flight", l.gpu, l.snap.size(), l.stage, l.idx, l.hash, l.host, l.snap.data(), nds, ats + l.decl, l.ser, (now_ns - l.t_ns) / 1000); }
+    }
+    for (const ClobUboRead& r : reads) {
+        const uint64_t decl = std::min<uint64_t>(r.decl ? r.decl : r.size, r.size);
+        Agg& g = agg[key(r.hash, r.stage, r.idx, decl)];
+        g.reads++;
+        uint64_t at = 0;
+        const uint64_t nd = diff(r.host, r.snap, decl, &at);
+        if (nd) { g.own++; log("changed before its recording ended", r.gpu, decl, r.stage, r.idx, r.hash, r.host, r.snap, nd, at, current_serial(), 0); }
+        else if (diff(r.host + decl, r.snap + decl, r.size - decl, &at)) g.own_slack++;
+        if (r.size <= 4096 && late.size() < 65536)
+            late.push_back({current_serial(), r.gpu, decl, r.host, std::vector<uint8_t>(r.snap, r.snap + r.size), now_ns, r.stage, r.idx, r.hash, false, r.snap, false});
+    }
+    if (!dumped && !clob_window_open() && !agg.empty()) {
+        dumped = true;
+        for (const auto& [k, g] : agg)
+            NXLOG_I(kTag, "trace_vb_clobber [7] table: %s: %lld snapshot reads, %lld changed before the recording ended, %lld changed in flight; slack only: %lld / %lld; snapshot memory changed: %lld",
+                    k.c_str(), (long long)g.reads, (long long)g.own, (long long)g.late, (long long)g.own_slack, (long long)g.late_slack, (long long)g.smem);
+    }
 }
 void clob_ubo_end() {
+    if (vb_clobber_mode() >= 2) { clob_window_end(g_clob_ubo); g_clob_ubo.clear(); g_clob_ubo_blk.clear(); return; }
     if (g_clob_ubo.empty()) { g_clob_ubo_blk.clear(); return; }
     int64_t reads = 0;
     for (const ClobUboRead& r : g_clob_ubo) {
@@ -2119,6 +2205,10 @@ bool snap_gpu_copy(const BufRef& src, uint64_t back, uint64_t len, const UploadA
     vkCmdCopyBuffer(pc, src.buffer, u.buffer, 1, &c);
     memory_barrier(pc);
     return true;
+}
+
+void snap_ubo_ctx(int stage, int idx, uint64_t decl, const char* hash) {   // [nvn] trace_vb_clobber kind 7: what the next uniform read is for
+    g_clob_ctx = {stage, idx, decl, hash ? hash : "?"};
 }
 
 BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {

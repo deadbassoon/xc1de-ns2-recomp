@@ -3347,9 +3347,12 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
                         // shader reads past the declared size too. Resolved with the declared size only, a snapshot ended there and the binding's
                         // range with it (robustBufferAccess2: zeros past it), which is the collapse described below: Dunban's hair in the Event
                         // Theater exploded with [nvn] mirror_capture = 0 (upstream #13).
-                        const VkDeviceSize rsize = bind.size ? std::min<VkDeviceSize>(bind.size + 64, 65536) : 0;
+                        static const bool no_slack = (nxrt::config_get_int("nvn", "snap_paths", 15) & 128) != 0;   // issue 0073 experiment: no 64 B slack
+                        const VkDeviceSize rsize = bind.size ? std::min<VkDeviceSize>(bind.size + (no_slack ? 0 : 64), 65536) : 0;
+                        snap_ubo_ctx(d.nvn_stage, idx, bind.size, S.stage[d.nvn_stage] ? S.stage[d.nvn_stage]->hash.c_str() : "?");
                         BufRef br = resolve_read(bind.addr, rsize, kReadUniform);
                         if (!br.ok && rsize != bind.size) br = resolve_read(bind.addr, bind.size, kReadUniform);   // the slack is past the pool's end
+                        snap_ubo_ctx(-1, -1, 0, nullptr);
                         const VkDeviceSize align = device().properties().limits.minUniformBufferOffsetAlignment;
                         const float ufs = ufs_scale_for(d, idx);
                         const bool tsr = d.nvn_stage == kVertex && idx == 0 && bind.size >= 272 && extras::temporal_wanted() && S.depth_tex;
@@ -3358,7 +3361,7 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
                         // 48 bytes (three rows), and a binding of exactly 48 makes robustBufferAccess return zeros for that row:
                         // gl_Position.w becomes 0, the caster collapses, the cascade maps stay empty and the sun leaks through the
                         // roof (HANDOVER 28.9). Bind the block plus one matrix row of slack, taken from the same pool bytes.
-                        constexpr VkDeviceSize kBlockSlack = 64;
+                        const VkDeviceSize kBlockSlack = no_slack ? 0 : 64;
                         const VkDeviceSize want = std::min<VkDeviceSize>((bind.size ? bind.size : 65536) + kBlockSlack, 65536);
                         bool bound_tsr = false;
                         if (br.ok && tsr && ufs == 1.0f) {
@@ -3525,6 +3528,14 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
                                 } else {
                                     device().destroy_buffer(tmp);
                                 }
+                            }
+                        }
+                        {   // [nvn] snap_paths bit 64 (issue 0073 experiment): a read-only graphics storage buffer from a CPU snapshot, like the
+                            // uniform blocks the same draw reads (they come from a snapshot taken now; the storage buffer is read at GPU time)
+                            static const int sp = static_cast<int>(nxrt::config_get_int("nvn", "snap_paths", 15));
+                            if ((sp & 64) && read_only_gfx && br.ok && bi.buffer == br.buffer && bind.size && !g_shadowing) {
+                                const BufRef sr = resolve_read(bind.addr, bind.size, kReadVertex);
+                                if (sr.ok && sr.buffer != br.buffer) bi = {sr.buffer, sr.offset, std::min<VkDeviceSize>(bind.size, sr.avail)};
                             }
                         }
                         if (br.ok && !read_only_gfx) gpu_wrote(bind.addr, bi.range, kWriteStorage);      // a storage buffer may be written by the shader
