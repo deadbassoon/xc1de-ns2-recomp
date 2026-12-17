@@ -702,10 +702,12 @@ bool cpu_snapshot_on() {
     static const bool on = config_get_bool("nvn", "mirror_cpu_snapshot", true);
     return on;
 }
-// [nvn] snap_paths (debug key, issue 0073 bisection): which snapshot paths run; 1 vertex / index reads, 2 uniform reads (resolve_read),
-// 4 mirror_fill, 8 the wanted-page copies of mirror_begin_submit. Default 15 (all).
+// [nvn] snap_paths (debug key, issue 0073): which snapshot paths run; 1 vertex / index reads, 2 uniform reads (resolve_read),
+// 4 mirror_fill, 8 the wanted-page copies of mirror_begin_submit. Default 13: no uniform snapshot. A uniform block is read from the pool
+// at GPU time: the hair's shader reads past the declared block (the slack, kBlockSlack) into the next allocation, which the game writes after
+// the recording; a record-time snapshot holds the old bytes there (Dunban's hair exploded with mirror_capture = 0, upstream #13).
 int snap_paths() {
-    static const int v = static_cast<int>(config_get_int("nvn", "snap_paths", 15));
+    static const int v = static_cast<int>(config_get_int("nvn", "snap_paths", 13));
     return v;
 }
 Frame* g_cur_frame = nullptr;           // the submission being recorded (mirror_begin_submit)
@@ -2194,19 +2196,6 @@ void mirror_capture_end(Rec& r) {
     memory_barrier(r);
 }
 
-// [nvn] snap_paths bit 16 (issue 0073 experiment): a uniform snapshot is copied by the GPU from the pool at the start of its submission
-// (the prologue) instead of by memcpy when the draw is recorded: the bytes the pool holds when the GPU starts the submission.
-// `src` resolves the read at `back` bytes into the snapshot; false (memcpy instead) when the import does not hold the whole range.
-bool snap_gpu_copy(const BufRef& src, uint64_t back, uint64_t len, const UploadAlloc& u) {
-    if (!(snap_paths() & 16) || !g_cur_frame || !src.buffer || src.offset < back || src.avail + back < len) return false;
-    VkCommandBuffer pc = g_cur_frame->prologue();
-    if (!pc) return false;
-    const VkBufferCopy c{src.offset - back, u.offset, len};
-    vkCmdCopyBuffer(pc, src.buffer, u.buffer, 1, &c);
-    memory_barrier(pc);
-    return true;
-}
-
 void snap_ubo_ctx(int stage, int idx, uint64_t decl, const char* hash) {   // [nvn] trace_vb_clobber kind 7: what the next uniform read is for
     g_clob_ctx = {stage, idx, decl, hash ? hash : "?"};
 }
@@ -2250,20 +2239,6 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
             clob_snap_hit(*m, poff, size, use, "pool");
             g_st_snap_gpuwr++;
             return out;
-        }
-        if (use == kReadUniform && (snap_paths() & 32)) {   // issue 0073 experiment: no uniform snapshot over pages a GPU write ever touched
-            uint64_t wr = 0;
-            for (uint64_t p = first; p <= last; ++p) wr = std::max(wr, m->gpu_wr[static_cast<size_t>(p)]);
-            if (wr) {
-                static std::atomic<int64_t> n{0};
-                const int64_t k = n.fetch_add(1, std::memory_order_relaxed) + 1;
-                if (k <= 40 || (k & 4095) == 0)
-                    NXLOG_I(kTag, "snap_paths 32: uniform read 0x%llx %llu B (pool %p +0x%llx) over GPU-written pages (last write serial %llu, done %llu, recording %llu), read from the pool (#%lld)",
-                            static_cast<unsigned long long>(gpu_address), static_cast<unsigned long long>(size), static_cast<void*>(m->pg->base),
-                            static_cast<unsigned long long>(poff), static_cast<unsigned long long>(wr), static_cast<unsigned long long>(completed_serial()),
-                            static_cast<unsigned long long>(current_serial()), static_cast<long long>(k));
-                return out;
-            }
         }
         const bool is_ubo = (use == kReadUniform);
         const uint64_t blk_sz = is_ubo ? kSnapBlockUbo : kSnapBlock;
@@ -2313,7 +2288,7 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
                 NXFT_MIN("snap.block", 1000000);
                 UploadAlloc u = g_cur_frame->upload(blen, 256);
                 if (u) {
-                    if (!(is_ubo && snap_gpu_copy(out, poff - blk, blen, u))) std::memcpy(u.ptr, m->pg->base + blk, static_cast<size_t>(blen));
+                    std::memcpy(u.ptr, m->pg->base + blk, static_cast<size_t>(blen));
                     g_snap_used += blen;
                     if (is_ubo) g_st_snap_ubo_blocks++;
                     else g_st_snap_blocks++;
@@ -2335,7 +2310,7 @@ BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use) {
         if (g_snap_used + size > kSnapBudget) { g_st_snap_over++; return out; }
         UploadAlloc u = g_cur_frame->upload(size, 256);
         if (!u) return out;
-        if (!(use == kReadUniform && snap_gpu_copy(out, 0, size, u))) std::memcpy(u.ptr, m->pg->base + poff, static_cast<size_t>(size));
+        std::memcpy(u.ptr, m->pg->base + poff, static_cast<size_t>(size));
         g_snap_used += size;
         g_st_snap_bind++;
         if (use == kReadUniform && vb_clobber_trace_on()) clob_ubo_read(m->pg->base + poff, u.ptr, size, gpu_address);

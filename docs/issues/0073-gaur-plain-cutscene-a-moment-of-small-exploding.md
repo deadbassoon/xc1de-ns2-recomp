@@ -2,7 +2,7 @@
 id: 0073
 title: Gaur Plain cutscene: a moment of small exploding vertices and random black texture flickers at the trigger
 type: bug
-status: in-progress
+status: fix-ready
 severity: S2
 area: gfx
 found_in: dev@480e7f8
@@ -292,6 +292,11 @@ a new `Program`, which is safe: the command list holds the old one), and "new to
 cutscene on the recomp; the gaur-plain fixture is after meeting Juju, so ask).
 
 ## Fix
+**Implemented 2026-12-16 (leg 4), part A:** `[nvn] snap_paths` now defaults to 13 (was 15): a uniform block is no longer served from a
+record-time CPU snapshot in the snapshot mode (mirror_capture off); `resolve_read` returns the pool, read at GPU time, with the 64 B slack
+(`kBlockSlack`, nvn_replay.cpp) so the hair's over-read sees the next allocation as the game wrote it. Vertex / index snapshots stay
+(and the `gpu_wr_done` guards of 457843f / 517e266). `snap_paths=15` is the old behaviour, for A/B. The perf cost is nil (below).
+Removed: snap_paths bits 16, 32, 64, 128 (experiments of legs 2-3). Not addressed: form B (the user's, capture on) stays open as written.
 **Proposed 2026-12-16 leg 3 (not implemented):** serve uniform reads from the pool, not from a CPU snapshot, in the snapshot mode
 (mirror_capture off): kind 7 found no declared uniform byte the CPU changes in flight (acquire_wait is on in that mode), so the UBO
 snapshot protects nothing measured and loses the bytes past the declared size. Concretely: `resolve_read` skips the snapshot for
@@ -350,6 +355,18 @@ Original triage suspects: split the suspects with A/B runs on the fixture before
   upscaler (DLSS on a camera cut) as the other suspects; also whether it shows without OBS.
 
 ## Regression check
+**Leg 4 (part A)**: `tests/tt/event_theater_0073_closeup.tt -Save film-0027 -Seconds 300 -DebugMode -UserIni -Set hdr.mode=off,nvn.mirror_capture=0`,
+shots s0124-s0141 judged on a contact sheet (3840x2160 shots).
+- Before (`nvn.snap_paths=15`, the old behaviour, this branch's DLL): run 20261216-173916 PASS, errors 0: broken, 12 of the 15 close-up shots
+  have large black spikes/planes (baseline 161200: 9 of 16).
+- After (default, 13): run 20261216-174419 PASS, errors 0: no large spikes; small dark shards at Dunban's chin/eye/neck in about 6 of 15
+  shots (a milder residue, see below). Run 20261216-174915 PASS, errors 0: clean but one tiny chin shard in one shot.
+- Residue: the small shards are not the heavy form; not diagnosed (candidates: the vertex/index snapshot, i.e. the same class as form B).
+  It was clean with `mirror_cpu_snapshot=0` in evidence 15, so the next A/B is `nvn.mirror_cpu_snapshot=0` on this script.
+- perf_rotate (mirror_capture=0, xc1de.fps=120, user ini, film-0027, ma0101 loaded, PERF_WARMUP..END present): old 20261216-175443 mean
+  99.3 fps, 1% low 75.5, worst 25.2 ms; new 20261216-175753 mean 99.3, 1% low 75.2, worst 28.6 ms: no cost. Settings: xc1de.fps 120 (agent-run), nvn.mirror_capture=0, nvn.snap_paths (-Set), debug mode.
+- Smoke with defaults 20261216-180342 PASS, errors 0, 116 fps mean. Unit tests 171/171 (tools\ci\unit-tests.ps1); check.ps1 ok.
+Run with mirror_capture=0 only: the user plays capture on, where the UBO path is the capture's copy (unchanged).
 Unit test `program_and_pool_objects_are_held` (RT tests/gfx/test_nvn_cmd_state.cpp) extended: records a bind, then rewrites the
 program (stage[0] = null, serial++), and checks the recorded payload and `bind_program_stage` still give the recorded shader. It
 cannot be built against the old payload (no `stage[]` field): before the fix a replay read the live program by construction.
@@ -362,6 +379,9 @@ The RT unit test of step 2 (deterministic), plus `tests/tt/cutscene_glitch_0073.
 count 0 after the fix. The shots alone are not a check: the glitch showed in 1 of 4 runs before any fix.
 
 ## Diagnostics added
+- Leg 4 cleanup: snap_paths bits 16, 32, 64, 128 removed (code gone). Kept as debug keys: `trace_vb_clobber` (kinds 0-7; kinds 5-7 are
+  slow, diagnosis only), `snap_paths` (bits 1, 2, 4, 8; default 13), `trace_program_rewrite`. `bind_snapshot` stays a normal key (default 1).
+  Remove the debug keys at resolve if form B is closed.
 - Leg 3: `[nvn] trace_vb_clobber = N >= 2` (kind 7, nvn_gpu_pool.cpp `clob_window_end`, context from `snap_ubo_ctx` in
   nvn_replay.cpp): snapshot uniform reads of the window [N, N+40) s compared with the pool (declared bytes, slack, snapshot memory),
   a table per shader/stage/slot/size at the window's end. `[nvn] snap_paths` bit 64 (read-only graphics SSBOs from a CPU snapshot,
@@ -380,6 +400,9 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
 - `[nvn] bind_snapshot` (normal key, default 1): the fix's A/B switch (0 = old live read). Remove with the issue's soak if wanted.
 
 ## Verify steps
+0. (leg 4, part A only, needs `[nvn] mirror_capture 0`, i.e. not your normal setup) Event Theater, Dunban's close-up "ダンバン まさか貴様!?":
+   his hair shows no big black spikes. With your normal capture-on setup nothing is expected to change: form B (Sharla / Reyn / cliffs
+   in the Gaur Plain cutscene) is not addressed by this fix; steps below remain.
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
 1. Dev build, `grass_distance 4` etc. as before, load the Gaur Plain save before the trigger, walk forward into the cutscene several
    times (it is intermittent: 3 or more tries). The cut to Juju and the old man shows no black spikes or black patches.
@@ -441,3 +464,6 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
   break it while the pool at GPU time is clean; declared bytes never differ (kind 7). Ruled out: SSBO/UBO mixing (snap_paths 64),
   sync_scope, snapshot memory overwrites. Probe code committed (debug only). Next (fresh agent): implement the Fix proposal (no UBO
   snapshot in snapshot mode), run the close-up with `nvn.mirror_capture=0` (regression check) and a perf_rotate run; then form B.
+- 2026-12-16 (xc1de-feature leg 4): fix of part A implemented (snap_paths default 13), regression check recorded (heavy form gone; small
+  residual shards in about 6 of 15 shots in one run, 1 in the other), perf identical, unit/check/smoke ok. Form B open. Status fix-ready for part A.
+- 2026-12-16 18:05: status in-progress -> fix-ready
