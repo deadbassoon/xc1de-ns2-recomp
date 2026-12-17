@@ -2,7 +2,7 @@
 id: 0089
 title: Vertex explosions at the Colony 9 Armu save after installing dev 16d31b8 (0073 merge), default settings
 type: bug
-status: duplicate
+status: triaged
 severity: S2
 area: gfx
 found_in: dev@16d31b8
@@ -79,8 +79,13 @@ mirror_gfx_storage_writeback 0), `xc1de.fps 120 (agent-run)`, `hdr.mode off (-Se
 Shots kept: q038/q040/q079 of 214210 and 214646, a10 of 213238 and 213517; the rest deleted.
 
 ## Root cause
-No regression: the glitch beside the Armu is its shadow (0087), present on 480e7f8; the 0073 merge changes nothing in capture-on play
-that shows in the A/B runs (Evidence 1). The step-2 artifacts are 0073 part A failing in real play (Evidence 2).
+Not a regression of the 0073 merge as far as the sandbox can tell: 480e7f8 and 16d31b8 are equally clean on the Armu walk
+(Evidence 1), and with capture on the merge's changes are skipped except TRANSFER_DST on the upload buffers and the gpu_wr marks
+(read only by the CPU-snapshot paths). Correction (main session, 21:55): the user's "it's the Armu's shadow" answered 0087's question
+(which shadow vanishes); it does NOT explain the vertex explosions the user saw at this save in real play on 16d31b8, which the
+sandbox did not reproduce on either build. Those are unexplained and belong to the vertex-explosion family (0073 form B: real play
+only; sandbox runs differ from real play in HDR swapchain vs SDR, window focus/input, and GPU waits for shots).
+The step-2 artifacts are 0073 part A failing in real play (Evidence 2).
 
 ## Fix
 None on this branch (nothing to bisect or revert).
@@ -104,3 +109,4 @@ Nothing to verify for 0089: follow 0087 (Armu shadow) and 0073 (step-2 settings 
 - 2026-12-16 21:58: A/B 480e7f8 vs 16d31b8 (Evidence): not a regression; Armu glitch = its shadow (0087, user confirmed);
   step-2 real-play artifacts belong to 0073 (part A holds in the sandbox, not in play). New: 0090 (@shot lost), 0091 (frame strip).
 - 2026-12-16 21:57: status in-progress -> duplicate
+- 2026-12-16 21:55 (main session): not duplicate: the explosions the user saw here are unexplained (sandbox clean on both builds); triaged into the vertex-explosion family, no regression of 16d31b8 found
