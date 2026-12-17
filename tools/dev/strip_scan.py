@@ -14,46 +14,67 @@ import argparse, os, struct, sys
 import numpy as np
 
 
-def read_strip(path):
-    frames = []
+def iter_strip(path):
+    """Yield (frame, w, h, RGB int16 array) one record at a time."""
     with open(path, 'rb') as f:
         while True:
             h = f.read(20)
             if len(h) < 20:
-                break
+                return
             magic, fno, w, hh = struct.unpack('<IQII', h)
             if magic != 0x50545358:
-                raise SystemExit('bad record at frame %d' % len(frames))
+                raise SystemExit('bad record after frame %d' % fno)
             raw = f.read(w * hh * 4)
             if len(raw) < w * hh * 4:
-                break
-            frames.append((fno, np.frombuffer(raw, np.uint8).reshape(hh, w, 4)[:, :, :3].astype(np.int16)))
-    frames.sort(key=lambda x: x[0])
-    return frames
+                return
+            yield fno, w, hh, np.frombuffer(raw, np.uint8).reshape(hh, w, 4)[:, :, :3]
 
 
-def outliers(frames, thresh, min_px):
-    res = []
-    for i in range(1, len(frames) - 1):
-        a, b, c = frames[i - 1][1], frames[i][1], frames[i + 1][1]
-        dab = np.abs(b - a).max(axis=2) > thresh
-        dcb = np.abs(b - c).max(axis=2) > thresh
-        agree = np.abs(a - c).max(axis=2) < thresh // 2
-        n = int((dab & dcb & agree).sum())
-        if n >= min_px:
-            res.append((i, n))
-    return res
+def outlier_count(a, b, c, thresh):
+    a, b, c = (x.astype(np.int16) for x in (a, b, c))
+    dab = np.abs(b - a).max(axis=2) > thresh
+    dcb = np.abs(b - c).max(axis=2) > thresh
+    agree = np.abs(a - c).max(axis=2) < thresh // 2
+    return int((dab & dcb & agree).sum())
+
+
+def scan(frames_iter, thresh, min_px, keep=None):
+    """Sliding window of 3 records (memory: three frames). A size change starts a new segment: triplets of mixed sizes are skipped.
+    Returns (frame count, [(frame, n)], number of size changes); keep(triplet) is called for each flagged one."""
+    win = []
+    total = changes = 0
+    flagged = []
+    for fno, w, h, px in frames_iter:
+        total += 1
+        if win and win[-1][1].shape != px.shape:
+            changes += 1
+            win = []
+        win.append((fno, px))
+        if len(win) > 3:
+            win.pop(0)
+        if len(win) == 3:
+            n = outlier_count(win[0][1], win[1][1], win[2][1], thresh)
+            if n >= min_px:
+                flagged.append((win[1][0], n))
+                if keep:
+                    keep(list(win), n)
+    return total, flagged, changes
 
 
 def selftest():
     rng = np.random.default_rng(1)
     base = rng.integers(0, 60, (54, 96, 3)).astype(np.int16)
+    def it(frs):
+        return ((k, x.shape[1], x.shape[0], x.astype(np.uint8)) for k, x in frs)
     fr = [(k, base.copy()) for k in range(6)]
     fr[3][1][10:20, 10:40] = 250   # explosion in one frame
-    assert [i for i, _ in outliers(fr, 50, 40)] == [3], outliers(fr, 50, 40)
+    assert [i for i, _ in scan(it(fr), 50, 40)[1]] == [3]
     fr2 = [(k, base.copy()) for k in range(6)]
     for k in range(3, 6): fr2[k][1][10:20, 10:40] = 250   # a change that stays (cut): not flagged
-    assert outliers(fr2, 50, 40) == []
+    assert scan(it(fr2), 50, 40)[1] == []
+    fr3 = fr[:3] + [(k, np.zeros((27, 48, 3), np.int16)) for k in range(3, 6)]   # a size change: no crash, no mixed triplet
+    t, fl, ch = scan(it(fr3), 50, 40)
+    assert ch == 1 and fl == [], (ch, fl)
     print('selftest ok')
 
 
@@ -68,17 +89,20 @@ def main():
     a = ap.parse_args()
     if a.selftest:
         return selftest()
-    frames = read_strip(a.strip)
-    fl = outliers(frames, a.thresh, a.min_px)
-    print('strip: %d frames (%d..%d), flagged %d' % (len(frames), frames[0][0] if frames else -1, frames[-1][0] if frames else -1, len(fl)))
-    for i, n in fl:
-        print('  frame %d: %d outlier pixels' % (frames[i][0], n))
-    if a.out and fl:
+    if a.out:
         from PIL import Image
         os.makedirs(a.out, exist_ok=True)
-        for i, n in fl[:a.max_save]:
-            row = np.concatenate([frames[i - 1][1], frames[i][1], frames[i + 1][1]], axis=1).astype(np.uint8)
-            Image.fromarray(row).save(os.path.join(a.out, 'flag_%06d.png' % frames[i][0]))
+    saved = [0]
+
+    def keep(win, n):
+        if a.out and saved[0] < a.max_save:
+            saved[0] += 1
+            row = np.concatenate([x[1] for x in win], axis=1)
+            Image.fromarray(row).save(os.path.join(a.out, 'flag_%06d.png' % win[1][0]))
+    total, fl, changes = scan(iter_strip(a.strip), a.thresh, a.min_px, keep)
+    print('strip: %d frames, flagged %d, size changes %d' % (total, len(fl), changes))
+    for f_, n in fl:
+        print('  frame %d: %d outlier pixels' % (f_, n))
     return 1 if fl else 0
 
 

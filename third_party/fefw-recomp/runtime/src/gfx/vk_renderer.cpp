@@ -8,7 +8,10 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
+#include <deque>
+#include <mutex>
 #include <cstring>
 #include <filesystem>
 #include <thread>
@@ -207,7 +210,34 @@ struct Renderer::Impl {
     std::vector<Slot> slots;
     int strip_n = -1;               // [shot] strip: every Nth presented frame (0 = off); read on first use
     FILE* strip_file = nullptr;
-    uint64_t strip_written = 0;
+    uint64_t strip_written = 0, strip_dropped = 0;
+    int64_t strip_from = 0, strip_to = 0;       // [shot] strip_from / strip_to: frame window (to 0 = no end)
+    // the file is written by its own thread: a bounded queue; a full queue drops the frame (counted), the render thread never waits for the disk
+    std::mutex strip_mu;
+    std::condition_variable strip_cv;
+    std::deque<std::vector<uint8_t>> strip_q;
+    bool strip_stop = false;
+    std::thread strip_thread;
+    void strip_writer_start() {
+        strip_thread = std::thread([this] {
+            std::unique_lock<std::mutex> lk(strip_mu);
+            for (;;) {
+                strip_cv.wait(lk, [this] { return strip_stop || !strip_q.empty(); });
+                if (strip_q.empty()) { if (strip_stop) return; continue; }
+                std::vector<uint8_t> rec = std::move(strip_q.front());
+                strip_q.pop_front();
+                lk.unlock();
+                if (strip_file) { fwrite(rec.data(), 1, rec.size(), strip_file); strip_written++; }
+                lk.lock();
+            }
+        });
+    }
+    void strip_writer_stop() {
+        if (!strip_thread.joinable()) return;
+        { std::lock_guard<std::mutex> lk(strip_mu); strip_stop = true; }
+        strip_cv.notify_all();
+        strip_thread.join();
+    }
     uint32_t cur_slot = 0, cur_image = 0;
     uint64_t frame_number = 0;
     bool in_frame = false;
@@ -615,13 +645,18 @@ struct Renderer::Impl {
         sl.strip_pending = false;
         if (!strip_file || !sl.strip_buf.mapped) return;
         dev->invalidate_buffer(sl.strip_buf);
-        const uint32_t hdr[2] = {0x50545358u /* "XSTP" */, 0};
+        const uint32_t magic = 0x50545358u;   // "XSTP"
         const uint32_t wh[2] = {sl.strip_w, sl.strip_h};
-        fwrite(&hdr[0], 4, 1, strip_file);
-        fwrite(&sl.strip_frame, 8, 1, strip_file);
-        fwrite(wh, 4, 2, strip_file);
-        fwrite(sl.strip_buf.mapped, 1, static_cast<size_t>(sl.strip_w) * sl.strip_h * 4, strip_file);
-        strip_written++;
+        const size_t bytes = static_cast<size_t>(sl.strip_w) * sl.strip_h * 4;
+        std::vector<uint8_t> rec(20 + bytes);
+        std::memcpy(rec.data(), &magic, 4);
+        std::memcpy(rec.data() + 4, &sl.strip_frame, 8);
+        std::memcpy(rec.data() + 12, wh, 8);
+        std::memcpy(rec.data() + 20, sl.strip_buf.mapped, bytes);
+        std::lock_guard<std::mutex> lk(strip_mu);
+        if (strip_q.size() >= 64) { strip_dropped++; return; }
+        strip_q.push_back(std::move(rec));
+        strip_cv.notify_one();
     }
     void strip_free(Slot& sl) {
         if (sl.strip_buf) dev->destroy_buffer(sl.strip_buf);
@@ -663,7 +698,8 @@ struct Renderer::Impl {
         dev->wait_idle();
         probe_stop_join();
         for (auto& s : slots) { strip_read(s); strip_free(s); }
-        if (strip_file) { NXLOG_I(kTag, "frame strip: %llu frames written", static_cast<unsigned long long>(strip_written)); fclose(strip_file); strip_file = nullptr; }
+        strip_writer_stop();
+        if (strip_file) { NXLOG_I(kTag, "frame strip: %llu frames written, %llu dropped (writer queue full)", static_cast<unsigned long long>(strip_written), static_cast<unsigned long long>(strip_dropped)); fclose(strip_file); strip_file = nullptr; }
         for (auto& s : slots) {
             if (s.queries) { vkDestroyQueryPool(vk(), s.queries, nullptr); vk_gauge_query_pools().sub(1); }
             if (s.acquire) { vkDestroySemaphore(vk(), s.acquire, nullptr); vk_gauge_semaphores().sub(1); }
@@ -897,10 +933,14 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
                 std::error_code ec;
                 std::filesystem::create_directories(dir, ec);
                 s.strip_file = fopen((dir + "/strip.raw").c_str(), "wb");
+                s.strip_from = nxrt::config_get_int("shot", "strip_from", 0);
+                s.strip_to = nxrt::config_get_int("shot", "strip_to", 0);
+                if (s.strip_file) s.strip_writer_start();
                 NXLOG_I(kTag, "frame strip: every %d frame(s) to %s/strip.raw%s", s.strip_n, dir.c_str(), s.strip_file ? "" : " (cannot open)");
             }
         }
-        const bool strip_now = s.strip_n > 0 && s.strip_file && s.capture_supported && !slot.strip_pending && (s.frame_number % static_cast<uint64_t>(s.strip_n)) == 0;
+        const bool strip_now = s.strip_n > 0 && s.strip_file && s.capture_supported && !slot.strip_pending && (s.frame_number % static_cast<uint64_t>(s.strip_n)) == 0 &&
+                               static_cast<int64_t>(s.frame_number) >= s.strip_from && (s.strip_to <= 0 || static_cast<int64_t>(s.frame_number) <= s.strip_to);
         if (strip_now) {
             const uint32_t sw = std::max(1u, w / 8), sh = std::max(1u, h / 8);
             if (slot.strip_w != sw || slot.strip_h != sh) {

@@ -367,10 +367,20 @@ if (Test-Path -LiteralPath $log) {
     }
 }
 if ($Hdr -and -not ($output['hdr'] -match 'scene HDR')) { $why += "-Hdr asked, but the run was SDR: $($output['display'])" }
-$stripScan = $null
+$stripScan = $null; $stripExit = $null
 $stripRaw = Join-Path $run 'strip\strip.raw'
 if ($Strip -gt 0 -and (Test-Path -LiteralPath $stripRaw)) {
-    $stripScan = (& py -3 (Join-Path $PSScriptRoot 'strip_scan.py') $stripRaw --out (Join-Path $run 'strip\flagged') 2>&1 | Out-String).Trim()
+    # a scan failure must never cost the run's verdict: stderr to its own file, errors not terminating, exit code recorded (1 = flagged)
+    $stripScanOut = Join-Path $run 'strip\scan.txt'
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try {
+        & py -3 (Join-Path $PSScriptRoot 'strip_scan.py') $stripRaw --out (Join-Path $run 'strip\flagged') 1> $stripScanOut 2> (Join-Path $run 'strip\scan.err.txt')
+        $stripExit = $LASTEXITCODE
+    } catch { $stripExit = -1 }
+    $ErrorActionPreference = $eap
+    $stripScan = ''
+    if (Test-Path -LiteralPath $stripScanOut) { $stripScan = (Get-Content -LiteralPath $stripScanOut -TotalCount 40 | Out-String).Trim() }
+    if ($stripExit -gt 1 -or $stripExit -lt 0) { $stripScan = "scan failed (exit $stripExit, see strip\scan.err.txt)`n$stripScan" }
     Write-Host $stripScan
 }
 if ($reports.Count) { $verdict = 'FAIL'; $why += "reports: $($reports -join ', ')" }
@@ -385,7 +395,7 @@ $summary = [ordered]@{
     seconds = $Seconds; stopped_by_script = $stopped; exit_code = $code; frames = $frames
     last_hitch = ($hitch | Select-Object -Last 2); errors = $errors.Count; warnings = $warnCount
     top_errors = @($distinctErr | ForEach-Object { "$($_.Count)x $($_.Name)" }); missing_shader_files = $missing
-    ini = $iniMode; output = $output; strip = $stripScan; settings = $settings; ini_keys = $iniKeys; reports = $reports; run_dir = $run; log = $log; sets = $sets
+    ini = $iniMode; output = $output; strip = $stripScan; strip_scan_exit = $stripExit; settings = $settings; ini_keys = $iniKeys; reports = $reports; run_dir = $run; log = $log; sets = $sets
 }
 $summary | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $run 'summary.json') -Encoding utf8
 Write-Host ''

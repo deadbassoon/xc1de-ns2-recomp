@@ -83,6 +83,7 @@ Agent-tool only: nothing for the user in game. `agent-run.ps1 -Strip 2` on any s
 1.
 
 ## History
+- 2026-12-16 22:35: review fixes: (1) agent-run runs the scan with ErrorAction Continue, stderr to strip\scan.err.txt, exit code in summary.json strip_scan_exit; (2) strip_scan streams a 3-frame window (memory: 3 frames) and `[shot] strip_from` / `strip_to` limit the recorded frame window; (3) a size change starts a new segment, mixed triplets are skipped (selftest covers it); (4) the strip file is written by a writer thread from a bounded queue (64 records, a full queue drops and counts, never blocks the render thread). Smoke: `F:\Games\XB\work\sandbox\frame-strip\runs\20261216-223031` -Strip 2, PASS, 2961 strip frames, scan flagged 0, 116 fps mean; check.ps1 ok. The teardown line "written, dropped" only appears on a clean exit (the sandbox kills the game).
 - 2026-12-16 22:30: proof runs done (see Proof); status fix-ready
 - 2026-12-16 22:10: implemented, check.ps1 ok, strip_scan selftest ok; no game run (user's game running); proof runs listed under Fix
 - 2026-12-16 21:56: new
