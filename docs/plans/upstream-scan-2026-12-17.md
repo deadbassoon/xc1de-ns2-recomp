@@ -115,6 +115,8 @@ active for us. Ranked entries follow.
   - 0002: **no** (`translator/ampere-no-bindless-to-array.patch` has no HasSideEffects guard in RemoveNode).
 - Confidence: low-medium for 0002 (it only matters for atomics/calls with unused results). Porting it means re-translating
   shaders, and the shader cache is append-only (INVARIANTS).
+- Result 0002 (issue 0101, 2026-12-17): not hit by XC1DE. A full-cache SPIR-V scan (11,828 shaders) finds no atomic/call
+  operand left without a definition; wontfix.
 
 ### A7. Mirror lifetime and stale capture state (Cybermoon14)
 - Repo/link: Cybermoon14/xc3-ns2-recomp `85f6c55` (2026-12-12, applied as a patch script `tools/patch_p3_performance.py`)
