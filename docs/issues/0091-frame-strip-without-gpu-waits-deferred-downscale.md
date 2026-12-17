@@ -2,11 +2,11 @@
 id: 0091
 title: Frame strip without GPU waits: deferred, downscaled readback of every Nth frame to catch one-frame vertex explosions
 type: feature
-status: new
+status: in-progress
 severity: S3
 area: tooling
 found_in: dev@16d31b8
-branch:
+branch: feature/frame-strip
 plan:
 reports: []
 soak:
@@ -61,3 +61,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-16 21:56: new
+- 2026-12-16 21:58: status new -> in-progress; branch  -> feature/frame-strip
