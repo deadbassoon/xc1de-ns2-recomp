@@ -273,8 +273,48 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    (evidence 19). (The user had also edited the repository's development copy of controls.ini, which the game does not read; the
    install's copy, written by the F1 page, already had `mode = off`.)
 
+22. [measured] 2026-12-17 (xc1de-investigator, vertex-form-b). **Form B reproduces in the sandbox at 4K, with present_ahead 1 AND 0.**
+   DLL: `-Build <frame-strip worktree>\build\rt` (dev 16d31b8 code + the 0091 strip, build-info 576ba12 + review fixes, the installed
+   code plus the strip; no build in this leg). All runs `-Save cutscene-glitch -Seconds 250 -DebugMode -UserIni -Strip 2 -Set
+   shot.strip_from=13500,shot.strip_to=25500` and a strip variant of the fixture script (the input path of `cutscene_glitch_0073.tt`, no
+   `@shot` between `@shot loaded` and the end: `stick left 0 1`, `wait 600`, `stick left 0 0`, then `wait 9600`; the next leg should
+   commit it as `tests/tt/cutscene_glitch_0073_strip.tt`). summary.json `settings` (all runs): the install's nxrt.ini (`(ini)`: am.resolution
+   / window 3840x2160, shadow_scale 4, DLSS K, grass_distance 4, grass_dense_max 2.5, grass_extra_mb 96, heap_probe 5, mirror_capture /
+   present_ahead / snapshot_instances `auto`, mirror_gfx_storage_writeback 0), `xc1de.fps 120 (agent-run)`, `debug.enabled 1 (agent-run)`,
+   memory.limit_gb 24 / earlyz / quad_split / front_face_mode (launch.env), `shot.strip_from/to (-Set)`, plus the key below. First log
+   lines of every run: `HDR: mode 0, scene SDR`, `swapchain 3840x2160 ... (sdr8)`, `mirror_capture: on (auto ...)`; WALK start at ~139 s
+   (~frame 14800), the cutscene from ~frame 15600 to the end of the strip.
+   Detection: `strip_scan.py --min-px 150` (the default 2000 flags only camera cuts, walking and particles: 201 flags in run 1, none an
+   explosion), then **isolated one-frame flags** (no other flag within +-6 frames) with >= 400 outlier pixels, each looked at as a
+   prev|frame|next triplet (strip frames are 480x270).
+   | run (sandbox vertex-form-b) | extra -Set | fps mean (10 s lines) | isolated flags >= 400 px | explosion |
+   |---|---|---|---|---|
+   | 20261217-082518 | (none: present_ahead 1) | ~116 | 19480 (1093 px) | **yes**: frame 19480, Juju in the buggy (the user's "Juju's shot"): a long brown bar from his face to the right and blue strands down his chest; frames 19478 / 19482 clean (`strip\explosion_019480.png`) |
+   | 20261217-083252 | `nvn.present_ahead=0` (log: `present_ahead = 0`) | ~107 | 16532 (camera cut in the vision), 17390 (1160 px), 17536 (blink) | **yes**: frame 17390, Juju bent over the wheel: stretched brown triangles from his hair down to the wheel; 17388 / 17392 clean (`strip\explosion_017390.png`) |
+   | 20261217-084009 | `nvn.mirror_capture_at=replay` (present_ahead 1) | ~116 | 17574 (camera cut in the vision) | not seen (1 run: weak) |
+   So [measured]: present_ahead 0 does **not** remove form B (one counterexample is enough); the user's clean present_ahead 0 cutscene
+   (evidence 19) and the clean Thor run (evidence 20) were most likely chance: the sandbox shows about one explosion frame per cutscene
+   at strip 2 (half the frames looked at), i.e. one or two per cutscene, easy to miss or not to get in one try. Every earlier "form B does
+   not reproduce in the sandbox" verdict used GPU-waiting `@shot`s; with the strip it reproduces in the first run. The broken mesh is again
+   **hair** (Juju's), like part A's Dunban hair, and it is one frame long. Strip files deleted (3 GB each); the run folders keep
+   `strip\scan_min150.txt` and the triplet PNGs.
+
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+**2026-12-17 (vertex-form-b, evidence 22): form B narrowed [measured + read in code].** Form B reproduces in the sandbox at 3840x2160 with
+the frame strip (no GPU waits): one-frame explosions of **Juju's hair** in the buggy shots, with `present_ahead` 1 (run 082518, frame
+19480) **and 0** (run 083252, frame 17390). So it is not the render thread's lead (evidence 19's clean present_ahead 0 cutscene was chance),
+not HDR (evidence 21), not 1080p vs 4K (never tested fairly: the earlier sandbox runs used GPU-waiting shots). Leading hypothesis H1
+[read in code, not measured in capture mode]: part A's mechanism in capture mode. A hair vertex shader reads its uniform block past the
+declared size (the 64 B slack, nvn_replay.cpp:3360-3361 `want = bind.size + kBlockSlack`); in capture mode `resolve_read`
+(nvn_gpu_pool.cpp:2204) binds the capture copy via `mirror_capture_bind(gpu_address, size)` with the **declared** size, so the pages the
+capture keeps valid (`cap_ensure`) and the bytes it copied (at the submit) are those of the declared block; the slack, the next 256 B
+allocation, is in the copy as of the last capture of its page (or never copied when it lies on the next page), while the game writes it
+later (evidence 18: the slack of 240 B vertex blocks changes in flight for about half of the reads). One run with
+`mirror_capture_at=replay` (captures later) showed no explosion: consistent with H1, too weak alone (1 run, ~1 explosion per run baseline).
+Open alternatives: [guess] a CPU write to the hair's vertex or skinning data that the capture of that submission misses (the strip cannot
+tell the two apart; the probe below can).
+
 **2026-12-16 leg 3 (evidence 18): part A narrowed [measured].** The hair's vertex shader reads its uniform block past the size the
 game declared (the 64 B slack of nvn_replay.cpp's UniformBlock case, `kBlockSlack`); the bytes there belong to the next 256 B
 allocation, which the game writes after our recording and before the GPU draws. The pool path reads them at GPU time (clean); a CPU
@@ -322,6 +362,24 @@ a new `Program`, which is safe: the command list holds the old one), and "new to
 cutscene on the recomp; the gaur-plain fixture is after meeting Juju, so ask).
 
 ## Fix
+**Proposed 2026-12-17 (vertex-form-b), for xc1de-feature; nothing implemented:**
+1. Detection first (cheap, no game code): commit the strip variant of the fixture script (`tests/tt/cutscene_glitch_0073_strip.tt`,
+   evidence 22) and give `tools/dev/strip_scan.py` a `--singles` mode (isolated one-frame flags at `--min-px 150`, reported when >= 400
+   px, triplets saved), put its count in summary.json. Use `-Strip 1 -Set shot.strip_from=16500,shot.strip_to=21000` (Juju's buggy shots,
+   ~2.3 GB at 4K, every frame) so a run sees every frame of the stretch.
+2. A/B debug key (kDebugKeys) `[nvn] cap_ubo_slack` (nvn_replay.cpp UniformBlock case + nvn_gpu_pool.cpp `mirror_capture_bind`):
+   `1` = in capture mode resolve uniform blocks over `bind.size + kBlockSlack` (the slack pages are ensured / captured with the block);
+   `2` = in capture mode bind vertex-stage uniform blocks from the pool import (GPU-time bytes, as snap_paths 13 does in snapshot mode).
+   Runs: 3 x default, 3 x each value (strip window above). H1 holds if 2 (and probably 1) has no Juju-hair singles while the default has
+   them in most runs.
+3. If both stay broken: probe kind 8 of `[nvn] trace_vb_clobber` (capture mode): for each vertex-stage uniform bind, compare the copy's
+   declared bytes + slack with the pool at the submission's GPU completion and log shader hash / slot / size / offset of the first
+   difference (the hair's shader shows at the explosion frame); same for vertex-buffer binds of CPU-written pages.
+Fix if H1 holds: capture mode reads uniform blocks with their slack in the same capture as the declared bytes, or binds them from the pool
+at GPU time (then check kind 7's finding, 0 declared-byte changes in flight, in capture mode before making it the default: the capture
+exists because XC1DE rewrites per-frame data while the GPU runs). Regression check: the strip script, 3 runs, 0 Juju-hair singles
+(before: runs 082518 / 083252 of evidence 22, one each), plus perf_rotate.
+
 **Implemented 2026-12-16 (leg 4), part A:** `[nvn] snap_paths` now defaults to 13 (was 15): a uniform block is no longer served from a
 record-time CPU snapshot in the snapshot mode (mirror_capture off); `resolve_read` returns the pool, read at GPU time, with the 64 B slack
 (`kBlockSlack`, nvn_replay.cpp) so the hair's over-read sees the next allocation as the game wrote it. Vertex / index snapshots stay
@@ -510,3 +568,6 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
 - 2026-12-16 22:15: user: HDR off + 1080p (Thor stream): no explosions in Gaur Plain / Seizing The Future start (evidence 20)
 - 2026-12-17 08:30: user: HDR off at 4K still shows explosions; HDR ruled out (evidence 21)
 - 2026-12-17 08:22: status reopened -> in-progress; branch feature/cutscene-vertex -> feature/vertex-form-b
+- 2026-12-17 (xc1de-investigator, vertex-form-b): evidence 22. Form B reproduced in the sandbox at 4K with the frame strip (Juju's hair, one
+  frame) with present_ahead 1 and also 0: present_ahead is not the switch. H1: the hair shader's uniform slack served from the capture copy
+  (part A's mechanism in capture mode). Next: xc1de-feature, Fix steps 1-2 of 2026-12-17 (strip singles detection, `cap_ubo_slack` A/B).
