@@ -2,7 +2,7 @@
 id: 0073
 title: Gaur Plain cutscene: a moment of small exploding vertices and random black texture flickers at the trigger
 type: bug
-status: in-progress
+status: fix-ready
 severity: S2
 area: gfx
 found_in: dev@480e7f8
@@ -397,6 +397,17 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    115.4-115.8 fps (10 s lines, the 116 cap). Chance of 6 clean runs at the old rate (p = 0.5): 1.6%.
 
 ## Root cause
+**2026-12-17 leg 3 (vertex-form-b, evidence 25-27): form B is a dropped GPU barrier in the replay [measured: bisected and fixed].**
+`[nvn] barrier_keeps_pass` (issue 0058, default on) drops a game barrier that arrives in an open render pass when no draw of the pass
+so far wrote memory (`barrier_in_pass`: `g_pass_unsafe` false, no general / feedback attachment, no report waiting). That checks only
+read-after-write. XC1DE barriers around its skinning draws (draws that write the blended bone matrices the character draws read): the
+barrier before the next skinning draw orders the earlier draws' reads of the palette against that draw's writes (write-after-read).
+Dropped, a later skinning draw in the same pass can overwrite matrices an earlier hair / body draw is still reading: one-frame wedges
+and strands, in bursts while the same draws share a pass, at 60 and 120 fps, with or without native_blend or the capture (evidence
+22-24), and on stock upstream (it has the same key). `barrier_keeps_pass=0` was clean in 8 of 8 runs against 4 of 8 exploding with it on
+(evidence 25-26); `pass_barriers` (tracked / full) does not matter. With the fix, defaults are clean in 6 of 6 (evidence 27).
+Not established: which resource exactly (palette UBO vs an SSBO) and whether every paid barrier is needed; the fix pays all of them.
+
 **2026-12-17 leg 2 (vertex-form-b, evidence 24): not the frame rate, not the host pose blend [measured].** Form B shows at 60 fps with
 the framerate feature not armed and at 120 with `native_blend=0`, and the other XC1 DE NS2 project on NVN-HLE reports explosions too
 (upstream scan A5), so the game side is still the leading direction. New fact: **the explosions come in bursts per run** (0-1 or 10-40,
@@ -481,6 +492,15 @@ a new `Program`, which is safe: the command list holds the old one), and "new to
 cutscene on the recomp; the gaur-plain fixture is after meeting Juju, so ask).
 
 ## Fix
+**2026-12-17 leg 3 (implemented, 982154a, RT nvn_replay.cpp / nvn_replay_stats.h).** A barrier dropped by `barrier_keeps_pass` is
+now owed (`g_barrier_owed`) and paid before the next draw that writes memory (`pay_owed_barrier` in `begin_draw`, when the bound
+program writes storage or transform feedback is active: the pass ends with a full barrier and the draw opens the next), or by
+`end_pass()` before any command outside a pass (dispatch, copy). Any full barrier clears it (end_pass, a non-kept barrier, the
+submission start). Draws that write nothing keep the pass going as before, so the issue 0058 saving stays for them: in the cutscene
+95-114 barriers/frame are kept, 32-55 of them are later paid (replay_stats). No cost visible at the 116 fps cap (perf_rotate below).
+Tools (c2eecf0): `strip_scan.py --peaks` (bursts), `strip_peaks` in agent-run's summary.json. Docs: keys.tsv / key-docs.tsv
+(`barrier_keeps_pass`), MODIFICATIONS.md.
+
 **Proposed 2026-12-17 leg 2 (after evidence 24; nothing implemented). Supersedes step 1 below (capture off is already shown in 23).**
 1. Detection (xc1de-feature, small): give `tools/dev/strip_scan.py` a `--peaks` mode (outlier count >= 300 px and >= 2x both
    neighbours; `strip\counts.csv` per frame) and put its count in summary.json next to `strip_singles`; `--singles` misses bursts.
@@ -591,6 +611,19 @@ Original triage suspects: split the suspects with A/B runs on the fixture before
   upscaler (DLSS on a camera cut) as the other suspects; also whether it shows without OBS.
 
 ## Regression check
+**Leg 3 (form B, the fix)**: `agent-run -Save cutscene-glitch -Script tests\tt\cutscene_glitch_0073_strip.tt -Seconds 250 -DebugMode -UserIni -Strip 1
+-Set shot.strip_from=16500,shot.strip_to=21000`, at least 4 runs (the rate before was 1 in 2 runs, in bursts); every `strip_peaks`
+triplet (`strip\peaks`) looked at: the dust / sparkle shot (~17050-17450) and Reyn waving (~16600-16640) peak in every run and are not
+explosions. Not automatable as pass/fail yet (false peaks need an eye). Settings: the install's nxrt.ini (3840x2160, DLSS K,
+shadow_scale 4, grass_distance 4, native_blend 1, mirror_capture / present_ahead auto), `xc1de.fps 120`, `debug.enabled 1`, `shot.strip*`.
+- Before (DLL b0b5d46, behaviour = `barrier_keeps_pass` dropping without paying): 105728, 110553, 111350, 112149 (defaults) and 113010,
+  113811, 114606, 115357 (`nvn.pass_barriers=full`): **4 of 8 runs with explosions** (6, 1, 7, 1 real; Juju's / Sharla's hair).
+  Summaries: `F:\Games\XB\work\sandbox\vertex-form-b\runs\<stamp>\summary.json` (stamps 20261217-*).
+- After (DLL 982154a, defaults): 120435, 120838, 121237, 121637, 122036, 122436: **0 of 6**, every peak a false one (evidence 27).
+- perf_rotate (film-0027, ma0101 loaded, `-UserIni -Set xc1de.fps=120`): fixed 20261217-122915 115.7-115.8 fps, 1% low 82.7 / 98.2 / 98.0;
+  `barrier_keeps_pass=0` (every in-pass barrier ends the pass, the upper bound) 20261217-123214 115.6-115.8, 1% low 80.6 / 97.5 / 89.2.
+  Both at the 116 cap, so GPU time saved or spent is hidden; no visible cost.
+
 **Leg 4 (part A)**: `tests/tt/event_theater_0073_closeup.tt -Save film-0027 -Seconds 300 -DebugMode -UserIni -Set hdr.mode=off,nvn.mirror_capture=0`,
 shots s0124-s0141 judged on a contact sheet (3840x2160 shots).
 - Before (`nvn.snap_paths=15`, the old behaviour, this branch's DLL): run 20261216-173916 PASS, errors 0: broken, 12 of the 15 close-up shots
@@ -615,6 +648,8 @@ The RT unit test of step 2 (deterministic), plus `tests/tt/cutscene_glitch_0073.
 count 0 after the fix. The shots alone are not a check: the glitch showed in 1 of 4 runs before any fix.
 
 ## Diagnostics added
+- Leg 3: none added to the RT. `replay_stats` gained a count (`paid before a writing draw`) on the existing `barriers/frame` line (kept).
+  Promoted tool: `strip_scan.py --peaks`, `strip_peaks` (docs/DIAGNOSTICS.md).
 - 2026-12-17 leg: `[nvn] cap_ubo_slack` (debug key, A/B of H1) added in 0f532cc and removed in bce5b5a (H1 refuted). Kept as a tool
   (promoted, docs/DIAGNOSTICS.md): `strip_scan.py --singles`, `strip_singles` in agent-run's summary.json, `tests/tt/cutscene_glitch_0073_strip.tt`.
 - Leg 4 cleanup: snap_paths bits 16, 32, 64, 128 removed (code gone). Kept as debug keys: `trace_vb_clobber` (kinds 0-7; kinds 5-7 are
@@ -642,6 +677,9 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
    his hair shows no big black spikes. With your normal capture-on setup nothing is expected to change: form B (Sharla / Reyn / cliffs
    in the Gaur Plain cutscene) is not addressed by this fix; steps below remain.
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
+**Leg 3 (form B), your normal settings, nothing to change:** Gaur Plain, the buggy cutscene with Juju (and the Sharla close-ups after
+it): watch Juju's and Sharla's hair, 3 or more times (it came in bursts in about half the runs before). Expected: no brown wedges,
+bars or blue strands from the hair for single frames. Also look once at the earlier spots (Dunban close-up in Event Theater).
 1. Dev build, `grass_distance 4` etc. as before, load the Gaur Plain save before the trigger, walk forward into the cutscene several
    times (it is intermittent: 3 or more tries). The cut to Juju and the old man shows no black spikes or black patches.
 2. If it still glitches: set `[debug] enabled 1`, `[nvn] trace_program_rewrite 1`, reproduce, and send the log (a `program rewrite: bind`
@@ -728,3 +766,10 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
   10 explosions in 1 of 2 runs) and at 120 with `native_blend=0` (1 and ~40); H2 "120 fps patch" and the host pose blend refuted. The
   explosions come in bursts per run; `--singles` undercounts them (peak rescan). Next: Fix "Proposed 2026-12-17 leg 2" (peaks mode,
   trace of the hair draw, guest-side palette check probe for xc1de-feature).
+- 2026-12-17 (xc1de-feature, vertex-form-b, leg 3): evidence 25-27. `strip_scan.py --peaks` + `strip_peaks` (c2eecf0). Arms: full barriers
+  clean 4/4 vs defaults 2/4 exploding; bisection: `barrier_keeps_pass=0` clean 4/4, `pass_barriers=full` 2/4 exploding. Fix 982154a: a
+  dropped barrier is owed and paid before the next memory-writing draw (or outside-pass command); defaults clean 6/6. perf_rotate at the
+  116 cap, no visible cost. check.ps1 ok; unit tests 170/171 (`gfx_scene` flaky, unrelated: filed 0103); smoke 20261217-124302 PASS,
+  errors 0, 116 fps (reference.ini defaults; the DLL's build-info says 44e8635 dirty: built from the fix's tree before its commit).
+  docs/re/misc.md fact added. Issue 0089 (Colony 9 Armu explosions) may be the same cause: check it after install. Status fix-ready.
+- 2026-12-17 12:44: status in-progress -> fix-ready
