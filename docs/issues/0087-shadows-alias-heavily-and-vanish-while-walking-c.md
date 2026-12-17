@@ -41,6 +41,12 @@ cause (a shadow that vanishes is not aliasing).
 
 ## Evidence
 
+- [upstream scan 2026-12-17, docs/plans/upstream-scan-2026-12-17.md §C1] xc2 `92f85e0` hooks XC2's shadow cache manager
+  (cascade resolution, splits, per-cascade bias) and its character shadow object (live RT resize, far range), and in replay adds
+  slope/constant depth bias scaled by `1024 / extent` for square D16 depth-only passes when the cascades are scaled. We scale
+  the textures (shadow_scale) but do not adapt the depth bias. XC2's addresses do not carry over; the design does: a candidate
+  for the blocky edge at scale 2/4 and for widening the character shadow range (with 0061).
+
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
 
@@ -61,3 +67,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-16 11:11: new
 - 2026-12-16 21:25: user: shadow resolution "console" (debug menu) + reload did not change the glitches nor the shadow behaviour; on 16d31b8 vertex explosions near the Armu too (issue 0089, suspected regression). Which shadow (Armu or other) still to answer.
 - 2026-12-16 21:35: user: the shadow that is jagged and vanishes is the Armu's (matches the investigation: character-shadow map near the party, far Armu in the gap)
+- 2026-12-17: upstream design reference added (xc2 92f85e0, depth bias scaled with the shadow map size)
