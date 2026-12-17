@@ -103,7 +103,7 @@ constexpr const char* kDebugKeys[][2] = {
     {"nvn", "trace_tex_size"}, {"nvn", "trace_gfx_wb"}, {"nvn", "trace_tex_events"}, {"nvn", "trace_tex_heal"}, {"nvn", "trace_frame"},
     {"nvn", "trace_after_fs"}, {"nvn", "trace_min_sec"}, {"nvn", "trace_sec"}, {"nvn", "trace_dump_tex"}, {"nvn", "trace_snap"},
     {"nvn", "trace_snap_fs"}, {"nvn", "trace_snap_sampled"}, {"nvn", "trace_snap_cs"}, {"nvn", "draw_log_vs"}, {"nvn", "draw_bt"},
-    {"nvn", "frame_csv"}, {"nvn", "shot_dir"}, {"nvn", "shot_frames"}, {"nvn", "log_first_calls"},
+    {"nvn", "frame_csv"}, {"shot", "strip"}, {"shot", "strip_dir"}, {"nvn", "shot_dir"}, {"nvn", "shot_frames"}, {"nvn", "log_first_calls"},
     {"nvn", "fb_debug"}, {"nvn", "fb_debug_hash"}, {"nvn", "debug_labels"}, {"nvn", "tex_prep_log"}, {"nvn", "tex_prep_verify"},
     {"nvn", "test_throw_every"}, {"nvn", "gpuperf_ab"}, {"nvn", "gpl_ab"}, {"nvn", "gpl_ab_pause"}, {"nvn", "trace_program_rewrite"}, {"nvn", "trace_vb_clobber"}, {"nvn", "snap_paths"},
     {"prof", "trace"}, {"prof", "trace_events"}, {"prof", "stall_ms"}, {"prof", "sample_hz"}, {"prof", "sample_out"},

@@ -8,7 +8,9 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <thread>
 
 #include "nxrt/config.h"
@@ -195,8 +197,17 @@ struct Renderer::Impl {
         VkSemaphore acquire = VK_NULL_HANDLE;
         VkQueryPool queries = VK_NULL_HANDLE;
         bool ts_pending = false;
+        // frame strip ([shot] strip, issue 0091): a small blit of the presented frame, read when this slot's fence is waited at its next reuse
+        Image strip_img;
+        Buffer strip_buf;
+        uint32_t strip_w = 0, strip_h = 0;
+        uint64_t strip_frame = 0;
+        bool strip_pending = false;
     };
     std::vector<Slot> slots;
+    int strip_n = -1;               // [shot] strip: every Nth presented frame (0 = off); read on first use
+    FILE* strip_file = nullptr;
+    uint64_t strip_written = 0;
     uint32_t cur_slot = 0, cur_image = 0;
     uint64_t frame_number = 0;
     bool in_frame = false;
@@ -598,6 +609,26 @@ struct Renderer::Impl {
         st.gpu_ms_avg = st.gpu_ms_avg == 0 ? ms : st.gpu_ms_avg * 0.95 + ms * 0.05;
     }
 
+    // Frame strip: the slot's fence has been waited (or the device is idle): append its pending small frame to the strip file.
+    void strip_read(Slot& sl) {
+        if (!sl.strip_pending) return;
+        sl.strip_pending = false;
+        if (!strip_file || !sl.strip_buf.mapped) return;
+        dev->invalidate_buffer(sl.strip_buf);
+        const uint32_t hdr[2] = {0x50545358u /* "XSTP" */, 0};
+        const uint32_t wh[2] = {sl.strip_w, sl.strip_h};
+        fwrite(&hdr[0], 4, 1, strip_file);
+        fwrite(&sl.strip_frame, 8, 1, strip_file);
+        fwrite(wh, 4, 2, strip_file);
+        fwrite(sl.strip_buf.mapped, 1, static_cast<size_t>(sl.strip_w) * sl.strip_h * 4, strip_file);
+        strip_written++;
+    }
+    void strip_free(Slot& sl) {
+        if (sl.strip_buf) dev->destroy_buffer(sl.strip_buf);
+        if (sl.strip_img) dev->destroy_image(sl.strip_img);
+        sl.strip_w = sl.strip_h = 0;
+    }
+
     bool create_slots() {
         for (uint32_t i = 0; i < desc.frames_in_flight; ++i) {
             Slot s;
@@ -631,6 +662,8 @@ struct Renderer::Impl {
     void destroy_all() {
         dev->wait_idle();
         probe_stop_join();
+        for (auto& s : slots) { strip_read(s); strip_free(s); }
+        if (strip_file) { NXLOG_I(kTag, "frame strip: %llu frames written", static_cast<unsigned long long>(strip_written)); fclose(strip_file); strip_file = nullptr; }
         for (auto& s : slots) {
             if (s.queries) { vkDestroyQueryPool(vk(), s.queries, nullptr); vk_gauge_query_pools().sub(1); }
             if (s.acquire) { vkDestroySemaphore(vk(), s.acquire, nullptr); vk_gauge_semaphores().sub(1); }
@@ -747,6 +780,7 @@ bool Renderer::begin_frame(FrameInfo* out) {
         return false;
     }
     s.read_timestamps(slot);
+    s.strip_read(slot);
 
     uint32_t idx = 0;
     if (s.headless) {
@@ -856,7 +890,82 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         vkCmdPipelineBarrier2(slot.cmd, &di);
         if (!s.headless) barrier(slot.cmd, t.image, kTransferSrc, kPresent);
     } else if (!s.headless) {
-        barrier(slot.cmd, t.image, kColorAtt, kPresent);
+        if (s.strip_n < 0) {
+            s.strip_n = nxrt::config_get_int("shot", "strip", 0);
+            if (s.strip_n > 0) {
+                std::string dir = nxrt::config_get_str("shot", "strip_dir", "strip");
+                std::error_code ec;
+                std::filesystem::create_directories(dir, ec);
+                s.strip_file = fopen((dir + "/strip.raw").c_str(), "wb");
+                NXLOG_I(kTag, "frame strip: every %d frame(s) to %s/strip.raw%s", s.strip_n, dir.c_str(), s.strip_file ? "" : " (cannot open)");
+            }
+        }
+        const bool strip_now = s.strip_n > 0 && s.strip_file && s.capture_supported && !slot.strip_pending && (s.frame_number % static_cast<uint64_t>(s.strip_n)) == 0;
+        if (strip_now) {
+            const uint32_t sw = std::max(1u, w / 8), sh = std::max(1u, h / 8);
+            if (slot.strip_w != sw || slot.strip_h != sh) {
+                s.strip_free(slot);
+                ImageDesc id;
+                id.format = VK_FORMAT_R8G8B8A8_UNORM;
+                id.width = sw; id.height = sh;
+                id.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+                id.create_view = false;
+                id.name = "frame strip";
+                if (s.dev->create_image(id, &slot.strip_img, nullptr) == VK_SUCCESS &&
+                    s.dev->create_buffer(static_cast<VkDeviceSize>(sw) * sh * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUse::Readback, &slot.strip_buf, "frame strip") == VK_SUCCESS) {
+                    slot.strip_w = sw; slot.strip_h = sh;
+                } else {
+                    s.strip_free(slot);
+                    s.strip_n = 0;
+                    NXLOG_E(kTag, "frame strip: allocation failed, strip off");
+                }
+            }
+        }
+        if (strip_now && slot.strip_w) {
+            const ImageState kUndef = {VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0};
+            const ImageState kDst = {VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT};
+            barrier(slot.cmd, t.image, kColorAtt, kTransferSrc);
+            barrier(slot.cmd, slot.strip_img.image, kUndef, kDst);
+            VkImageBlit2 br = {VK_STRUCTURE_TYPE_IMAGE_BLIT_2};
+            br.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            br.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            br.srcOffsets[1] = {static_cast<int32_t>(w), static_cast<int32_t>(h), 1};
+            br.dstOffsets[1] = {static_cast<int32_t>(slot.strip_w), static_cast<int32_t>(slot.strip_h), 1};
+            VkBlitImageInfo2 bi2 = {VK_STRUCTURE_TYPE_BLIT_IMAGE_INFO_2};
+            bi2.srcImage = t.image;
+            bi2.srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            bi2.dstImage = slot.strip_img.image;
+            bi2.dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            bi2.regionCount = 1;
+            bi2.pRegions = &br;
+            bi2.filter = VK_FILTER_LINEAR;
+            vkCmdBlitImage2(slot.cmd, &bi2);
+            barrier(slot.cmd, slot.strip_img.image, kDst, kTransferSrc);
+            VkBufferImageCopy2 reg = {VK_STRUCTURE_TYPE_BUFFER_IMAGE_COPY_2};
+            reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            reg.imageExtent = {slot.strip_w, slot.strip_h, 1};
+            VkCopyImageToBufferInfo2 cb = {VK_STRUCTURE_TYPE_COPY_IMAGE_TO_BUFFER_INFO_2};
+            cb.srcImage = slot.strip_img.image;
+            cb.srcImageLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            cb.dstBuffer = slot.strip_buf.buffer;
+            cb.regionCount = 1;
+            cb.pRegions = &reg;
+            vkCmdCopyImageToBuffer2(slot.cmd, &cb);
+            VkMemoryBarrier2 mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+            mb.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+            mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+            mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+            VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            di.memoryBarrierCount = 1;
+            di.pMemoryBarriers = &mb;
+            vkCmdPipelineBarrier2(slot.cmd, &di);
+            barrier(slot.cmd, t.image, kTransferSrc, kPresent);
+            slot.strip_pending = true;   // set now: read at this slot's next begin_frame, after its fence (a failed submit leaves one stale frame: read as is)
+            slot.strip_frame = s.frame_number;
+        } else {
+            barrier(slot.cmd, t.image, kColorAtt, kPresent);
+        }
     }
     if (slot.queries) {
         vkCmdWriteTimestamp2(slot.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, slot.queries, 1);
