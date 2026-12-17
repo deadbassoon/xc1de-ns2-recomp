@@ -2,11 +2,11 @@
 id: 0089
 title: Vertex explosions at the Colony 9 Armu save after installing dev 16d31b8 (0073 merge), default settings
 type: bug
-status: new
+status: in-progress
 severity: S2
 area: gfx
 found_in: dev@16d31b8
-branch:
+branch: feature/regress-0089
 plan:
 reports: []
 soak:
@@ -63,3 +63,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-16 21:16: new
 - 2026-12-16 21:20: filed by the main session from the user's checklist report (step 3)
+- 2026-12-16 21:17: status new -> in-progress; branch  -> feature/regress-0089
