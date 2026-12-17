@@ -105,7 +105,7 @@ constexpr const char* kDebugKeys[][2] = {
     {"nvn", "trace_snap_fs"}, {"nvn", "trace_snap_sampled"}, {"nvn", "trace_snap_cs"}, {"nvn", "draw_log_vs"}, {"nvn", "draw_bt"},
     {"nvn", "frame_csv"}, {"shot", "strip"}, {"shot", "strip_dir"}, {"shot", "strip_from"}, {"shot", "strip_to"}, {"nvn", "shot_dir"}, {"nvn", "shot_frames"}, {"nvn", "log_first_calls"},
     {"nvn", "fb_debug"}, {"nvn", "fb_debug_hash"}, {"nvn", "debug_labels"}, {"nvn", "tex_prep_log"}, {"nvn", "tex_prep_verify"},
-    {"nvn", "test_throw_every"}, {"nvn", "gpuperf_ab"}, {"nvn", "gpl_ab"}, {"nvn", "gpl_ab_pause"}, {"nvn", "trace_program_rewrite"}, {"nvn", "trace_vb_clobber"}, {"nvn", "snap_paths"},
+    {"nvn", "test_throw_every"}, {"nvn", "gpuperf_ab"}, {"nvn", "gpl_ab"}, {"nvn", "gpl_ab_pause"}, {"nvn", "trace_program_rewrite"}, {"nvn", "trace_vb_clobber"}, {"nvn", "snap_paths"}, {"nvn", "cap_ubo_slack"},
     {"prof", "trace"}, {"prof", "trace_events"}, {"prof", "stall_ms"}, {"prof", "sample_hz"}, {"prof", "sample_out"},
     {"prof", "sample_offsets"}, {"prof", "sample_window_s"}, {"prof", "gpu_passes"},
     {"kernel", "wait_stats"}, {"kernel", "thread_log"}, {"kernel", "occupancy"}, {"sched", "place_log"},

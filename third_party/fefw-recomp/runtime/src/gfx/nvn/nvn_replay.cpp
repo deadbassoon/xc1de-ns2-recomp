@@ -3347,7 +3347,13 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
                         // Resolved over the declared size (issue 0073 review): the 64 B slack below is only the binding's range, so resolve_read
                         // validates and flushes the declared pages; the slack is read from the pool bytes at GPU time (snap_paths default 13).
                         snap_ubo_ctx(d.nvn_stage, idx, bind.size, S.stage[d.nvn_stage] ? S.stage[d.nvn_stage]->hash.c_str() : "?");
-                        BufRef br = resolve_read(bind.addr, bind.size, kReadUniform);
+                        // [nvn] cap_ubo_slack (debug key, issue 0073 form B A/B), capture mode only: 1 = the copy is ensured over the
+                        // declared size + the slack (kBlockSlack below), 2 = vertex-stage blocks are bound from the pool (GPU-time bytes).
+                        static const int cus = static_cast<int>(std::clamp<int64_t>(nxrt::config_get_int("nvn", "cap_ubo_slack", 0), 0, 2));
+                        BufRef br;
+                        if (cus == 2 && d.nvn_stage == kVertex && mirror_capture_on()) br = resolve_buffer(bind.addr, bind.size);
+                        else if (cus == 1 && mirror_capture_on()) br = resolve_read(bind.addr, std::min<VkDeviceSize>((bind.size ? bind.size : 65536) + 64, 65536), kReadUniform);
+                        if (!br.ok) br = resolve_read(bind.addr, bind.size, kReadUniform);
                         snap_ubo_ctx(-1, -1, 0, nullptr);
                         const VkDeviceSize align = device().properties().limits.minUniformBufferOffsetAlignment;
                         const float ufs = ufs_scale_for(d, idx);
