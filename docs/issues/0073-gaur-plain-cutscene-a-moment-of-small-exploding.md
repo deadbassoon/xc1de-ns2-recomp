@@ -387,3 +387,4 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
   trace_program_rewrite; submit_at_flush removed. Next (fresh agent): trace the close-up frame (`[nvn] trace_frame` at a broken shot of
   run 161200's timing) to find the hair draw and its uniform blocks; then for those blocks compare snapshot vs pool at GPU completion
   (narrow kind 6 to them), and check for an untracked GPU write (storage writes past the bound size, a second queue's work).
+- 2026-12-16 (leg 2, end): submit_at_flush reverted (cae07bb, 315d69d); unit tests 171/171 (tools\ci\unit-tests.ps1, includes test_nvn_snap_rules.cpp); check.ps1 ok; smoke run 20261216-164710 PASS, errors 0 (reference.ini defaults, `xc1de.fps 120 (agent-run)`). Status stays in-progress: no fix for part A yet.
