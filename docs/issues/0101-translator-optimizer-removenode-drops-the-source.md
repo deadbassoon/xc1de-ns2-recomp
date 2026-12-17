@@ -2,11 +2,11 @@
 id: 0101
 title: Translator: Optimizer.RemoveNode drops the sources of an atomic/call with an unused result (NS1 xc3 patch 0002)
 type: bug
-status: triaged
+status: in-progress
 severity: S4
 area: gfx
 found_in: dev@76f238b
-branch:
+branch: feature/translator-removenode
 plan: docs/plans/upstream-scan-2026-12-17.md
 reports: []
 soak:
@@ -64,3 +64,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-17: filed from the upstream scan, triaged (confirm before implementing)
+- 2026-12-17 10:17: status triaged -> in-progress; branch  -> feature/translator-removenode
