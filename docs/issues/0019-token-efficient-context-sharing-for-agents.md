@@ -100,3 +100,4 @@ per branch).
 - 2026-12-11 14:21: severity S3 -> S2
 - 2026-12-11 14:21: status triaged -> in-progress; branch  -> feature/agent-cost
 - 2026-12-11 14:23: status in-progress -> fix-ready
+- 2026-12-17: Issue review: fix-ready since 2026-12-11, 97 commits unmerged on feature/agent-cost; its findings are already in CLAUDE.md's token section. Decide: merge or wontfix (user).

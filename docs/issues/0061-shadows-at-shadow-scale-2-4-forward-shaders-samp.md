@@ -59,3 +59,5 @@ Per shader: the terracing metric of 0046 before/after at scale 4, unchanged at s
 - 2026-12-15 03:01: new
 - 2026-12-15 (main session): filed for the 0046 agent (its worktree's next number collided); waits on 0046 part 1.
 - 2026-12-15 03:01: status new -> triaged
+
+- 2026-12-17: Issue review: first suspect for 0087 (user-visible aliasing at shadow_scale 4); keep as its sub-issue. Follow-up of 0046.

@@ -50,3 +50,4 @@ after (manual-checklist ui row until tier 3 can drive a battle).
 ## History
 - 2026-12-10: ui_lerp merged into dev and parked; battle HUD listed as to-do
 - 2026-12-11 10:50: converted to an issue (triaged)
+- 2026-12-17: Issue review: branch feature/xc1de-ui-fps predates the 0028 realign, merge state not comparable; parked in effect (plan: ui_lerp on, battle HUD still stepped).

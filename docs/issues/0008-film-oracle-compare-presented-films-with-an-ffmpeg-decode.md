@@ -51,3 +51,4 @@ None beyond the existing film keys.
 
 ## History
 - 2026-12-11 10:50: new (foundation plan, T-2); triaged
+- 2026-12-17: Issue review: also the check for 0100 (NVIDIA Vulkan Video garble).

@@ -201,3 +201,4 @@ against 116.0 / 99.7, 0.002 missed events a frame. Leg 3 (job_wait=2): off 100 %
 - 2026-12-15 10:55: status in-progress -> fix-ready
 - 2026-12-15 (xc1de-feature, re-measure after the unlock fix): six runs (Evidence "After unlock fix"). Verdict: the busy saving holds (main busy 100 % -> 28-38 %), and `ff000` is no longer worse, it is better with the keys on (+0.8..1.5 fps, +3..7 on the 1% low, two pairs); `ff` unchanged within noise. Status stays fix-ready; default-on is the main session's call (0065 may still help the hand-over).
 - 2026-12-15 11:47: status fix-ready -> verifying
+- 2026-12-17: Issue review: one user trial of [xc1de] job_wait / limiter_wait (OBS closed) decides this and 0065 (spin-then-sleep, likely wontfix if it holds). Part of the default-flip set (also 0050, 0075, 0079 ZIG_LEAN, 0081/0083 replay_backend, rec_async_end).

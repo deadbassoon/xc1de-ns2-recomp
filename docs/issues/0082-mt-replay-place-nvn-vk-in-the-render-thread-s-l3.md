@@ -2,7 +2,7 @@
 id: 0082
 title: MT replay: place nvn-vk in the render thread's L3 domain (cross-CCD record traffic)
 type: feature
-status: fix-ready
+status: verifying
 severity: S3
 area: fps
 found_in: dev@75edcb6
@@ -113,3 +113,4 @@ None new: `[sched] vk_place` is a user-facing setting (documented in key-docs); 
   pick_vk_place takes the affinity place() applied and leaves nvn-vk to Windows when it is not confined. Unit test
   `kernel_render_place` 8/8 (cases added). Run `20261216-074740` (`nvn.replay_backend=Thread`, place_log): PASS, 0 errors; nvn-vk
   affinity ffc beside the render core (affinity 3), back end busy 1.29 ms/frame (the agent's B runs 1.23).
+- 2026-12-17 15:07: status fix-ready -> verifying

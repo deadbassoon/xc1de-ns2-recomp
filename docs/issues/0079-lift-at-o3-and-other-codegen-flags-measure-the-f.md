@@ -165,3 +165,4 @@ None in the code. Scratch scripts (not committed): `F:\Games\XB\work\measure\o3\
 - 2026-12-16 04:20: xc1de-investigator: zig maps -O3 to cc1 -O2 (0047's -O3 was -O2) and keeps frame pointers; built real -O3 and
   -fomit-frame-pointer exes, 8 perf_rotate runs (film-0027 x2 rounds A/B/C, gaur-plain A/C). Verdict: keep -O2; omit-fp -2-3 % lifted
   CPU (noise-floor). Open decision for the user: adopt -fomit-frame-pointer (+ sampler naming fallback) at the next re-lift, or drop it.
+- 2026-12-17: Issue review: merged; verdict keep -O2. Only the -fomit-frame-pointer / XC1DE_ZIG_LEAN decision is open (user): candidate to resolve after it.

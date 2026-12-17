@@ -76,3 +76,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-15 15:39: new
+- 2026-12-17: Issue review: overlaps 0007 (golden images) and 0091 (frame strip); treat as a tier of 0007 rather than a separate tool.

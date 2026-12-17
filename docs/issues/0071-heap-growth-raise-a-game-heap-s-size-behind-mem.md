@@ -58,3 +58,4 @@ None yet (uses `[memory] heap_probe`, promoted in 0066).
 ## History
 - 2026-12-15: split from 0066 part 2 (xc1de-feature), not numbered yet (the main session numbers it on merge).
 - 2026-12-15 21:13: status new -> triaged
+- 2026-12-17: Issue review: part 2 of 0066; build only when a feature needs it (parked in effect).

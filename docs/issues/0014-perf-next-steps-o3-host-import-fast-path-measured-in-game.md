@@ -50,3 +50,4 @@ Sampler window labels and named frames (kept; documented in the plan).
 ## History
 - 2026-12-09: plan written, branch merged into dev
 - 2026-12-11 10:50: "Next" list converted to an issue (triaged)
+- 2026-12-17: Issue review: remaining items after 0079 (O3, answered: keep -O2): host_import fast path measured in game, hitches. Split them into own issues when worked, then close this umbrella. Branch feature/xc1de-perf predates the 0028 realign; its merge state is not comparable with git.

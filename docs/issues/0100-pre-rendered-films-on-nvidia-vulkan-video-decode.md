@@ -64,3 +64,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-17: filed from the upstream scan, triaged (confirm before implementing)
+- 2026-12-17: Issue review: the film oracle (0008) is the natural check for this (decode the same file with ffmpeg, compare with what the NVIDIA Vulkan Video path presents).

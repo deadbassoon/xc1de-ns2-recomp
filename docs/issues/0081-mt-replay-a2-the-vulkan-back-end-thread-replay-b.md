@@ -2,7 +2,7 @@
 id: 0081
 title: MT replay A2: the Vulkan back-end thread (replay_backend = thread), syncs at unconverted sites
 type: feature
-status: fix-ready
+status: verifying
 severity: S3
 area: fps
 found_in: dev@75edcb6
@@ -196,3 +196,4 @@ quoted per run (besides the agent-run/launch.env ones every run has).
   `thread_record_that_throws_is_reported_on_the_front`). Runs: perf_rotate thread + rec_hash `20261216-065236` PASS, **18022 / 0 / 0**,
   0 errors; abort path thread + `nvn.test_throw_every=997` `20261216-065556`: 12 recordings threw and were dropped, the game
   ran on, rec_hash 11915 / 0 / 0; verdict FAIL by design (injected errors).
+- 2026-12-17 15:07: status fix-ready -> verifying

@@ -2,7 +2,7 @@
 id: 0083
 title: MT replay A3: convert the remaining sync sites, move the submit to the back end
 type: feature
-status: fix-ready
+status: verifying
 severity: S3
 area: fps
 found_in: dev@75edcb6
@@ -220,3 +220,4 @@ the reference ini's and agent-run's own (`xc1de.fps=120`, `debug.enabled=1`, ...
   when the end is async. Rerun 11-13: reset logged after every drop, game runs on; the layout VUIDs after a drop are the abort path's
   (pre-existing, follow-up). **F: is full** (0 bytes at 09:57: `work\` holds 150 GB of sandbox runs); the last run's end shot failed to write.
 - 2026-12-16 10:00: status in-progress -> fix-ready
+- 2026-12-17 15:07: status fix-ready -> verifying

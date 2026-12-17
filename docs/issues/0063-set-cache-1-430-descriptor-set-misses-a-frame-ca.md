@@ -2,7 +2,7 @@
 id: 0063
 title: Set cache: ~1,430 descriptor set misses a frame (cache emptied per submission, uniform offsets in the key)
 type: feature
-status: fix-ready
+status: verifying
 severity: S3
 area: fps
 found_in: dev@477f590
@@ -190,3 +190,4 @@ None (no probe added; existing `[nvn] replay_stats`, `gfx.validation` used).
   2. Field scene, perf_rotate film-0027, `loaded` shot (still scene, a live fight, characters animate): on `004849` (R1), off `005230` (R2, `-Set nvn.push_uniforms=0,nvn.ubo_only_rebind=0`), on `012302` (R3): mean diff / share > 16: R1-R2 8.37 / 17.6 %, R1-R3 5.91 / 14.1 %, R2-R3 6.04 / 12.2 %. All three images looked at (R1, R2): same geometry, textures, lighting, colours, fog, shadows, UI; differences are animation phase (party poses, enemy position, HUD fade-in, floating "miss" text). No black or offset objects, no wrong colours. The `end` shots differ by camera rotation timing (diff 22-26 in all pairs, on-on included) and are not usable as a pair. `-Shots` frame numbers were not used: the script's `loaded` shot is the only fixed point.
   3. Validation, perf_rotate with `-DebugMode -Set xc1de.fps=120,sched.render_place=3,gfx.validation=1`: push on `013253` (PASS, errors 8, 33 fps), push off `014056` (260 s ended before PERF_END at 30 fps: "no result.json" FAIL, errors 8, `loaded` shot present). Both: exactly one VUID, `VUID-RuntimeSpirv-maxCombinedClipAndCullDistances-00710`, 8 times (geometry shader pipeline creation); nothing appears only with push on; no descriptor/push/synchronization message in either log.
   4. Perf (sets zone, last 4 windows of each, 1,730-1,860 draws/frame): on R1 sets 0.49-0.51 us/draw, alloc+update 0.06-0.07, replay 3.76-3.90 ms/frame; on R3 0.48-0.49, 0.07, 3.87-3.92; off R2 0.61-0.62, 0.18, 4.16-4.33. So push on: sets -0.12 us/draw, alloc+update -0.11, replay about -0.35 ms/frame. Caveat: a cmake/ninja process was alive at the start of R1 (no compiler: clang-cl/lld-link/cl/zig); R3 reproduces R1 within 0.02, and P1 (earlier quiet run) gave 0.50-0.51.
+- 2026-12-17 15:07: status fix-ready -> verifying

@@ -2,7 +2,7 @@
 id: 0072
 title: install.ps1 copies only the DLL: the install's hook site lists (app\xc1de\sites) go stale, so Set up never offers the re-lift new sites need
 type: bug
-status: fix-ready
+status: verifying
 severity: S3
 area: tooling
 found_in: dev@75edcb6
@@ -72,3 +72,5 @@ none
 - 2026-12-15 21:43: status new -> triaged
 - 2026-12-15 23:41: status triaged -> in-progress; branch  -> feature/install-sites
 - 2026-12-15 23:50: fix-ready (install.ps1 sync)
+- 2026-12-17 15:07: status fix-ready -> verifying
+- 2026-12-17: Issue review: fix-ready -> verifying (merged, installed); the RE-LIFT NEEDED line is untested until the next real install.

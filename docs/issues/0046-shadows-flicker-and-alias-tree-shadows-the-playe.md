@@ -2,7 +2,7 @@
 id: 0046
 title: Shadows flicker and alias (tree shadows, the player's shadow redraws) at some angles
 type: bug
-status: fix-ready
+status: verifying
 severity: S3
 area: gfx
 found_in: dev@55194a0
@@ -394,3 +394,5 @@ After the fix of part 1 (this branch):
 - 2026-12-15 (xc1de-feature, review round 3): the rules were registered after the shader prepare had made layouts without them; now
   registered before `install_backend`, a late registration is refused with an error; unit test, smoke s4 PASS 0 errors (Regression
   check 4). fix-ready for review.
+- 2026-12-17 15:07: status fix-ready -> verifying
+- 2026-12-17: Issue review: status fix-ready -> verifying (merged, in installed c8c6679). Part 2 is 0061; the user's open symptom is 0087.

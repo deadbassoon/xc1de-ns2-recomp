@@ -66,3 +66,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-17: filed from the upstream scan, triaged (confirm before implementing)
+- 2026-12-17: Issue review: upstream-scan confirm leg (0093-0098, 0100): one investigator writes an implement / wontfix verdict per item. Same subsystem as 0073.

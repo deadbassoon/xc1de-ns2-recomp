@@ -65,3 +65,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
   line 1 column 1") and two agents reported the file as empty (0064 run 20261215-182128, 0066 runs). Readers need
   `encoding='utf-8-sig'`; better, write it without a BOM (PowerShell 5.1 `Out-File -Encoding utf8` adds one; use
   `[IO.File]::WriteAllText(p, s, (New-Object Text.UTF8Encoding $false))`). Also `last_hitch` is an object list with PSPath noise.
+- 2026-12-17: Issue review: agent-run / tt hardening bundle (0090, 0092, 0103); also records the obs64 guard 0043 wants.

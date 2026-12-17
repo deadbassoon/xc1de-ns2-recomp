@@ -52,3 +52,4 @@ was unit-checked. Golden images per switch come with 0007; until then: docs/test
 ## History
 - 2026-12-10: implemented on feature/xc1de-graphics-settings, installed via the integration build
 - 2026-12-11 10:50: merged into dev (369963a); converted to an issue; status verifying
+- 2026-12-17: Issue review: branch feature/xc1de-graphics-settings predates the 0028 realign (dev history was rewritten), so git cannot show it as merged; the text above says it was merged 2026-12-11. Do not trust the branch field.

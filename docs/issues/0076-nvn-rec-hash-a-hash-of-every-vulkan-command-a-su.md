@@ -2,7 +2,7 @@
 id: 0076
 title: "[nvn] rec_hash: a hash of every Vulkan command a submission records (mt-replay step A0)"
 type: feature
-status: fix-ready
+status: verifying
 severity: S3
 area: tooling
 found_in: dev@75edcb6
@@ -158,3 +158,4 @@ Tiers 0-2 (`build-dll.ps1`, `tools/ci/check.ps1`, unit tests, one `agent-run` sm
 - 2026-12-16 00:33: status new -> triaged
 - 2026-12-16 00:33: status triaged -> in-progress; branch  -> feature/rec-hash
 - 2026-12-16 01:48: status in-progress -> fix-ready
+- 2026-12-17 15:07: status fix-ready -> verifying

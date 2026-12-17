@@ -2,7 +2,7 @@
 id: 0078
 title: MT replay A1: Rec recorder for the draw path, inline and loopback modes (no threads)
 type: feature
-status: fix-ready
+status: verifying
 severity: S3
 area: fps
 found_in: dev@75edcb6
@@ -194,3 +194,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
   alone 3/0/2 skipped). Loopback + rec_hash 600 `perf_rotate` run `-043303` (`xc1de.fps=120, nvn.replay_backend=loopback, nvn.rec_hash=600`,
   `-DebugMode`): PASS, totals 19238 submissions / 0 mismatches / 0 unsynced. check.ps1 ok.
 - 2026-12-16 04:36: status in-progress -> fix-ready
+- 2026-12-17 15:07: status fix-ready -> verifying

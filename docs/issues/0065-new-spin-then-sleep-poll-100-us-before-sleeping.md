@@ -54,3 +54,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-15 10:55: new
 - 2026-12-15 23:42: status new -> triaged
+- 2026-12-17: Issue review: decided together with 0053's trial; wontfix if job_wait holds on ff000. Needs a clean (OBS-off) run.

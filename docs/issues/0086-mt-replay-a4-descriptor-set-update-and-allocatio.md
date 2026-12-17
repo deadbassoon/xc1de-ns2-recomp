@@ -2,11 +2,11 @@
 id: 0086
 title: MT replay A4: descriptor set update (and allocation) on the back end
 type: feature
-status: triaged
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@75edcb6
-branch:
+branch: feature/rec-a4
 plan: docs/plans/mt-replay.md
 reports: []
 soak:
@@ -81,3 +81,5 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-16 10:35: new
 - 2026-12-16 10:35: status new -> triaged
+- 2026-12-17 15:07: status triaged -> fix-ready; branch  -> feature/rec-a4
+- 2026-12-17: Issue review: branch feature/rec-a4 holds the finished fix (12 commits, +0.035 ms/frame, thread mode only); fix-ready but parked unmerged until the user decides replay_backend's default (plan gate G1).

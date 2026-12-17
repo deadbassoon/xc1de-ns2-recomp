@@ -60,3 +60,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-16 10:01: new
+- 2026-12-17: Issue review: tail of the MT replay group (0051); only matters in thread mode and after a throw.

@@ -2,7 +2,7 @@
 id: 0060
 title: Dense grass draw fn 0x6aa520: host replacement of its per-instance loop
 type: feature
-status: fix-ready
+status: verifying
 severity: S3
 area: fps
 found_in: dev@477f590
@@ -176,3 +176,4 @@ sandbox `F:\Games\XB\work\sandbox\grass-draw-native\runs\<stamp>`, agent-run PAS
   mismatch; the lifted code itself is unchecked on both (addresses in Fix). (3) null and `is_mapped` checks on [main+0xc0fd10] and the
   axis pointer, lifted otherwise; 0x675bb0 is a plain getter. Unit test of classify / fits added; A/B rerun at x1 and x1.5: 0 differ.
 - 2026-12-15 04:10: status in-progress -> fix-ready
+- 2026-12-17 15:07: status fix-ready -> verifying

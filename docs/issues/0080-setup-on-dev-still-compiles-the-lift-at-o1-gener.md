@@ -2,7 +2,7 @@
 id: 0080
 title: Setup on dev still compiles the lift at -O1 generic: the -O2 + build-CPU change (e2a10ba) never reached dev
 type: bug
-status: fix-ready
+status: verifying
 severity: S3
 area: setup
 found_in: dev@75edcb6
@@ -65,3 +65,5 @@ None.
 - 2026-12-16 04:14: status triaged -> in-progress; branch  -> feature/setup-opt
 - 2026-12-16: fix committed; open decision for user: XC1DE_ZIG_LEAN stays off by default.
 - 2026-12-16 04:15: status in-progress -> fix-ready
+- 2026-12-17 15:07: status fix-ready -> verifying
+- 2026-12-17: Issue review: fix-ready -> verifying (merged, installed); dry-checked only, real check at the next Set up.

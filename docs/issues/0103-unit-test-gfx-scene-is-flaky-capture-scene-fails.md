@@ -53,3 +53,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-17 12:42: new
+- 2026-12-17: Issue review: agent-run / tt hardening bundle. The 2026-12-16 handoff also saw gfx_pacing flake (OBS sharing the GPU); fold into this one.

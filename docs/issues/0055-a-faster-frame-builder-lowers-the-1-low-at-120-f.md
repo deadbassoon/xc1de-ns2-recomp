@@ -2,7 +2,7 @@
 id: 0055
 title: A faster frame builder lowers the 1% low at 120 fps (guest waits rise)
 type: bug
-status: fix-ready
+status: verifying
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -314,3 +314,5 @@ Round 1: no probes. The `auto` log line now also names the usable mask and the p
 - 2026-12-15 04:40 (xc1de-feature): review round 2 fixed (f543d74), two unit checks with before/after, one confirmation run with `latency.mode=auto`
   (116 fps, 1% low 100-102). Not done: the runtime's ctest build; Reflex's behaviour after a late frame on the main-loop path (no game here uses it).
 - 2026-12-15 04:36: status in-progress -> fix-ready
+- 2026-12-17 15:07: status fix-ready -> verifying
+- 2026-12-17: Issue review: this is the guard for every builder speed-up default flip (0050 ww_hot_cold, 0075 native_blend, MT replay thread mode): evaluate them together in one OBS-closed matrix, not one by one.

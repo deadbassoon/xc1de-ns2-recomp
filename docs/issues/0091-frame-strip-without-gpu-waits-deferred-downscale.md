@@ -2,7 +2,7 @@
 id: 0091
 title: Frame strip without GPU waits: deferred, downscaled readback of every Nth frame to catch one-frame vertex explosions
 type: feature
-status: fix-ready
+status: verifying
 severity: S3
 area: tooling
 found_in: dev@16d31b8
@@ -89,3 +89,4 @@ Agent-tool only: nothing for the user in game. `agent-run.ps1 -Strip 2` on any s
 - 2026-12-16 21:56: new
 - 2026-12-16 21:58: status new -> in-progress; branch  -> feature/frame-strip
 - 2026-12-16 22:26: status in-progress -> fix-ready
+- 2026-12-17 15:07: status fix-ready -> verifying

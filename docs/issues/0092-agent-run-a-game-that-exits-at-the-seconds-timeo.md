@@ -57,3 +57,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-17 10:00: new
+- 2026-12-17: Issue review: agent-run / tt hardening bundle (0062, 0090, 0103).

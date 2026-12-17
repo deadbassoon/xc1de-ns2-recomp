@@ -2,7 +2,7 @@
 id: 0058
 title: Fewer render-pass restarts: barrier_keeps_pass and the one-draw occlusion/feedback enders (0047 item 4)
 type: feature
-status: fix-ready
+status: verifying
 severity: S3
 area: fps
 found_in: dev@477f590
@@ -86,3 +86,4 @@ None beyond the extended `nvn.rstats` barrier/occlusion fields (under the existi
 - 2026-12-15 (xc1de-feature, resumed leg): built, unit tests, guards run; passes 530 -> 390/frame but replay ms not measurably lower. Left: pinned 4-core perf, event_theater_0026, validation-layer run. Status fix-ready for review (value is questionable; reviewer decides).
 - 2026-12-15 09:07: status in-progress -> fix-ready
 - 2026-12-15: GPU A/B done (gpu 5.66 -> 5.18 ms), review bug fixed (4b28f8e), guards rerun. fix-ready.
+- 2026-12-17 15:07: status fix-ready -> verifying

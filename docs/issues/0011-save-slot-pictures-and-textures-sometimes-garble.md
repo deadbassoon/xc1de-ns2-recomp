@@ -252,3 +252,4 @@ Redesign after review round 2 (replaces the size-threshold write-back of 4fdc370
 - 2026-12-14 13:20: status fix-ready -> fix-ready
 - 2026-12-14 15:12: status fix-ready -> verifying
 - 2026-12-14 evening (user, dev @ 477f590): save pictures correct. Films / DLC movie and the waterfall mist not tried yet (regression checks of the gate write-back); stays verifying for those and the soak.
+- 2026-12-17: Issue review: same subsystem as 0073 (mirror capture / mirror_gfx_storage_writeback); 0073 verify step 3(b) can bring the waterfall-mist blink back on purpose.

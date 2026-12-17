@@ -2,7 +2,7 @@
 id: 0085
 title: agent-run never prunes sandboxes: F: filled up
 type: chore
-status: fix-ready
+status: verifying
 severity: S2
 area: tooling
 found_in: dev@75edcb6
@@ -76,3 +76,4 @@ No automated check (it deletes on the real install drive). Runs:
 ## History
 - 2026-12-16 10:13: new
 - 2026-12-16 10:16: status new -> fix-ready; branch  -> feature/sandbox-prune
+- 2026-12-17 15:07: status fix-ready -> verifying

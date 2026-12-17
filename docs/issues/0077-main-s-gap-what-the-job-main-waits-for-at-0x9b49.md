@@ -2,7 +2,7 @@
 id: 0077
 title: Main's gap: what the job main waits for at 0x9b4950 is (0.36 ms of the builder chain a frame), and whether it can start earlier
 type: feature
-status: fix-ready
+status: verifying
 severity: S3
 area: fps
 found_in: dev@75edcb6
@@ -185,3 +185,4 @@ native blend: `wait@9b4ad8` and the render gap.
 - 2026-12-16 04:14: status triaged -> in-progress
 - 2026-12-16 04:40: leg 2 done: probe B written (a9c8178), two runs (blend 0/1), registration rule read (0x9b3820), balancing not worth it with the native blend
 - 2026-12-16 04:30: status in-progress -> fix-ready
+- 2026-12-17 15:07: status fix-ready -> verifying

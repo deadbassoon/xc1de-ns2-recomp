@@ -66,3 +66,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-17: filed from the upstream scan, triaged (confirm before implementing)
+- 2026-12-17: Issue review: do first among the upstream items: dev is 686 commits ahead of origin/main and 3 behind; upstream #16 (rung inside top 16:9 rung) overlaps 0017 / 0035, check on merge.

@@ -2,7 +2,7 @@
 id: 0075
 title: Native pose blend: a host SIMD version of main+0x19e20 (0047 item 9, 4-core track)
 type: feature
-status: fix-ready
+status: verifying
 severity: S3
 area: fps
 found_in: dev@75edcb6
@@ -213,3 +213,4 @@ settings off default: `xc1de.fps=120 (-Set)`, `prof.sample_hz=500`, `prof.sample
   test's first ~3 h were spent on a false semantics reading caused by the constant being mapped at the wrong (granularity-rounded) address.
 - 2026-12-16 03:45: status in-progress -> fix-ready
 - 2026-12-16 21:25: user: native_blend = 1 on dev 16d31b8, Sharla cutscene again, running around and battling: no issues noticed
+- 2026-12-17 15:07: status fix-ready -> verifying

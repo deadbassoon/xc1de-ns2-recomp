@@ -66,3 +66,4 @@ console, dense x1.5).
   full-grass map (needs a Gaur Plain fixture) at x2.5 / x3 / x4: per-call instance count of the dense draw (the game's list counts
   in a u16: Colony 9 reaches 36k of 65535 at x2.5) and stream high-water. That picks between a fixed cap with margin and a list
   split (hook on the list build). The memory for it comes from 0064's install-time reservation (and later 0066's mechanism).
+- 2026-12-17: Issue review: depends on 0064 (verifying) and 0066 (heap mechanism); blocked until the user wants it.
