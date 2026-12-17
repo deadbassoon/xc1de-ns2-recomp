@@ -2,7 +2,7 @@
 id: 0073
 title: Gaur Plain cutscene: a moment of small exploding vertices and random black texture flickers at the trigger
 type: bug
-status: fix-ready
+status: reopened
 severity: S2
 area: gfx
 found_in: dev@480e7f8
@@ -248,8 +248,14 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    then from Juju's shot through Sharla embracing Juju: quick vertex explosions, all in that stretch. With
    `[nvn] mirror_gfx_storage_writeback = 1`: worse, same stretch. With `[nvn] present_ahead = 0`: **none in the cutscene**, some
    after control returned. So form B depends on present_ahead (the render thread presenting a frame ahead): a timing-dependent
-   read of game memory. Also: grass pokes through Juju's buggy in that cutscene (not compared with the console). With
-   mirror_capture 0 + present_ahead 0 + writeback 1: black grass flicker at the title, many artifacts in the cutscene (issue 0089).
+   read of game memory. Also: grass pokes through Juju's buggy in that cutscene (not compared with the console). Correction
+   (user, 21:45): the checklist's step 2 was the **Event Theater** close-up check of part A, not Gaur Plain: with mirror_capture 0 +
+   present_ahead 0 + mirror_gfx_storage_writeback 1 on 16d31b8 (log play-1797483826): graphical artifacts already on the title
+   screen and **severe vertex explosions in the Event Theater cutscene**. So part A's fix is NOT confirmed in real play: the sandbox
+   regression runs (mirror_capture 0, present_ahead auto = 0) were clean, but their shots wait for the GPU every ~10 frames
+   (vk_renderer.cpp:1013-1020), which removes the render-thread lag of real play; the user's run also had writeback 1. Every sandbox
+   "clean" verdict on this issue is therefore weak: a detection method without a GPU wait is needed (issue 0089 / vertex-explosion
+   plan).
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
@@ -482,3 +488,6 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
   Checks: unit tests 171/171; check.ps1 ok; close-up regression run 20261216-181411 (`-Save film-0027 -Script tests\tt\event_theater_0073.tt -Seconds 300 -DebugMode -UserIni -Set hdr.mode=off,nvn.mirror_capture=0`, default snap_paths; settings in its summary.json): the "ダンバン まさか貴様" close-up and the following Dunban close-ups (s0880-s1000) show the hair intact (contact sheet looked at). The verdict reads FAIL only because the script had not reached @pass in 300 s (no result.json; errors 0, 24447 frames): the shots cover the scene. Smoke with defaults 20261216-182142 PASS, errors 0. One transition frame (about s0976, a camera cut with armour/cloth pieces) looked odd in the sheet; not the hair, not examined further.
 - 2026-12-16 18:22: status fix-ready -> fix-ready
 - 2026-12-16 21:25: user checklist: form B unchanged on 16d31b8; present_ahead 0 removes it from the cutscene (evidence 19)
+
+- 2026-12-16 21:45: part A NOT confirmed: user saw severe explosions in the Event Theater with mirror_capture 0 on 16d31b8 (evidence 19 correction); status reopened
+- 2026-12-16 21:23: status fix-ready -> reopened
