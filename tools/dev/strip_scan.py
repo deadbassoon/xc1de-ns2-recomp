@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Scan a frame strip (`[shot] strip`, issue 0091) for one-frame glitches: vertex explosions, black flicker.
 
-  py -3 tools/dev/strip_scan.py <strip.raw> [--thresh 50] [--min-px 2000] [--out dir] [--max-save 20] [--singles dir]
+  py -3 tools/dev/strip_scan.py <strip.raw> [--thresh 50] [--min-px 2000] [--out dir] [--max-save 20] [--singles dir] [--peaks dir]
 
 A frame is flagged when at least --min-px pixels differ by more than --thresh (max over RGB, 0-255) from BOTH
 neighbours while those two neighbours agree there (differ by less than thresh/2): the frame is an outlier in time.
@@ -12,6 +12,10 @@ Default --min-px 2000 (1.5% of a 480x270 frame): the baseline of ordinary motion
 as well and report the isolated flags: >= --single-px (400) outlier pixels and no other flag >= the floor within --single-gap (6)
 frames. Ordinary motion and camera cuts flag runs of neighbouring frames; a one-frame glitch flags alone. Their triplets are saved
 to dir; the line `singles: N` is what agent-run puts into summary.json.
+--peaks dir (issue 0073): bursts of explosions (one every few frames for seconds) are not isolated, so --singles misses them.
+A peak is a frame whose outlier count is >= --peak-px (300) and >= --peak-ratio (2) times every other count within
+--peak-gap (1) frames. Per-frame counts go to dir/counts.csv (frame,n), the peaks' triplets to dir (at most --max-peaks-save),
+the line `peaks: N` into summary.json. Dust and fast particles peak too, and at 60 fps a 30 Hz walk cycle: look at each.
 Record format: u32 'XSTP', u64 frame, u32 w, u32 h, w*h*4 RGBA8. `--selftest` checks the logic on synthetic frames.
 """
 import argparse, os, struct, sys
@@ -42,9 +46,10 @@ def outlier_count(a, b, c, thresh):
     return int((dab & dcb & agree).sum())
 
 
-def scan(frames_iter, thresh, min_px, keep=None):
+def scan(frames_iter, thresh, min_px, keep=None, counts=None):
     """Sliding window of 3 records (memory: three frames). A size change starts a new segment: triplets of mixed sizes are skipped.
-    Returns (frame count, [(frame, n)], number of size changes); keep(triplet, n) is called for each flagged one."""
+    Returns (frame count, [(frame, n)], number of size changes); keep(triplet, n) is called for each flagged one; counts (a list)
+    gets (frame, n) for every triplet."""
     win = []
     total = changes = 0
     flagged = []
@@ -58,6 +63,8 @@ def scan(frames_iter, thresh, min_px, keep=None):
             win.pop(0)
         if len(win) == 3:
             n = outlier_count(win[0][1], win[1][1], win[2][1], thresh)
+            if counts is not None:
+                counts.append((win[1][0], n))
             if n >= min_px:
                 flagged.append((win[1][0], n))
                 if keep:
@@ -77,6 +84,33 @@ def isolated(flags, min_px, gap):
     return out
 
 
+def peaks(counts, min_px, ratio, gap):
+    """Counts (frame, n) in strip order: n >= min_px and n >= ratio * every other n within +-gap entries."""
+    out = []
+    for i, (f, n) in enumerate(counts):
+        if n < min_px:
+            continue
+        nb = [counts[j][1] for j in range(max(0, i - gap), min(len(counts), i + gap + 1)) if j != i]
+        if n >= ratio * max(nb + [1]):
+            out.append((f, n))
+    return out
+
+
+def save_triplets(path, want, outdir, prefix):
+    """Second pass: prev|frame|next PNG for each frame in want."""
+    from PIL import Image
+    win = []
+    for fno, w, h, px in iter_strip(path):
+        if win and win[-1][1].shape != px.shape:
+            win = []
+        win.append((fno, px))
+        if len(win) > 3:
+            win.pop(0)
+        if len(win) == 3 and win[1][0] in want:
+            Image.fromarray(np.concatenate([x[1] for x in win], axis=1)).save(
+                os.path.join(outdir, '%s_%06d.png' % (prefix, win[1][0])))
+
+
 def selftest():
     rng = np.random.default_rng(1)
     base = rng.integers(0, 60, (54, 96, 3)).astype(np.int16)
@@ -93,6 +127,9 @@ def selftest():
     assert ch == 1 and fl == [], (ch, fl)
     fl4 = [(100, 500), (103, 200), (200, 450), (300, 300), (400, 160), (420, 900)]
     assert isolated(fl4, 400, 6) == [(200, 450), (420, 900)], isolated(fl4, 400, 6)
+    c5 = [(1, 10), (2, 700), (3, 20), (4, 650), (5, 30), (6, 400), (7, 300), (8, 250), (9, 900)]   # a burst: 2, 4 and 9 peak
+    assert peaks(c5, 300, 2, 1) == [(2, 700), (4, 650), (9, 900)], peaks(c5, 300, 2, 1)
+    assert isolated([x for x in c5 if x[1] >= 150], 400, 6) == []   # the same burst gives no singles
     print('selftest ok')
 
 
@@ -107,13 +144,18 @@ def main():
     ap.add_argument('--single-floor', type=int, default=150)
     ap.add_argument('--single-px', type=int, default=400)
     ap.add_argument('--single-gap', type=int, default=6)
+    ap.add_argument('--peaks', default='', help='dir: report peaks (bursts included), counts.csv and their triplets there')
+    ap.add_argument('--peak-px', type=int, default=300)
+    ap.add_argument('--peak-ratio', type=float, default=2.0)
+    ap.add_argument('--peak-gap', type=int, default=1)
+    ap.add_argument('--max-peaks-save', type=int, default=60)
     ap.add_argument('--selftest', action='store_true')
     a = ap.parse_args()
     if a.selftest:
         return selftest()
-    if a.out or a.singles:
+    if a.out or a.singles or a.peaks:
         from PIL import Image
-    for d in (a.out, a.singles):
+    for d in (a.out, a.singles, a.peaks):
         if d:
             os.makedirs(d, exist_ok=True)
     saved = [0]
@@ -124,7 +166,8 @@ def main():
             row = np.concatenate([x[1] for x in win], axis=1)
             Image.fromarray(row).save(os.path.join(a.out, 'flag_%06d.png' % win[1][0]))
     floor = min(a.min_px, a.single_floor) if a.singles else a.min_px
-    total, low, changes = scan(iter_strip(a.strip), a.thresh, floor, keep)
+    counts = [] if a.peaks else None
+    total, low, changes = scan(iter_strip(a.strip), a.thresh, floor, keep, counts)
     fl = [x for x in low if x[1] >= a.min_px]
     print('strip: %d frames, flagged %d, size changes %d' % (total, len(fl), changes))
     sg = []
@@ -136,19 +179,21 @@ def main():
             print('  single %d: %d outlier pixels' % (f_, n))
         want = {f for f, _ in sg}
         if want:   # second pass: the triplets around each single (prev | frame | next)
-            win = []
-            for fno, w, h, px in iter_strip(a.strip):
-                if win and win[-1][1].shape != px.shape:
-                    win = []
-                win.append((fno, px))
-                if len(win) > 3:
-                    win.pop(0)
-                if len(win) == 3 and win[1][0] in want:
-                    Image.fromarray(np.concatenate([x[1] for x in win], axis=1)).save(
-                        os.path.join(a.singles, 'single_%06d.png' % win[1][0]))
+            save_triplets(a.strip, want, a.singles, 'single')
+    pk = []
+    if a.peaks:
+        with open(os.path.join(a.peaks, 'counts.csv'), 'w') as f:
+            f.writelines('%d,%d\n' % x for x in counts)
+        pk = peaks(counts, a.peak_px, a.peak_ratio, a.peak_gap)
+        print('peaks: %d (>= %d px and >= %gx every count within +-%d frames; the first %d saved as triplets)'
+              % (len(pk), a.peak_px, a.peak_ratio, a.peak_gap, min(len(pk), a.max_peaks_save)))
+        for f_, n in pk:
+            print('  peak %d: %d outlier pixels' % (f_, n))
+        if pk:
+            save_triplets(a.strip, {f for f, _ in pk[:a.max_peaks_save]}, a.peaks, 'peak')
     for f_, n in fl:
         print('  frame %d: %d outlier pixels' % (f_, n))
-    return 1 if (fl or sg) else 0
+    return 1 if (fl or sg or pk) else 0
 
 
 if __name__ == '__main__':
