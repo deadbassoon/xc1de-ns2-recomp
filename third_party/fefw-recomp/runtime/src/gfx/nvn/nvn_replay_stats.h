@@ -49,6 +49,7 @@ struct RsPassLog {
     uint64_t reason[kPrN] = {};
     uint64_t size_hist[5] = {};           // passes by draw count: 0, 1, 2-3, 4-15, 16+
     uint64_t barrier[kRbN] = {};          // NVN barriers by what they met (issue 0058)
+    uint64_t barrier_owed_paid = 0;       // kept barriers emitted later, before a draw that writes memory (issue 0073)
     uint64_t occ_in_pass = 0, occ_outside = 0;   // occlusion-counter windows: query inside the pass of their one draw / outside any pass
 
     void begin(RsPassReason r) { ++begun; ++reason[r]; }

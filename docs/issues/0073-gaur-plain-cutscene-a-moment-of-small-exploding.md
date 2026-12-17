@@ -2,11 +2,11 @@
 id: 0073
 title: Gaur Plain cutscene: a moment of small exploding vertices and random black texture flickers at the trigger
 type: bug
-status: reopened
+status: fix-ready
 severity: S2
 area: gfx
 found_in: dev@480e7f8
-branch: feature/cutscene-vertex
+branch: feature/vertex-form-b
 plan:
 reports: []
 soak:
@@ -273,8 +273,178 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    (evidence 19). (The user had also edited the repository's development copy of controls.ini, which the game does not read; the
    install's copy, written by the F1 page, already had `mode = off`.)
 
+22. [measured] 2026-12-17 (xc1de-investigator, vertex-form-b). **Form B reproduces in the sandbox at 4K, with present_ahead 1 AND 0.**
+   DLL: `-Build <frame-strip worktree>\build\rt` (dev 16d31b8 code + the 0091 strip, build-info 576ba12 + review fixes, the installed
+   code plus the strip; no build in this leg). All runs `-Save cutscene-glitch -Seconds 250 -DebugMode -UserIni -Strip 2 -Set
+   shot.strip_from=13500,shot.strip_to=25500` and a strip variant of the fixture script (the input path of `cutscene_glitch_0073.tt`, no
+   `@shot` between `@shot loaded` and the end: `stick left 0 1`, `wait 600`, `stick left 0 0`, then `wait 9600`; the next leg should
+   commit it as `tests/tt/cutscene_glitch_0073_strip.tt`). summary.json `settings` (all runs): the install's nxrt.ini (`(ini)`: am.resolution
+   / window 3840x2160, shadow_scale 4, DLSS K, grass_distance 4, grass_dense_max 2.5, grass_extra_mb 96, heap_probe 5, mirror_capture /
+   present_ahead / snapshot_instances `auto`, mirror_gfx_storage_writeback 0), `xc1de.fps 120 (agent-run)`, `debug.enabled 1 (agent-run)`,
+   memory.limit_gb 24 / earlyz / quad_split / front_face_mode (launch.env), `shot.strip_from/to (-Set)`, plus the key below. First log
+   lines of every run: `HDR: mode 0, scene SDR`, `swapchain 3840x2160 ... (sdr8)`, `mirror_capture: on (auto ...)`; WALK start at ~139 s
+   (~frame 14800), the cutscene from ~frame 15600 to the end of the strip.
+   Detection: `strip_scan.py --min-px 150` (the default 2000 flags only camera cuts, walking and particles: 201 flags in run 1, none an
+   explosion), then **isolated one-frame flags** (no other flag within +-6 frames) with >= 400 outlier pixels, each looked at as a
+   prev|frame|next triplet (strip frames are 480x270).
+   | run (sandbox vertex-form-b) | extra -Set | fps mean (10 s lines) | isolated flags >= 400 px | explosion |
+   |---|---|---|---|---|
+   | 20261217-082518 | (none: present_ahead 1) | ~116 | 19480 (1093 px) | **yes**: frame 19480, Juju in the buggy (the user's "Juju's shot"): a long brown bar from his face to the right and blue strands down his chest; frames 19478 / 19482 clean (`strip\explosion_019480.png`) |
+   | 20261217-083252 | `nvn.present_ahead=0` (log: `present_ahead = 0`) | ~107 | 16532 (camera cut in the vision), 17390 (1160 px), 17536 (blink) | **yes**: frame 17390, Juju bent over the wheel: stretched brown triangles from his hair down to the wheel; 17388 / 17392 clean (`strip\explosion_017390.png`) |
+   | 20261217-084009 | `nvn.mirror_capture_at=replay` (present_ahead 1) | ~116 | 17574 (camera cut in the vision) | not seen (1 run: weak) |
+   So [measured]: present_ahead 0 does **not** remove form B (one counterexample is enough); the user's clean present_ahead 0 cutscene
+   (evidence 19) and the clean Thor run (evidence 20) were most likely chance: the sandbox shows about one explosion frame per cutscene
+   at strip 2 (half the frames looked at), i.e. one or two per cutscene, easy to miss or not to get in one try. Every earlier "form B does
+   not reproduce in the sandbox" verdict used GPU-waiting `@shot`s; with the strip it reproduces in the first run. The broken mesh is again
+   **hair** (Juju's), like part A's Dunban hair, and it is one frame long. Strip files deleted (3 GB each); the run folders keep
+   `strip\scan_min150.txt` and the triplet PNGs.
+
+23. [measured] 2026-12-17 (xc1de-feature, vertex-form-b, DLL 0f532cc: dev 16d31b8 + strip + `cap_ubo_slack`). **H1 (uniform slack in
+   capture mode) is refuted; the capture's uniform bytes must stay (binding them from the pool is far worse).** Every run:
+   `agent-run -Save cutscene-glitch -Script tests\tt\cutscene_glitch_0073_strip.tt -Seconds 250 -DebugMode -UserIni -Strip 1 -Set
+   shot.strip_from=16500,shot.strip_to=21000[,key]`; summary.json `settings` as evidence 22 (the install's nxrt.ini: 3840x2160, DLSS K,
+   shadow_scale 4, grass_distance 4, mirror_capture / present_ahead `auto` (on / 1), mirror_gfx_storage_writeback 0; `xc1de.fps 120`,
+   `debug.enabled 1`, `shot.strip*`) plus the key below; all PASS, errors 0, ~116 fps (10 s lines), swapchain 3840x2160 sdr8.
+   Detection: `strip_scan.py --singles` (new: isolated one-frame flags >= 400 px, no flag >= 150 px within +-6 frames; triplets in
+   `strip\singles`), every single looked at by eye. The `ジュジュー!` dust shot (~17080-17250) gives 1-2 false singles per run (dust).
+   | key | runs | strip_singles | real one-frame explosions seen |
+   |---|---|---|---|
+   | (default) | 085320, 090528, 091727 | 1, 3, 3 | **1 in each run**: Sharla's hair, a brown wedge to the right (19338); Juju's hair, a brown wedge down to the wheel (18429, 18541) |
+   | `nvn.cap_ubo_slack=1` (copy ensured over declared + 64 B slack) | 090127, 091328, 092524 | 4, 6, 1 | **6**: Juju's hair bar (19660, 18717), black spikes beside Sharla (20372, 20380), blue strands on Shulk's hair (17887, 17994) |
+   | `nvn.cap_ubo_slack=2` (vertex-stage blocks from the pool) | 085723, 090928, 092125 | 7, 3, 7 | **much worse**: whole-frame garbage (streaks, flat colour) on 7 frames, Juju's hair wedge (19705, 19701) |
+   | `nvn.mirror_gfx_storage_writeback=1` | 093018, 093417, 093816 | 2, 3, 2 | **4**: Juju's hair bar (20132, 18630), the buggy's roll cage flat blue (19376), small (19471) |
+   | `nvn.mirror_capture_at=replay` | 094256, 094655, 095053 | 5, 1, 3 | **6**: Juju's hair wedges (18661, 18692, 19543), brown wedges beside Sharla (19187, 19026, 19044) |
+   So [measured]: (1) the slack is not the cause in capture mode (`cap_ubo_slack=1` is no better); (2) in capture mode the declared
+   uniform bytes do change in flight (pool at GPU time = garbage), so the capture is needed for uniforms and part A's snapshot-mode
+   finding does not carry over; (3) graphics storage write-back (opening (1) of Root cause B) does not remove it; (4) when the CPU's
+   writes are captured (submit vs replay) does not matter either (evidence 22's one clean replay run was chance). The broken meshes are
+   not only hair: the buggy's roll cage drew flat blue for one frame (a material / colour input, not only positions), Shulk's hair got
+   blue strands. Base rate with the strip at every frame: about one real explosion per run (3 of 3 default runs).
+   Without the capture: run 20261217-095526, `nvn.mirror_capture=0,nvn.mirror_cpu_snapshot=0` (log: `mirror_capture: off`,
+   `present_ahead: 0 (auto: mirror_capture is off)`), ~74 fps, so the strip covered frames 16500-19334 only (agent-run died at the timeout,
+   issue 0092: no summary.json; scanned by hand): singles 17936 (a black wedge across Shulk's jacket, real) and 18769 (a strand of Sharla's
+   hair displaced, small). **Form B shows without the capture and without CPU snapshots too** (1 run; device copies of valid pages are
+   still served in that mode). `nvn.pool_mirror=off` (no mirror at all) is no A/B: device lost in all 3 runs (100049, 100511, 100956;
+   `devicelost ... no_chunk`), strip empty.
+
+24. [measured] 2026-12-17 (xc1de-investigator, vertex-form-b, DLL b0b5d46 of evidence 23, no build). **H2 "the 120 fps patch" and
+   native_blend are both refuted: form B shows at 60 fps (framerate feature not armed) and with `native_blend=0`.** Every run
+   `agent-run -Save cutscene-glitch -Seconds 250 -DebugMode -UserIni -Strip 1`; summary.json `settings`: the install's nxrt.ini (`(ini)`:
+   3840x2160, DLSS K, shadow_scale 4, grass_distance 4, grass_dense_max 2.5, **native_blend 1**, mirror_capture / present_ahead `auto`,
+   mirror_gfx_storage_writeback 0, debug.enabled 1), controls.ini copied (`[display] fps_limit 116`), plus the `-Set` keys below. fps in
+   effect, from the logs: at `xc1de.fps=60` env `NXRT_NVN_PRESENT_INTERVAL_HZ=60`, no `frame rate: XC1 DE NS2 main recognised` line and no
+   load guard (framerate.cpp leaves the game as it is at 60, framerate.cpp:438), hitch lines 59.4-59.8 fps; at 120 the `nominal rate ... =
+   120` line, 115-116 fps. Native blend in effect: the `pose blend: host code` line is in the native_blend 1 runs only.
+   Detection: `--singles` undercounts bursts (a cluster of explosions is not "isolated"; run 102738: 5 singles, 16 real), so each strip
+   was rescanned for **peaks**: outlier count >= 300 px and >= 2x both neighbours (per-frame counts in `strip\counts.csv`, peaks in
+   `strip\peaks.txt`, triplets in `strip\trip`; scratch scripts, not committed). At 120 fps the peaks were all explosions except the
+   `ジュジュー!` dust shot (~17200-17410); at 60 fps the walk's 30 Hz leg motion also peaks (every other frame, 8604-8632). Looked at by eye.
+   | run | keys (`-Set`) | strip window | real one-frame explosions |
+   |---|---|---|---|
+   | 101947 | `xc1de.fps=60` (native_blend 1) | 7500-11500 | **0** (7 peaks, all walk motion). FAIL "no testtools result.json": the script's `wait N` counts frames, so at 60 it did not reach `@pass`; the buggy shots were covered (frame 8612 seen) |
+   | 103319 | `xc1de.fps=60` (native_blend 1), script with halved waits | 7500-11500 | **10**: Sharla's black hair, wedges / spikes beside her face (8649, 8653, 8670, 8676, 8687, 8698, 8705, 8730, 10896, 10905) |
+   | 102738 | `xc1de.fps=120` (native_blend 1) | 16500-21000 | **16** in 2 s, Juju's hair close-up: brown wedges / bars to the wheel, blue strands (18511-18731) |
+   | 104815 | `xc1de.fps=120` (native_blend 1) | 16500-21000 | **0** (2 peaks, both dust) |
+   | 103813 | `xc1de.fps=120,xc1de.native_blend=0` | 16500-21000 | **1**: Juju's hair bar to the right (18639) |
+   | 104332 | `xc1de.fps=120,xc1de.native_blend=0` | 16500-21000 | **~40** (46 peaks; 8 looked at, 7 real, 1 dust): Juju's hair wedges in Sharla's shots, a flat-blue patch on Juju's back (18746-20668) |
+   So [measured]: (1) 60 fps with the game's own timing explodes too (103319), so the 120 fps patch (limiter period, nominal rate, load
+   guard) is not needed for form B; (2) the host pose blend is not needed either (104332); (3) **the count is bursty per run**: a run has
+   0-1 or a burst of 10-40 (one every 5-30 frames for several seconds, always the same character's hair in that run: Juju in 102738 and
+   104332, Sharla in 103319). Per-run rates cannot separate the settings with 2 runs each; nothing here says native_blend or 120 fps make
+   it worse or better. Strip raws deleted after the scans.
+
+25. [measured] 2026-12-17 (xc1de-feature, vertex-form-b, DLL b0b5d46 of evidence 23; tools c2eecf0: `strip_scan.py --peaks`,
+   `strip_peaks` in summary.json). **H3 (a dropped or narrowed NVN barrier) first arm: with full barriers no run exploded.** Every run
+   `agent-run -Save cutscene-glitch -Script tests\tt\cutscene_glitch_0073_strip.tt -Seconds 250 -DebugMode -UserIni -Strip 1 -Set
+   shot.strip_from=16500,shot.strip_to=21000[,keys]`, arms interleaved; summary.json `settings`: the install's nxrt.ini as evidence 24
+   (3840x2160, DLSS K, shadow_scale 4, grass_distance 4, native_blend 1, mirror_capture / present_ahead `auto`,
+   mirror_gfx_storage_writeback 0), `xc1de.fps 120 (agent-run)`, `debug.enabled 1`, `shot.strip*`, plus the keys below. Neither barrier
+   key is in nxrt.ini; the install's controls.ini has `[display] fewer_gpu_waits = 1`, so arm 0 runs `pass_barriers = tracked`
+   (play.cpp:1557) and `barrier_keeps_pass` at its default 1. All PASS, errors 0, ~115.7 fps (10 s lines). Peaks (`strip_peaks`) looked at by
+   eye as triplets (`strip\peaks`); the dust shot (~17200-17410) and Reyn waving in the buggy shot (~16600-16640) peak in every run.
+   | arm | runs | strip_peaks | real explosions |
+   |---|---|---|---|
+   | 0: defaults | 105728, 110553, 111350, 112149 | 3, 6, 6, 4 | 0, 0, **6** (Juju's hair: brown wedges / bars to the wheel, 18525-18662), **1** (Juju's hair bar, 18665) |
+   | 1: `nvn.pass_barriers=full,nvn.barrier_keeps_pass=0` | 110126, 110951, 111749, 112548 | 0, 2, 0, 2 | **0** in all 4 (peaks: dust 17255, Reyn waving 16623-16634) |
+   With the default runs of evidence 23-25 (6 of 9 exploded), 4 clean runs in a row by chance is ~1-6% (p 0.5-0.67 per run); suggestive, not proof. Cost of
+   arm 1: none visible in the 10 s lines of this cutscene (115.5-115.7 fps both). Strip raws deleted after the scans.
+
+26. [measured] 2026-12-17 (xc1de-feature, vertex-form-b, same DLL, runs and settings as evidence 25, interleaved). **Bisection: the
+   dropped in-pass barrier (`barrier_keeps_pass`) is the trigger, not `pass_barriers`.**
+   | keys (`-Set`) | runs | strip_peaks | real explosions |
+   |---|---|---|---|
+   | `nvn.pass_barriers=full` (barrier_keeps_pass 1) | 113010, 113811, 114606, 115357 | 11, 5, 4, 1 | **7** (Juju's hair wedges 18467-18607, a blue strand on the buggy 17928), 0, **1** (a brown wedge beside Sharla's face, 19688), 0 |
+   | `nvn.barrier_keeps_pass=0` (pass_barriers tracked) | 113412, 114210, 115002, 115753 | 0, 4, 2, 6 | **0** in all 4 (peaks: dust 17211-17425, Reyn waving 16622-16630) |
+   Together with evidence 25: `barrier_keeps_pass=0` 8 of 8 runs clean; `barrier_keeps_pass=1` 4 of 8 exploded (defaults 2/4, full
+   pass barriers 2/4). Chance of 8 clean runs at p = 0.5: 0.4%. Fps the same in the 10 s lines (115.5-115.7).
+   Reading (nvn_replay.cpp Op::Barrier, `barrier_in_pass` in nvn_replay_stats.h): a barrier in an open pass is dropped when no draw of
+   the pass so far wrote memory (`g_pass_unsafe` false), no attachment is general / feedback and no report waits. That judges only
+   the writes *before* the barrier (read-after-write); it does not see that a draw *after* it may write memory the draws before it
+   still read (write-after-read). XC1DE barriers around its skinning draws (the comment at `barrier_keeps_pass`: a draw that writes the
+   blended bone matrices the character draws read): the barrier before the next skinning draw orders the previous character draws'
+   palette reads against its writes; dropped, the GPU may overwrite the palette while an earlier draw of the same pass is still being
+   shaded (a burst: it holds while the same draws share one pass). Hypothesis, tested by the fix in evidence 27.
+
+27. [measured] 2026-12-17 (xc1de-feature, vertex-form-b, DLL 982154a: the fix, see Fix). **With the owed barrier paid before the next
+   writing draw, defaults (barrier_keeps_pass 1, pass_barriers tracked) are clean: 6 of 6 runs, 0 explosions.** Runs and settings as
+   evidence 25 (no barrier key set).
+   | runs | strip_peaks | real explosions |
+   |---|---|---|
+   | 120435, 120838, 121237, 121637, 122036, 122436 (the last with `nvn.replay_stats=600`) | 1, 2, 4, 4, 3, 2 | **0** in all 6 (peaks: the dust / sparkle shot 17208-17431, Shulk's hand at 17070 / 17093, Sharla talking 20990 (306 px, no wedge)) |
+   `replay_stats` (run 122436, the cutscene's last three 600-frame windows): barriers/frame 283-341, of them **pass kept 95-114, paid
+   before a writing draw 32-55** (so about half of the dropped barriers were followed by a memory-writing draw in the same pass or
+   before the next full barrier), pass ended because its draws wrote memory 44-68, feedback attachment 107-124. All PASS, errors 0,
+   115.4-115.8 fps (10 s lines, the 116 cap). Chance of 6 clean runs at the old rate (p = 0.5): 1.6%.
+
 ## Root cause
+**2026-12-17 leg 3 (vertex-form-b, evidence 25-27): form B is a dropped GPU barrier in the replay [measured: bisected and fixed].**
+`[nvn] barrier_keeps_pass` (issue 0058, default on) drops a game barrier that arrives in an open render pass when no draw of the pass
+so far wrote memory (`barrier_in_pass`: `g_pass_unsafe` false, no general / feedback attachment, no report waiting). That checks only
+read-after-write. XC1DE barriers around its skinning draws (draws that write the blended bone matrices the character draws read): the
+barrier before the next skinning draw orders the earlier draws' reads of the palette against that draw's writes (write-after-read).
+Dropped, a later skinning draw in the same pass can overwrite matrices an earlier hair / body draw is still reading: one-frame wedges
+and strands, in bursts while the same draws share a pass, at 60 and 120 fps, with or without native_blend or the capture (evidence
+22-24), and on stock upstream (it has the same key). `barrier_keeps_pass=0` was clean in 8 of 8 runs against 4 of 8 exploding with it on
+(evidence 25-26); `pass_barriers` (tracked / full) does not matter. With the fix, defaults are clean in 6 of 6 (evidence 27).
+Not established: which resource exactly (palette UBO vs an SSBO) and whether every paid barrier is needed; the fix pays all of them.
+
+**2026-12-17 leg 2 (vertex-form-b, evidence 24): not the frame rate, not the host pose blend [measured].** Form B shows at 60 fps with
+the framerate feature not armed and at 120 with `native_blend=0`, and the other XC1 DE NS2 project on NVN-HLE reports explosions too
+(upstream scan A5), so the game side is still the leading direction. New fact: **the explosions come in bursts per run** (0-1 or 10-40,
+the same character's hair throughout the burst). A per-frame random race would spread them evenly; a burst fits a condition that holds
+for seconds once it arises [guess]: an allocation / ring-slot placement of that character's skinning data (e.g. the palette lands
+where something else is also written, or across the boundary the copy / pool page logic splits), or a phase lock between the game's
+30 Hz animation tick (`anim::Blender::BlendSlots` blends tick poses at `t = (1/30 - s0) * 30`, docs/re/animation.md) and the frame.
+Ruled out in the lifted code's memory model [read in code]: DMB/DSB are lifted as a seq_cst fence and LDAR/STLR as acquire / SC store
+(`third_party/fefw-recomp/recomp/nxrecomp/lift/a64.py:253`, `:379`). Open, unchanged: which buffer the hair's skinning reads and whether
+its guest bytes are already bad when the draw is recorded.
+
+
+**2026-12-17 leg (vertex-form-b, evidence 23): H1 refuted [measured].** Neither the uniform slack (`cap_ubo_slack` 1: the copy over the
+slack; 2: vertex blocks from the pool, far worse), graphics storage write-back, the capture's timing (submit / replay) nor present_ahead
+(evidence 22) removes form B, and it shows with `mirror_capture=0, mirror_cpu_snapshot=0` (1 run). So the capture copy's staleness is no
+longer the leading suspect. What the frames show [seen, 19 explosions]: always one frame; mostly hair (Juju, Reyn, Sharla, Shulk) stretched
+into a wedge toward a point below or beside the character (the seat, the wheel, the hands); twice a flat-blue mesh or blue strands (the
+buggy's roll cage, Shulk's hair). Wedges to a fixed point fit skinned vertices whose bone matrix reads as zero or garbage for one frame
+(position collapses to the model origin) [guess]; blue fits a wrong colour / material input in the same draw [guess]. Open: which buffer
+the hair's skinning reads (uniform palette, storage buffer, a GPU-written vertex buffer) and who writes it (CPU, a compute or vertex-stage
+write earlier in the frame).
+
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+**2026-12-17 (vertex-form-b, evidence 22): form B narrowed [measured + read in code].** Form B reproduces in the sandbox at 3840x2160 with
+the frame strip (no GPU waits): one-frame explosions of **Juju's hair** in the buggy shots, with `present_ahead` 1 (run 082518, frame
+19480) **and 0** (run 083252, frame 17390). So it is not the render thread's lead (evidence 19's clean present_ahead 0 cutscene was chance),
+not HDR (evidence 21), not 1080p vs 4K (never tested fairly: the earlier sandbox runs used GPU-waiting shots). Leading hypothesis H1
+[read in code, not measured in capture mode]: part A's mechanism in capture mode. A hair vertex shader reads its uniform block past the
+declared size (the 64 B slack, nvn_replay.cpp:3360-3361 `want = bind.size + kBlockSlack`); in capture mode `resolve_read`
+(nvn_gpu_pool.cpp:2204) binds the capture copy via `mirror_capture_bind(gpu_address, size)` with the **declared** size, so the pages the
+capture keeps valid (`cap_ensure`) and the bytes it copied (at the submit) are those of the declared block; the slack, the next 256 B
+allocation, is in the copy as of the last capture of its page (or never copied when it lies on the next page), while the game writes it
+later (evidence 18: the slack of 240 B vertex blocks changes in flight for about half of the reads). One run with
+`mirror_capture_at=replay` (captures later) showed no explosion: consistent with H1, too weak alone (1 run, ~1 explosion per run baseline).
+Open alternatives: [guess] a CPU write to the hair's vertex or skinning data that the capture of that submission misses (the strip cannot
+tell the two apart; the probe below can).
+
 **2026-12-16 leg 3 (evidence 18): part A narrowed [measured].** The hair's vertex shader reads its uniform block past the size the
 game declared (the 64 B slack of nvn_replay.cpp's UniformBlock case, `kBlockSlack`); the bytes there belong to the next 256 B
 allocation, which the game writes after our recording and before the GPU draws. The pool path reads them at GPU time (clean); a CPU
@@ -322,6 +492,62 @@ a new `Program`, which is safe: the command list holds the old one), and "new to
 cutscene on the recomp; the gaur-plain fixture is after meeting Juju, so ask).
 
 ## Fix
+**2026-12-17 leg 3 (implemented, 982154a, RT nvn_replay.cpp / nvn_replay_stats.h).** A barrier dropped by `barrier_keeps_pass` is
+now owed (`g_barrier_owed`) and paid before the next draw that writes memory (`pay_owed_barrier` in `begin_draw`, when the bound
+program writes storage or transform feedback is active: the pass ends with a full barrier and the draw opens the next), or by
+`end_pass()` before any command outside a pass (dispatch, copy). Any full barrier clears it (end_pass, a non-kept barrier, the
+submission start). Draws that write nothing keep the pass going as before, so the issue 0058 saving stays for them: in the cutscene
+95-114 barriers/frame are kept, 32-55 of them are later paid (replay_stats). No cost visible at the 116 fps cap (perf_rotate below).
+Tools (c2eecf0): `strip_scan.py --peaks` (bursts), `strip_peaks` in agent-run's summary.json. Docs: keys.tsv / key-docs.tsv
+(`barrier_keeps_pass`), MODIFICATIONS.md.
+
+**Proposed 2026-12-17 leg 2 (after evidence 24; nothing implemented). Supersedes step 1 below (capture off is already shown in 23).**
+1. Detection (xc1de-feature, small): give `tools/dev/strip_scan.py` a `--peaks` mode (outlier count >= 300 px and >= 2x both
+   neighbours; `strip\counts.csv` per frame) and put its count in summary.json next to `strip_singles`; `--singles` misses bursts.
+   A 60 fps variant of the strip script needs every `wait N` halved (they count frames).
+2. Identify the hair draw (one run, existing keys): `[nvn] trace_frame` on a few frames of the Juju close-up (at 120: 18550,18600,18650,
+   window from evidence 24) with the strip on; the trace logs per draw the VS hash, the `ubo`/`ssbo` bindings with address / size and
+   their first words (nvn_replay.cpp:5482, :5517). Juju's hair draws: VS hash, which binding is the bone palette (size = bones x 48 or
+   64 B), its pool and whether a compute dispatch or a copy wrote it earlier in the frame. If a traced frame is a strip peak, compare its
+   palette words with the neighbour frame's.
+3. Guest-side probe (proposal for xc1de-feature, does not depend on the copy): debug key `[nvn] palette_check = <VS hash>`. At record
+   time (the game thread's draw call into the command buffer, api_cmd_work.cpp) read the guest bytes of that VS's palette binding
+   straight from guest memory and test each 3x4 / 4x4 matrix: all zero, non-finite, or |m| > 1e3 when the same slot's matrix was sane the
+   frame before; log `palette_check: present N stage record ubo slot S addr A matrix i`. Same test at replay on the bytes the draw is
+   served (copy or pool). Compare with strip peaks: bad at record = the game produced or had not yet written the palette (game side:
+   animation job vs the draw, or the 30 Hz tick phase); good at record but bad at replay = the runtime's bytes.
+4. Burst trigger: in a run with a burst, log the palette binding's address per present (same key, level 2) to see whether the burst
+   starts and stops with an address change (placement) or with the 30 Hz tick phase (log `t` of BlendSlots for that blender).
+Regression check stays: the strip script, 3 runs, 0 hair explosions by `--peaks`.
+
+**Proposed 2026-12-17 (after H1, for the next leg; nothing implemented).** The copy-vs-pool probe of step 3 below is not built: with form B
+present without the capture, a probe of the capture alone would not separate the suspects. Instead:
+1. Firm up evidence 23's capture-off result: 2 more runs `-Set nvn.mirror_capture=0,nvn.mirror_cpu_snapshot=0` with `-Seconds 330` (74 fps)
+   and `shot.strip_from=16500,shot.strip_to=21000`. If form B stays, the mirror is out and the hunt moves to the draw itself.
+2. Identify the hair draw: a frame trace (`[nvn] trace_frame`, docs/DIAGNOSTICS.md) of one buggy-shot frame (any frame: the draw is the
+   same every frame), list Juju's hair draws: VS hash, uniform / storage bindings (size, pool, CPU- or GPU-written), vertex buffers, and
+   whether a compute or vertex-stage write produced any of them earlier in the frame. Check the VS for a bone palette indexed past its
+   binding (robust access returns zeros: the vertex goes to the model origin).
+3. Then a probe narrowed to those bindings (by VS hash): per present, a hash of the bytes the draw is served and of the pool at the
+   submission's completion; log the presents where they differ and compare with `strip_singles` (strip frame = present number).
+**Proposed 2026-12-17 (vertex-form-b), for xc1de-feature; nothing implemented:**
+1. Detection first (cheap, no game code): commit the strip variant of the fixture script (`tests/tt/cutscene_glitch_0073_strip.tt`,
+   evidence 22) and give `tools/dev/strip_scan.py` a `--singles` mode (isolated one-frame flags at `--min-px 150`, reported when >= 400
+   px, triplets saved), put its count in summary.json. Use `-Strip 1 -Set shot.strip_from=16500,shot.strip_to=21000` (Juju's buggy shots,
+   ~2.3 GB at 4K, every frame) so a run sees every frame of the stretch.
+2. A/B debug key (kDebugKeys) `[nvn] cap_ubo_slack` (nvn_replay.cpp UniformBlock case + nvn_gpu_pool.cpp `mirror_capture_bind`):
+   `1` = in capture mode resolve uniform blocks over `bind.size + kBlockSlack` (the slack pages are ensured / captured with the block);
+   `2` = in capture mode bind vertex-stage uniform blocks from the pool import (GPU-time bytes, as snap_paths 13 does in snapshot mode).
+   Runs: 3 x default, 3 x each value (strip window above). H1 holds if 2 (and probably 1) has no Juju-hair singles while the default has
+   them in most runs.
+3. If both stay broken: probe kind 8 of `[nvn] trace_vb_clobber` (capture mode): for each vertex-stage uniform bind, compare the copy's
+   declared bytes + slack with the pool at the submission's GPU completion and log shader hash / slot / size / offset of the first
+   difference (the hair's shader shows at the explosion frame); same for vertex-buffer binds of CPU-written pages.
+Fix if H1 holds: capture mode reads uniform blocks with their slack in the same capture as the declared bytes, or binds them from the pool
+at GPU time (then check kind 7's finding, 0 declared-byte changes in flight, in capture mode before making it the default: the capture
+exists because XC1DE rewrites per-frame data while the GPU runs). Regression check: the strip script, 3 runs, 0 Juju-hair singles
+(before: runs 082518 / 083252 of evidence 22, one each), plus perf_rotate.
+
 **Implemented 2026-12-16 (leg 4), part A:** `[nvn] snap_paths` now defaults to 13 (was 15): a uniform block is no longer served from a
 record-time CPU snapshot in the snapshot mode (mirror_capture off); `resolve_read` returns the pool, read at GPU time, with the 64 B slack
 (`kBlockSlack`, nvn_replay.cpp) so the hair's over-read sees the next allocation as the game wrote it. Vertex / index snapshots stay
@@ -385,6 +611,19 @@ Original triage suspects: split the suspects with A/B runs on the fixture before
   upscaler (DLSS on a camera cut) as the other suspects; also whether it shows without OBS.
 
 ## Regression check
+**Leg 3 (form B, the fix)**: `agent-run -Save cutscene-glitch -Script tests\tt\cutscene_glitch_0073_strip.tt -Seconds 250 -DebugMode -UserIni -Strip 1
+-Set shot.strip_from=16500,shot.strip_to=21000`, at least 4 runs (the rate before was 1 in 2 runs, in bursts); every `strip_peaks`
+triplet (`strip\peaks`) looked at: the dust / sparkle shot (~17050-17450) and Reyn waving (~16600-16640) peak in every run and are not
+explosions. Not automatable as pass/fail yet (false peaks need an eye). Settings: the install's nxrt.ini (3840x2160, DLSS K,
+shadow_scale 4, grass_distance 4, native_blend 1, mirror_capture / present_ahead auto), `xc1de.fps 120`, `debug.enabled 1`, `shot.strip*`.
+- Before (DLL b0b5d46, behaviour = `barrier_keeps_pass` dropping without paying): 105728, 110553, 111350, 112149 (defaults) and 113010,
+  113811, 114606, 115357 (`nvn.pass_barriers=full`): **4 of 8 runs with explosions** (6, 1, 7, 1 real; Juju's / Sharla's hair).
+  Summaries: `F:\Games\XB\work\sandbox\vertex-form-b\runs\<stamp>\summary.json` (stamps 20261217-*).
+- After (DLL 982154a, defaults): 120435, 120838, 121237, 121637, 122036, 122436: **0 of 6**, every peak a false one (evidence 27).
+- perf_rotate (film-0027, ma0101 loaded, `-UserIni -Set xc1de.fps=120`): fixed 20261217-122915 115.7-115.8 fps, 1% low 82.7 / 98.2 / 98.0;
+  `barrier_keeps_pass=0` (every in-pass barrier ends the pass, the upper bound) 20261217-123214 115.6-115.8, 1% low 80.6 / 97.5 / 89.2.
+  Both at the 116 cap, so GPU time saved or spent is hidden; no visible cost.
+
 **Leg 4 (part A)**: `tests/tt/event_theater_0073_closeup.tt -Save film-0027 -Seconds 300 -DebugMode -UserIni -Set hdr.mode=off,nvn.mirror_capture=0`,
 shots s0124-s0141 judged on a contact sheet (3840x2160 shots).
 - Before (`nvn.snap_paths=15`, the old behaviour, this branch's DLL): run 20261216-173916 PASS, errors 0: broken, 12 of the 15 close-up shots
@@ -409,6 +648,10 @@ The RT unit test of step 2 (deterministic), plus `tests/tt/cutscene_glitch_0073.
 count 0 after the fix. The shots alone are not a check: the glitch showed in 1 of 4 runs before any fix.
 
 ## Diagnostics added
+- Leg 3: none added to the RT. `replay_stats` gained a count (`paid before a writing draw`) on the existing `barriers/frame` line (kept).
+  Promoted tool: `strip_scan.py --peaks`, `strip_peaks` (docs/DIAGNOSTICS.md).
+- 2026-12-17 leg: `[nvn] cap_ubo_slack` (debug key, A/B of H1) added in 0f532cc and removed in bce5b5a (H1 refuted). Kept as a tool
+  (promoted, docs/DIAGNOSTICS.md): `strip_scan.py --singles`, `strip_singles` in agent-run's summary.json, `tests/tt/cutscene_glitch_0073_strip.tt`.
 - Leg 4 cleanup: snap_paths bits 16, 32, 64, 128 removed (code gone). Kept as debug keys: `trace_vb_clobber` (kinds 0-7; kinds 5-7 are
   slow, diagnosis only), `snap_paths` (bits 1, 2, 4, 8; default 13), `trace_program_rewrite`. `bind_snapshot` stays a normal key (default 1).
   Remove the debug keys at resolve if form B is closed.
@@ -434,6 +677,9 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
    his hair shows no big black spikes. With your normal capture-on setup nothing is expected to change: form B (Sharla / Reyn / cliffs
    in the Gaur Plain cutscene) is not addressed by this fix; steps below remain.
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
+**Leg 3 (form B), your normal settings, nothing to change:** Gaur Plain, the buggy cutscene with Juju (and the Sharla close-ups after
+it): watch Juju's and Sharla's hair, 3 or more times (it came in bursts in about half the runs before). Expected: no brown wedges,
+bars or blue strands from the hair for single frames. Also look once at the earlier spots (Dunban close-up in Event Theater).
 1. Dev build, `grass_distance 4` etc. as before, load the Gaur Plain save before the trigger, walk forward into the cutscene several
    times (it is intermittent: 3 or more tries). The cut to Juju and the old man shows no black spikes or black patches.
 2. If it still glitches: set `[debug] enabled 1`, `[nvn] trace_program_rewrite 1`, reproduce, and send the log (a `program rewrite: bind`
@@ -509,3 +755,23 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
 - 2026-12-16 21:23: status fix-ready -> reopened
 - 2026-12-16 22:15: user: HDR off + 1080p (Thor stream): no explosions in Gaur Plain / Seizing The Future start (evidence 20)
 - 2026-12-17 08:30: user: HDR off at 4K still shows explosions; HDR ruled out (evidence 21)
+- 2026-12-17 08:22: status reopened -> in-progress; branch feature/cutscene-vertex -> feature/vertex-form-b
+- 2026-12-17 (xc1de-investigator, vertex-form-b): evidence 22. Form B reproduced in the sandbox at 4K with the frame strip (Juju's hair, one
+  frame) with present_ahead 1 and also 0: present_ahead is not the switch. H1: the hair shader's uniform slack served from the capture copy
+  (part A's mechanism in capture mode). Next: xc1de-feature, Fix steps 1-2 of 2026-12-17 (strip singles detection, `cap_ubo_slack` A/B).
+- 2026-12-17 (xc1de-feature, vertex-form-b): evidence 23. Strip singles detection + the strip script committed; `cap_ubo_slack` A/B (3 runs
+  per value) refutes H1, write-back and capture timing do not matter either, and form B shows with mirror_capture=0 + no snapshots (1 run).
+  Key removed. Not fix-ready. Next: Fix "Proposed 2026-12-17 (after H1)" (capture-off runs, then the hair draw from a frame trace). Filed 0092.
+- 2026-12-17 (xc1de-investigator, vertex-form-b, leg 2): evidence 24. 6 runs, no build: form B at 60 fps (framerate feature not armed,
+  10 explosions in 1 of 2 runs) and at 120 with `native_blend=0` (1 and ~40); H2 "120 fps patch" and the host pose blend refuted. The
+  explosions come in bursts per run; `--singles` undercounts them (peak rescan). Next: Fix "Proposed 2026-12-17 leg 2" (peaks mode,
+  trace of the hair draw, guest-side palette check probe for xc1de-feature).
+- 2026-12-17 (xc1de-feature, vertex-form-b, leg 3): evidence 25-27. `strip_scan.py --peaks` + `strip_peaks` (c2eecf0). Arms: full barriers
+  clean 4/4 vs defaults 2/4 exploding; bisection: `barrier_keeps_pass=0` clean 4/4, `pass_barriers=full` 2/4 exploding. Fix 982154a: a
+  dropped barrier is owed and paid before the next memory-writing draw (or outside-pass command); defaults clean 6/6. perf_rotate at the
+  116 cap, no visible cost. check.ps1 ok; unit tests 170/171 (`gfx_scene` flaky, unrelated: filed 0103); smoke 20261217-124302 PASS,
+  errors 0, 116 fps (reference.ini defaults; the DLL's build-info says 44e8635 dirty: built from the fix's tree before its commit).
+  docs/re/misc.md fact added. Issue 0089 (Colony 9 Armu explosions) may be the same cause: check it after install. Status fix-ready.
+- 2026-12-17 12:44: status in-progress -> fix-ready
+- 2026-12-17 (xc1de-feature, vertex-form-b, review-fix leg; PAUSED for the user's meeting): the three review findings were right, all fixed in one commit. (1) `ensure_pass` pays `g_barrier_owed` (`pay_owed_barrier`) before ending the pass to open one on other targets (nvn_replay.cpp), in addition to the pay before a writing draw. (2) `strip_scan.py` `--single-gap` now counts strip entries like `--peak-gap` (frames = gap x median strip step; counts are collected for singles too). (3) exit code 1 only for min-px flags; singles and peaks are reported, never fail; documented in docs/DIAGNOSTICS.md. Done: build ok (below normal), check.ps1 ok, unit tests 170/171 (gfx_scene flaky, issue 0103), strip_scan selftest ok. STILL TO RUN (no game run done this leg): 3 strip runs of the cutscene with defaults (command in Regression check, Leg 3; every peak by eye, delete strip.raw after scanning), 1 perf_rotate run at 120, 1 smoke run; then record the evidence here and in Regression check.
+- 2026-12-17 (xc1de-feature, vertex-form-b, review-fix leg, resumed; DLL a9dc374): evidence 28. Strip runs (Regression check command, defaults, settings: the install's nxrt.ini, `xc1de.fps 120`, `debug.enabled 1`, `shot.strip_from/to`): 20261217-135620, -140015, -140412 (`F:\Games\XB\work\sandbox\vertex-form-b\runs\`): **0 of 3 with explosions**, singles 0 in all; peaks 1 / 2 / 2, every triplet looked at: 17408-17418 is the sparkle/dust shot (particles), 17222-17229 is Juju's hair close-up, the three frames identical to the eye (a sub-threshold shimmer, not an explosion). strip.raw deleted. perf_rotate (film-0027, `-UserIni -Set xc1de.fps=120`) 20261217-141023: 115.8 fps, 1% low 99.1 (before the review fix 115.7-115.8): no fps loss. Smoke 20261217-141323 PASS, errors 0, 116.0 fps. check.ps1 ok, unit tests 170/171 (gfx_scene flaky, 0103). Status stays fix-ready.

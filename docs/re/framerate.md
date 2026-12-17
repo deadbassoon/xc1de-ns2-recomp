@@ -17,7 +17,7 @@ Open: 0054's frame-builder survey (a per-function profile, not a map) is not har
 ## UI above 30 Hz [read + measured] (ui_lerp.cpp)
 
 - Layout animations step on the 30 Hz tick (setters write a ring indexed by device `+0x1a9`); the UI draws every frame. At 116 fps a node's drawn matrix and colour change every 4 frames. ui_lerp keeps each node's last two tick values and lerps over one tick of host time (snap over 0.25). The colour is never checked against the snap.
-- 2D renderer GPU data is double buffered: `node+0x4d8[[main+0xc101a0]]`, flipped every present by `0x75f470`; the UI's draw lists swap on the 30 Hz tick (0027). UI write index `main+0xc10360` (0/1 at 30 fps, 0/1/2 otherwise), read index `0xbf7c18`.
+- 2D renderer GPU data is double buffered: `node+0x4d8[[main+0xc101a0]]`, flipped every present by `0x75f470`; the UI's draw lists swap on the 30 Hz tick (0027). UI write index `main+0xc10360` (0/1 at 30 fps, 0/1/2 otherwise), read index `0xbf7c18`. Both are advanced once a frame by `0x7995c0` (the "stores fps and 1/fps" reader above: fps, 1/fps to `[x0+0x6c]`/`[x0+0x70]`; write index +1 mod 3 when the nominal rate is not 30, read index = write - 1 mod 3; a 0..2 counter at `0xc10364`), so 60 and 120 fps take the same path. [read] (0073)
 
 ## Dynamic resolution (0035, dynres.cpp)
 
