@@ -257,6 +257,14 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    "clean" verdict on this issue is therefore weak: a detection method without a GPU wait is needed (issue 0089 / vertex-explosion
    plan).
 
+20. [user + log] 2026-12-16 ~22:02-22:08, dev 16d31b8, defaults (mirror_capture on, present_ahead 1), `[hdr] mode = off` in
+   controls.ini, while streaming to the Ayn Thor: no explosions in the Gaur Plain cutscene nor at the start of the Event Theater's
+   "Seizing The Future". Log play-1797487379: `scene SDR`, swapchain **1920x1080** sdr8 (window on the stream's virtual display),
+   render scale 3.000, 115 fps mean, 1% low 80. Two things changed at once vs the failing sessions (play-1797484167: HDR10 3840x2160
+   swapchain, scene HDR): HDR off AND the output 1080p instead of 2160p. Every sandbox run so far was also SDR 1080p (issue 0091:
+   the sandbox window opens on the virtual display, the HDR monitor is off), which fits form B never reproducing there. Next split
+   (user, at the 4K monitor): HDR off at 3840x2160; and the sandbox with the HDR monitor on and primary.
+
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
 **2026-12-16 leg 3 (evidence 18): part A narrowed [measured].** The hair's vertex shader reads its uniform block past the size the
@@ -491,3 +499,4 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
 
 - 2026-12-16 21:45: part A NOT confirmed: user saw severe explosions in the Event Theater with mirror_capture 0 on 16d31b8 (evidence 19 correction); status reopened
 - 2026-12-16 21:23: status fix-ready -> reopened
+- 2026-12-16 22:15: user: HDR off + 1080p (Thor stream): no explosions in Gaur Plain / Seizing The Future start (evidence 20)
