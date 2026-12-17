@@ -2,7 +2,7 @@
 id: 0091
 title: Frame strip without GPU waits: deferred, downscaled readback of every Nth frame to catch one-frame vertex explosions
 type: feature
-status: in-progress
+status: fix-ready
 severity: S3
 area: tooling
 found_in: dev@16d31b8
@@ -47,7 +47,7 @@ This would let the agent runs cover every frame of the Event Theater close-up or
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
 
 ## Fix
-Implemented (commit 5385039, UNTESTED IN GAME: the user's game was running when the proof runs were due, so none was started):
+Implemented (commit 5385039; proven below):
 - `RT/src/gfx/vk_renderer.cpp`: `[shot] strip = N`: in `end_frame`, every Nth presented frame is blitted (vkCmdBlitImage2, linear) to a per-slot
   1/8-size RGBA8 image and copied to a per-slot readback buffer in the present command buffer; `begin_frame` reads it after the fence wait it
   does anyway (slot reuse) and appends a record (`XSTP`, u64 frame, u32 w, u32 h, RGBA8) to `<[shot] strip_dir>/strip.raw`; the rest is flushed
@@ -60,13 +60,16 @@ Implemented (commit 5385039, UNTESTED IN GAME: the user's game was running when 
   (a SudoMaker virtual display; the physical 4K monitor DISPLAY2 was off), so `scene SDR`; the user's play log has DISPLAY2 hdr on, 3840x2160, `scene HDR`.
   So `-UserIni` cannot help; only the physical HDR monitor being on and primary does. `-Hdr` sets `[hdr] mode = auto` and adds a `why` line when the run came out SDR. Default unchanged.
 
-## Proof still to run (when the machine is free, no user game)
-1. Build 480e7f8 + this patch (`git worktree add --detach ..\strip-480 480e7f8`, `git apply` the vk_renderer / config / keys diff, build; a worktree `.claude\worktrees\strip-480` was created for it and
-   its build stopped when the user's game started: remove it with `git worktree remove` after use).
-2. `agent-run.ps1 -Build <strip-480>\build\rt -Topic strip480 -Save film-0027 -Script tests\tt\event_theater_0091_strip.tt -Seconds 300 -Strip 1 -DebugMode -UserIni -Set hdr.mode=off,nvn.mirror_capture=0,nvn.present_ahead=0,nvn.mirror_gfx_storage_writeback=1`: must flag frames near close-up frame ~1520-1600 (q038/q040 of run 214646). Then the same on this branch's DLL (16d31b8 side, clean): must flag none beyond the cuts.
-3. Strip at 1 stores 0.5 MB x ~12000 frames = 6 GB over 100 s of 120 fps: use `-Strip 2` or keep scenes short; check the cost of the `vkCmdBlitImage` at 4K in the hitch line.
+## Proof (2026-12-16 22:10-22:25, display = the 1080p virtual one (user streaming to the handheld), `scene SDR`; the 4K HDR monitor was off, so no 4K blit cost was measured)
+Settings of both runs: `-Save film-0027 -Script tests\tt\event_theater_0091_strip.tt -Strip 2 -DebugMode -UserIni -Set hdr.mode=off,nvn.mirror_capture=0,nvn.present_ahead=0,nvn.mirror_gfx_storage_writeback=1`.
+- 480e7f8 + the strip patch (worktree strip-480, removed): `F:\Games\XB\work\sandbox\strip480\runs\20261216-221212`: 12815 strip frames, 26 with >= 2000 outlier pixels, 24 of them in one cluster, frames 22648-22810 (the close-up, 0073's hair explosions; the flagged triplet frame 22662 shows the black shard in both neighbours and not in the middle frame: an alternating flicker); 2 earlier (14252, 15008).
+- this branch (dev + strip), same settings: `F:\Games\XB\work\sandbox\strip-clean\runs\20261216-221852`: 13045 frames, 4 flagged, all before the close-up (14170, 15526, 18624, 18634), none in it.
+- Threshold: at `--min-px 40` the scan flags 28-58% of frames in BOTH runs (normal motion), useless; default is now 2000. The earlier flags (14k-18k: menus / load) are cuts that this simple test does not exclude.
+- Cost: both runs sat at ~76-110 fps mean on the 10 s lines (the 1080p virtual display, strip every 2nd frame); no strip-off run on this display, so the blit's own cost is not isolated (small: one 1/8-size blit). Strip files: ~0.5 MB x frames / N.
+- Not proven: HDR strip (needs the physical monitor), the strip at every frame.
 
 ## Regression check
+The two runs above (strip on 480e7f8 flags the close-up cluster, on this branch it does not), plus `py -3 tools\dev\strip_scan.py --selftest`.
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
 
@@ -75,10 +78,13 @@ golden compare), with both run results; or why it cannot be automated + its entr
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 
 ## Verify steps
+Agent-tool only: nothing for the user in game. `agent-run.ps1 -Strip 2` on any scenario prints the flagged frames.
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
 1.
 
 ## History
+- 2026-12-16 22:30: proof runs done (see Proof); status fix-ready
 - 2026-12-16 22:10: implemented, check.ps1 ok, strip_scan selftest ok; no game run (user's game running); proof runs listed under Fix
 - 2026-12-16 21:56: new
 - 2026-12-16 21:58: status new -> in-progress; branch  -> feature/frame-strip
+- 2026-12-16 22:26: status in-progress -> fix-ready

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Scan a frame strip (`[shot] strip`, issue 0091) for one-frame glitches: vertex explosions, black flicker.
 
-  py -3 tools/dev/strip_scan.py <strip.raw> [--thresh 50] [--min-px 40] [--out dir] [--max-save 20]
+  py -3 tools/dev/strip_scan.py <strip.raw> [--thresh 50] [--min-px 2000] [--out dir] [--max-save 20]
 
 A frame is flagged when at least --min-px pixels differ by more than --thresh (max over RGB, 0-255) from BOTH
 neighbours while those two neighbours agree there (differ by less than thresh/2): the frame is an outlier in time.
 Camera cuts and fast motion move the neighbours apart, so they are not flagged. The strip is every Nth frame, so
 only glitches that last into a captured frame are seen; with N=1 each presented frame is checked.
-Flagged frames are saved (frame, its neighbours) as PNG to --out. Exit code 1 if anything was flagged.
+Default --min-px 2000 (1.5% of a 480x270 frame): the baseline of ordinary motion flags 30-60% of frames at 40 (issue 0091). Flagged frames are saved (frame, its neighbours) as PNG to --out. Exit code 1 if anything was flagged.
 Record format: u32 'XSTP', u64 frame, u32 w, u32 h, w*h*4 RGBA8. `--selftest` checks the logic on synthetic frames.
 """
 import argparse, os, struct, sys
@@ -61,7 +61,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('strip', nargs='?')
     ap.add_argument('--thresh', type=int, default=50)
-    ap.add_argument('--min-px', type=int, default=40)
+    ap.add_argument('--min-px', type=int, default=2000)
     ap.add_argument('--out', default='')
     ap.add_argument('--max-save', type=int, default=20)
     ap.add_argument('--selftest', action='store_true')
