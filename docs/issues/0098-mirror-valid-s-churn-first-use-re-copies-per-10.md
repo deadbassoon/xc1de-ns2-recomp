@@ -45,6 +45,13 @@ Next action (confirm, then fix):
 - Actual:
 
 ## Evidence
+1. [log, 2026-12-17, main session] `mirror_capture diag: first-use pages copied again` per 10 s line, summed:
+   - 2026-12-16/17 sessions (dev 16d31b8 / 480e7f8, 3-6 min each): play-1797524279 0.1 MiB total; play-1797523829 1.3 MiB
+     (max 1.3 per 10 s); play-1797487379 2.1 MiB (max 1.2); play-1797484167 1.3 MiB (max 1.3).
+   - 2026-12-09 long sessions (older build): play-1796883317 ~19 min, **716 MiB** total, max 11.8 MiB per 10 s;
+     play-1796880581 ~35 min, **773 MiB** total, max 4.7 MiB per 10 s.
+   Short recent sessions churn little; the long ones churn about XC3's range (3-78 MiB per 10 s). The re-copy cost shows only
+   once pages age past 60 s, so a long-session measure on the current build is needed before deciding.
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
@@ -64,3 +71,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-17: filed from the upstream scan, triaged (confirm before implementing)
+- 2026-12-17: log check: material churn in the 2026-12-09 long sessions (evidence 1)
