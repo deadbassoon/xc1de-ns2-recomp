@@ -299,6 +299,28 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    **hair** (Juju's), like part A's Dunban hair, and it is one frame long. Strip files deleted (3 GB each); the run folders keep
    `strip\scan_min150.txt` and the triplet PNGs.
 
+23. [measured] 2026-12-17 (xc1de-feature, vertex-form-b, DLL 0f532cc: dev 16d31b8 + strip + `cap_ubo_slack`). **H1 (uniform slack in
+   capture mode) is refuted; the capture's uniform bytes must stay (binding them from the pool is far worse).** Every run:
+   `agent-run -Save cutscene-glitch -Script tests\tt\cutscene_glitch_0073_strip.tt -Seconds 250 -DebugMode -UserIni -Strip 1 -Set
+   shot.strip_from=16500,shot.strip_to=21000[,key]`; summary.json `settings` as evidence 22 (the install's nxrt.ini: 3840x2160, DLSS K,
+   shadow_scale 4, grass_distance 4, mirror_capture / present_ahead `auto` (on / 1), mirror_gfx_storage_writeback 0; `xc1de.fps 120`,
+   `debug.enabled 1`, `shot.strip*`) plus the key below; all PASS, errors 0, ~116 fps (10 s lines), swapchain 3840x2160 sdr8.
+   Detection: `strip_scan.py --singles` (new: isolated one-frame flags >= 400 px, no flag >= 150 px within +-6 frames; triplets in
+   `strip\singles`), every single looked at by eye. The `ジュジュー!` dust shot (~17080-17250) gives 1-2 false singles per run (dust).
+   | key | runs | strip_singles | real one-frame explosions seen |
+   |---|---|---|---|
+   | (default) | 085320, 090528, 091727 | 1, 3, 3 | **1 in each run**: Sharla's hair, a brown wedge to the right (19338); Juju's hair, a brown wedge down to the wheel (18429, 18541) |
+   | `nvn.cap_ubo_slack=1` (copy ensured over declared + 64 B slack) | 090127, 091328, 092524 | 4, 6, 1 | **6**: Juju's hair bar (19660, 18717), black spikes beside Sharla (20372, 20380), blue strands on Shulk's hair (17887, 17994) |
+   | `nvn.cap_ubo_slack=2` (vertex-stage blocks from the pool) | 085723, 090928, 092125 | 7, 3, 7 | **much worse**: whole-frame garbage (streaks, flat colour) on 7 frames, Juju's hair wedge (19705, 19701) |
+   | `nvn.mirror_gfx_storage_writeback=1` | 093018, 093417, 093816 | 2, 3, 2 | **4**: Juju's hair bar (20132, 18630), the buggy's roll cage flat blue (19376), small (19471) |
+   | `nvn.mirror_capture_at=replay` | 094256, 094655, 095053 | 5, 1, 3 | **6**: Juju's hair wedges (18661, 18692, 19543), brown wedges beside Sharla (19187, 19026, 19044) |
+   So [measured]: (1) the slack is not the cause in capture mode (`cap_ubo_slack=1` is no better); (2) in capture mode the declared
+   uniform bytes do change in flight (pool at GPU time = garbage), so the capture is needed for uniforms and part A's snapshot-mode
+   finding does not carry over; (3) graphics storage write-back (opening (1) of Root cause B) does not remove it; (4) when the CPU's
+   writes are captured (submit vs replay) does not matter either (evidence 22's one clean replay run was chance). The broken meshes are
+   not only hair: the buggy's roll cage drew flat blue for one frame (a material / colour input, not only positions), Shulk's hair got
+   blue strands. Base rate with the strip at every frame: about one real explosion per run (3 of 3 default runs).
+
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
 **2026-12-17 (vertex-form-b, evidence 22): form B narrowed [measured + read in code].** Form B reproduces in the sandbox at 3840x2160 with
