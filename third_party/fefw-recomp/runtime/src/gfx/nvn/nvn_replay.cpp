@@ -167,6 +167,10 @@ std::vector<PendingWrite> g_pending;
 bool g_tracked = false;         // this submission uses tracked barriers
 bool g_pass_unsafe = false;     // a draw of the open pass may write memory other than its attachments
 bool g_prog_writes = false;     // the bound program has storage buffer or storage image bindings
+// [nvn] barrier_keeps_pass (issue 0073): a game barrier was dropped in the open pass and no full barrier has followed yet. A kept
+// barrier had nothing to order after it only as long as no later draw writes memory: it still orders the reads before it (the
+// character draws reading the blended bone matrices) against a later draw's writes (the next skinning draw rewriting them).
+bool g_barrier_owed = false;
 bool g_mirror_stale = false;    // a GPU write made pages of a pool copy stale while a draw was being set up: bind again at the next draw
 
 uint32_t g_pass_draws = 0;      // draws recorded in the open pass (GPU pass profiler)
@@ -770,7 +774,7 @@ void draw_occ_report() {
     g_docc_list.clear();
 }
 
-// [nvn] barrier_keeps_pass = 1 (default 0): an NVN barrier is a memory dependency, and XC1DE issues one around most of its
+// [nvn] barrier_keeps_pass = 1 (default): an NVN barrier is a memory dependency, and XC1DE issues one around most of its
 // skinning draws (a draw that writes the blended bone matrices the character draws read). Ending the render pass for each
 // of them costs a pass break apiece; nxnative's XC1DE port keeps them inside the pass ("104 a frame take a barrier inside
 // the pass, none ends it", docs/reference/rendering.md "Ordering barriers before a draw that writes"). Vulkan allows a
@@ -779,6 +783,9 @@ void draw_occ_report() {
 // without dynamicRenderingLocalRead, and then only between framebuffer stages), so the key no longer emits one. 1 (default): a barrier
 // that has nothing to order inside the open pass (barrier_in_pass, nvn_replay_stats.h) is dropped and the pass goes on; every other
 // barrier ends the pass as before. 0: every barrier ends the pass. [nvn] replay_stats counts both ("barriers/frame").
+// Issue 0073: "nothing to order" held only for writes before the barrier. A dropped barrier is owed (g_barrier_owed) and paid before
+// the next draw that writes memory (pay_owed_barrier): without it a skinning draw rewrote bone matrices that earlier draws of the
+// pass were still reading (one-frame hair explosions, bursty). [nvn] replay_stats counts the paid ones.
 bool barrier_keeps_pass() {
     static const bool on = nxrt::config_get_bool("nvn", "barrier_keeps_pass", true);
     return on;
@@ -934,11 +941,11 @@ void rs_report() {
         {   // issue 0058: what the game's barriers met, and where the occlusion-counter queries live
             double all = 0;
             for (int k = 0; k < kRbN; ++k) all += static_cast<double>(pl.barrier[k]);
-            NXLOG_I("nvn.rstats", "barriers/frame %.1f: %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f (barrier_keeps_pass %s); occlusion windows/frame: %.1f in a pass, %.1f outside",
+            NXLOG_I("nvn.rstats", "barriers/frame %.1f: %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f, %s %.1f (barrier_keeps_pass %s, %.1f paid before a writing draw); occlusion windows/frame: %.1f in a pass, %.1f outside",
                     all * spf, rs_barrier_name(kRbClosed), pl.barrier[kRbClosed] * spf, rs_barrier_name(kRbKept), pl.barrier[kRbKept] * spf,
                     rs_barrier_name(kRbUnsafe), pl.barrier[kRbUnsafe] * spf, rs_barrier_name(kRbLayout), pl.barrier[kRbLayout] * spf,
                     rs_barrier_name(kRbFeedback), pl.barrier[kRbFeedback] * spf, rs_barrier_name(kRbReports), pl.barrier[kRbReports] * spf,
-                    barrier_keeps_pass() ? "on: kept passes go on" : "off: they end too", pl.occ_in_pass * spf, pl.occ_outside * spf);
+                    barrier_keeps_pass() ? "on: kept passes go on" : "off: they end too", pl.barrier_owed_paid * spf, pl.occ_in_pass * spf, pl.occ_outside * spf);
         }
         const RsSetLog& sl = g_rs_setlog;
         NXLOG_I("nvn.rstats", "set builds/frame %.0f: cache hit with the inputs of the layout's last build %.0f, hit with other inputs %.0f, miss with the last build's inputs %.0f, miss %.0f (hit+same = skippable)",
@@ -1056,11 +1063,12 @@ void split_maybe();   // [nvn] split_draws, defined after end_pass
 bool end_pass(bool to_pass = false, const char* rs_fn = __builtin_FUNCTION(), unsigned rs_line = __builtin_LINE()) {
     if (!P.open) {
         if (!to_pass) {
-            if (!g_pending.empty()) {
+            if (!g_pending.empty() || g_barrier_owed) {   // g_barrier_owed: a dropped barrier, before a command that may write memory
                 memory_barrier(F->rec);
                 g_pending.clear();
                 g_pending_write_mem = false;
                 g_wm_last_addr = g_wm_last_size = 0;
+                g_barrier_owed = false;
                 return true;
             }
             flush_write_mem_barrier();
@@ -1106,6 +1114,7 @@ bool end_pass(bool to_pass = false, const char* rs_fn = __builtin_FUNCTION(), un
         g_pending.clear();
         g_pending_write_mem = false;
         g_wm_last_addr = g_wm_last_size = 0;
+        g_barrier_owed = false;
         barrier_emitted = true;
     }
     g_pass_unsafe = false;
@@ -1115,6 +1124,15 @@ bool end_pass(bool to_pass = false, const char* rs_fn = __builtin_FUNCTION(), un
     g_vb_dirty_mask = 0xFFFF;
     split_maybe();
     return barrier_emitted;
+}
+
+// Issue 0073: the barrier [nvn] barrier_keeps_pass dropped, emitted before a draw that writes memory (g_barrier_owed). In the open pass
+// it ends the pass with a full barrier (the draw starts the next one); after a pass that ended without one (tracked) it is a full barrier.
+// Dispatches, copies and the other commands outside a pass pay it in end_pass() itself.
+void pay_owed_barrier() {
+    if (rs_on()) ++g_rs_pass.barrier_owed_paid;
+    end_pass();
+    g_barrier_owed = false;
 }
 
 // [nvn] split_draws = N (0 = off): after N draws, at this pass boundary, the commands recorded so far go to the GPU (nvn_gpu.cpp
@@ -5354,6 +5372,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
         }
     }
     rs_mark(kRsFb);
+    if (g_barrier_owed && (g_prog_writes || g_xfb_active)) pay_owed_barrier();
     if (!ensure_pass(g_want_depth_ro, g_prog_writes, g_depth_general, g_color_general, g_color_feedback)) {
         // which draw, and what its targets are (the first of each vertex/fragment shader pair)
         const std::string vs = S.stage[kVertex] ? S.stage[kVertex]->hash : "-", fs = S.stage[kFragment] ? S.stage[kFragment]->hash : "-";
@@ -8517,7 +8536,10 @@ void run_list(const CmdList& list, int depth) {
                     const RsBarrier what = barrier_in_pass(g_pass_unsafe, P.color_general != 0 || P.color_feedback != 0 || P.depth_general, pending_shared, !g_pending_reports.empty());
                     if (rs_on()) ++g_rs_pass.barrier[what];
                     // Kept: nothing to order inside this pass and no query report waits for its copy (barrier_in_pass).
-                    if (what == kRbKept && barrier_keeps_pass()) break;
+                    if (what == kRbKept && barrier_keeps_pass()) {
+                        g_barrier_owed = true;   // paid before the next draw that writes memory (pay_owed_barrier)
+                        break;
+                    }
                 } else if (rs_on()) {
                     ++g_rs_pass.barrier[kRbClosed];
                 }
@@ -8529,6 +8551,7 @@ void run_list(const CmdList& list, int depth) {
                     g_pending.clear();
                     g_pending_write_mem = false;
                     g_wm_last_addr = g_wm_last_size = 0;
+                    g_barrier_owed = false;
                 }
                 break;
             }
@@ -8729,6 +8752,7 @@ void replay_begin_submit(Frame& f) {
         set_narrow_barriers(g_tracked);
         g_pending.clear();
         g_pass_unsafe = false;
+        g_barrier_owed = false;
         mirror_begin_submit(f, on);
     }
     S.window_origin = window_origin_mode();
