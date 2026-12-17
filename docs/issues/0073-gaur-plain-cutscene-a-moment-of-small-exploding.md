@@ -327,7 +327,45 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    still served in that mode). `nvn.pool_mirror=off` (no mirror at all) is no A/B: device lost in all 3 runs (100049, 100511, 100956;
    `devicelost ... no_chunk`), strip empty.
 
+24. [measured] 2026-12-17 (xc1de-investigator, vertex-form-b, DLL b0b5d46 of evidence 23, no build). **H2 "the 120 fps patch" and
+   native_blend are both refuted: form B shows at 60 fps (framerate feature not armed) and with `native_blend=0`.** Every run
+   `agent-run -Save cutscene-glitch -Seconds 250 -DebugMode -UserIni -Strip 1`; summary.json `settings`: the install's nxrt.ini (`(ini)`:
+   3840x2160, DLSS K, shadow_scale 4, grass_distance 4, grass_dense_max 2.5, **native_blend 1**, mirror_capture / present_ahead `auto`,
+   mirror_gfx_storage_writeback 0, debug.enabled 1), controls.ini copied (`[display] fps_limit 116`), plus the `-Set` keys below. fps in
+   effect, from the logs: at `xc1de.fps=60` env `NXRT_NVN_PRESENT_INTERVAL_HZ=60`, no `frame rate: XC1 DE NS2 main recognised` line and no
+   load guard (framerate.cpp leaves the game as it is at 60, framerate.cpp:438), hitch lines 59.4-59.8 fps; at 120 the `nominal rate ... =
+   120` line, 115-116 fps. Native blend in effect: the `pose blend: host code` line is in the native_blend 1 runs only.
+   Detection: `--singles` undercounts bursts (a cluster of explosions is not "isolated"; run 102738: 5 singles, 16 real), so each strip
+   was rescanned for **peaks**: outlier count >= 300 px and >= 2x both neighbours (per-frame counts in `strip\counts.csv`, peaks in
+   `strip\peaks.txt`, triplets in `strip\trip`; scratch scripts, not committed). At 120 fps the peaks were all explosions except the
+   `ジュジュー!` dust shot (~17200-17410); at 60 fps the walk's 30 Hz leg motion also peaks (every other frame, 8604-8632). Looked at by eye.
+   | run | keys (`-Set`) | strip window | real one-frame explosions |
+   |---|---|---|---|
+   | 101947 | `xc1de.fps=60` (native_blend 1) | 7500-11500 | **0** (7 peaks, all walk motion). FAIL "no testtools result.json": the script's `wait N` counts frames, so at 60 it did not reach `@pass`; the buggy shots were covered (frame 8612 seen) |
+   | 103319 | `xc1de.fps=60` (native_blend 1), script with halved waits | 7500-11500 | **10**: Sharla's black hair, wedges / spikes beside her face (8649, 8653, 8670, 8676, 8687, 8698, 8705, 8730, 10896, 10905) |
+   | 102738 | `xc1de.fps=120` (native_blend 1) | 16500-21000 | **16** in 2 s, Juju's hair close-up: brown wedges / bars to the wheel, blue strands (18511-18731) |
+   | 104815 | `xc1de.fps=120` (native_blend 1) | 16500-21000 | **0** (2 peaks, both dust) |
+   | 103813 | `xc1de.fps=120,xc1de.native_blend=0` | 16500-21000 | **1**: Juju's hair bar to the right (18639) |
+   | 104332 | `xc1de.fps=120,xc1de.native_blend=0` | 16500-21000 | **~40** (46 peaks; 8 looked at, 7 real, 1 dust): Juju's hair wedges in Sharla's shots, a flat-blue patch on Juju's back (18746-20668) |
+   So [measured]: (1) 60 fps with the game's own timing explodes too (103319), so the 120 fps patch (limiter period, nominal rate, load
+   guard) is not needed for form B; (2) the host pose blend is not needed either (104332); (3) **the count is bursty per run**: a run has
+   0-1 or a burst of 10-40 (one every 5-30 frames for several seconds, always the same character's hair in that run: Juju in 102738 and
+   104332, Sharla in 103319). Per-run rates cannot separate the settings with 2 runs each; nothing here says native_blend or 120 fps make
+   it worse or better. Strip raws deleted after the scans.
+
 ## Root cause
+**2026-12-17 leg 2 (vertex-form-b, evidence 24): not the frame rate, not the host pose blend [measured].** Form B shows at 60 fps with
+the framerate feature not armed and at 120 with `native_blend=0`, and the other XC1 DE NS2 project on NVN-HLE reports explosions too
+(upstream scan A5), so the game side is still the leading direction. New fact: **the explosions come in bursts per run** (0-1 or 10-40,
+the same character's hair throughout the burst). A per-frame random race would spread them evenly; a burst fits a condition that holds
+for seconds once it arises [guess]: an allocation / ring-slot placement of that character's skinning data (e.g. the palette lands
+where something else is also written, or across the boundary the copy / pool page logic splits), or a phase lock between the game's
+30 Hz animation tick (`anim::Blender::BlendSlots` blends tick poses at `t = (1/30 - s0) * 30`, docs/re/animation.md) and the frame.
+Ruled out in the lifted code's memory model [read in code]: DMB/DSB are lifted as a seq_cst fence and LDAR/STLR as acquire / SC store
+(`third_party/fefw-recomp/recomp/nxrecomp/lift/a64.py:253`, `:379`). Open, unchanged: which buffer the hair's skinning reads and whether
+its guest bytes are already bad when the draw is recorded.
+
+
 **2026-12-17 leg (vertex-form-b, evidence 23): H1 refuted [measured].** Neither the uniform slack (`cap_ubo_slack` 1: the copy over the
 slack; 2: vertex blocks from the pool, far worse), graphics storage write-back, the capture's timing (submit / replay) nor present_ahead
 (evidence 22) removes form B, and it shows with `mirror_capture=0, mirror_cpu_snapshot=0` (1 run). So the capture copy's staleness is no
@@ -400,6 +438,25 @@ a new `Program`, which is safe: the command list holds the old one), and "new to
 cutscene on the recomp; the gaur-plain fixture is after meeting Juju, so ask).
 
 ## Fix
+**Proposed 2026-12-17 leg 2 (after evidence 24; nothing implemented). Supersedes step 1 below (capture off is already shown in 23).**
+1. Detection (xc1de-feature, small): give `tools/dev/strip_scan.py` a `--peaks` mode (outlier count >= 300 px and >= 2x both
+   neighbours; `strip\counts.csv` per frame) and put its count in summary.json next to `strip_singles`; `--singles` misses bursts.
+   A 60 fps variant of the strip script needs every `wait N` halved (they count frames).
+2. Identify the hair draw (one run, existing keys): `[nvn] trace_frame` on a few frames of the Juju close-up (at 120: 18550,18600,18650,
+   window from evidence 24) with the strip on; the trace logs per draw the VS hash, the `ubo`/`ssbo` bindings with address / size and
+   their first words (nvn_replay.cpp:5482, :5517). Juju's hair draws: VS hash, which binding is the bone palette (size = bones x 48 or
+   64 B), its pool and whether a compute dispatch or a copy wrote it earlier in the frame. If a traced frame is a strip peak, compare its
+   palette words with the neighbour frame's.
+3. Guest-side probe (proposal for xc1de-feature, does not depend on the copy): debug key `[nvn] palette_check = <VS hash>`. At record
+   time (the game thread's draw call into the command buffer, api_cmd_work.cpp) read the guest bytes of that VS's palette binding
+   straight from guest memory and test each 3x4 / 4x4 matrix: all zero, non-finite, or |m| > 1e3 when the same slot's matrix was sane the
+   frame before; log `palette_check: present N stage record ubo slot S addr A matrix i`. Same test at replay on the bytes the draw is
+   served (copy or pool). Compare with strip peaks: bad at record = the game produced or had not yet written the palette (game side:
+   animation job vs the draw, or the 30 Hz tick phase); good at record but bad at replay = the runtime's bytes.
+4. Burst trigger: in a run with a burst, log the palette binding's address per present (same key, level 2) to see whether the burst
+   starts and stops with an address change (placement) or with the 30 Hz tick phase (log `t` of BlendSlots for that blender).
+Regression check stays: the strip script, 3 runs, 0 hair explosions by `--peaks`.
+
 **Proposed 2026-12-17 (after H1, for the next leg; nothing implemented).** The copy-vs-pool probe of step 3 below is not built: with form B
 present without the capture, a probe of the capture alone would not separate the suspects. Instead:
 1. Firm up evidence 23's capture-off result: 2 more runs `-Set nvn.mirror_capture=0,nvn.mirror_cpu_snapshot=0` with `-Seconds 330` (74 fps)
@@ -624,3 +681,7 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
 - 2026-12-17 (xc1de-feature, vertex-form-b): evidence 23. Strip singles detection + the strip script committed; `cap_ubo_slack` A/B (3 runs
   per value) refutes H1, write-back and capture timing do not matter either, and form B shows with mirror_capture=0 + no snapshots (1 run).
   Key removed. Not fix-ready. Next: Fix "Proposed 2026-12-17 (after H1)" (capture-off runs, then the hair draw from a frame trace). Filed 0092.
+- 2026-12-17 (xc1de-investigator, vertex-form-b, leg 2): evidence 24. 6 runs, no build: form B at 60 fps (framerate feature not armed,
+  10 explosions in 1 of 2 runs) and at 120 with `native_blend=0` (1 and ~40); H2 "120 fps patch" and the host pose blend refuted. The
+  explosions come in bursts per run; `--singles` undercounts them (peak rescan). Next: Fix "Proposed 2026-12-17 leg 2" (peaks mode,
+  trace of the hair draw, guest-side palette check probe for xc1de-feature).
