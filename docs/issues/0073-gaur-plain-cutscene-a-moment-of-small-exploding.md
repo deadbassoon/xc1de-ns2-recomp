@@ -414,6 +414,31 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    rather than the title; cause not established, not the fix (it changes replay/GPU work only). Next time: `[nvn] frame_csv` on and
    note the path into the cutscene.
 
+30. [measured] 2026-12-17 (xc1de-investigator, perf leg 2). **Fix vs pre-fix again, with a clean pre-fix build: no difference.** Pre-fix
+   DLL rebuilt from 44e8635 (the last commit before 982154a; throwaway worktree prefix-0073, removed after), so arm (b) of evidence 29
+   no longer depends on the dirty frame-strip DLL. Same script, window and settings as evidence 29, plus `-Set xc1de.fps=240,
+   gfx.present_mode=immediate` (swapchain present mode immediate, frame-rate target 240 confirmed in the log). Interleaved:
+   | arm | runs | cutscene mean fps | 1% low | worst ms | limiter wait ms/frame | close-up fps / 1% low |
+   |---|---|---|---|---|---|---|
+   | fix c8c6679 | 152232, 153147 | 115.5, 115.7 | 79.8, 88.8 | 44.8, 40.3 | 4.90, 5.30 | 115.9 / 99.9, 103.6 |
+   | pre-fix 44e8635 | 152701, 153634 | 115.5, 115.7 | 81.6, 89.8 | 50.0, 48.2 | 5.16, 5.37 | 115.9 / 102.1, 102.4 |
+   **These runs were still capped at 116**: the install's controls.ini has `[display] fps_limit = 116`, which agent-run copies into
+   the sandbox and no `-Set` key overrides (fps_limit is read only from controls.ini, play_config.cpp:459). So GPU time under the cap
+   stays hidden. Bound [measured]: at the cap with present mode immediate, the presenting thread still waits ~5 ms per frame in the
+   limiter in both arms, so GPU work per frame stays under ~8.6 ms with or without the fix. Uncapping needs a tooling change (an
+   agent-run switch that writes `fps_limit = 0` into the sandbox controls.ini) or the user's own A/B. Not worth it for this issue:
+   7 capped and 4 immediate runs show no difference, so the remaining question is only GPU headroom.
+   **Correction to evidence 29 (the user's session):** play-1797546486 went back to the title map (ma0000 loaded at 439.6 s) and
+   entered the Event Theater from the title, as the sandbox does (ma1401 at 460.7 s, the process ended at 582.7 s, i.e. the first
+   ~122 s of the same cutscene). Config dump: same as the sandbox (only `fs.save_dir` and where `debug.enabled` came from differ);
+   same swapchain (3840x2160 sdr8 fifo), DLSS output 2560x1440 preset 5, mirror_capture/present_ahead auto (on/1). The sandbox also
+   sets `audio.volume=0` (sink still runs) and `nvn.shader_pack=0`. 10 s hitch lines aligned to the ma1401 load: user 100.5-110.9 fps
+   with render thread idle 2.3-5.8 ms, present 0.4-3.6 ms, replay 3.1-3.7 ms; sandbox (run 145917, same DLL) 115.5-115.9 fps with
+   idle 0.1-0.4, present 4.7-5.6 (the limiter), replay 2.9-3.6. Same replay cost, so the gap is upstream of the replay: the render
+   thread waits for the game's frames. Cause [guess]: CPU contention in the user's session (OBS/GSM capture, other sessions'
+   builds or runs at 14:28-14:37; no sandbox run of this leg overlapped it), or audio on. Not the fix: the fix changes replay/GPU work only, and
+   the user's replay time matches the sandbox's.
+
 ## Root cause
 **2026-12-17 leg 3 (vertex-form-b, evidence 25-27): form B is a dropped GPU barrier in the replay [measured: bisected and fixed].**
 `[nvn] barrier_keeps_pass` (issue 0058, default on) drops a game barrier that arrives in an open render pass when no draw of the pass
@@ -797,3 +822,4 @@ bars or blue strands from the hair for single frames. Also look once at the earl
 - 2026-12-17 ~15:00: user verified dev @ c8c6679 (defaults, 4K SDR): Gaur Plain cutscene clean, Event Theater Dunban close-up clean, Colony 9 Armu save clean (shadow unchanged, 0087). User thinks the Event Theater cutscene ran slower than before: play-1797546486, ma1401 segment 100-111 fps mean, 1% low 64-84; perf A/B pending before resolving.
 - 2026-12-17: Issue review: 0089 is the same symptom (proposed duplicate). Related subsystem: 0011 (gate write-back; step 3(b) here may bring its waterfall-mist blink back, expected) and the scan items 0093/0094/0098. The Event Theater cutscene running slower (100-111 fps) needs its own issue if it reproduces.
 - 2026-12-17 ~15:50: evidence 29: no fps cost of the fix in the Event Theater (7 runs, 4K); the user session at 100-111 fps was game-thread-bound. Status stays verifying (part A check with mirror_capture 0 pending, user).
+- 2026-12-17 (xc1de-investigator, vertex-form-b, perf leg 2): evidence 30. Pre-fix rebuilt from 44e8635; fix vs pre-fix at `xc1de.fps=240, gfx.present_mode=immediate`, 2 runs each: 115.5-115.7 fps in both, still capped by controls.ini `fps_limit = 116` (no -Set override), so no cost and GPU headroom unmeasured. The user's session took the same path through the title (corrects evidence 29) with the same replay time; its render thread waited on the game. Status stays verifying.
