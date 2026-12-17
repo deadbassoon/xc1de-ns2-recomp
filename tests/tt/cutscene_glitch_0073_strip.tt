@@ -1,0 +1,29 @@
+# Issue 0073 form B: the input path of cutscene_glitch_0073.tt without @shot during the scene: the frame strip watches it instead
+# (no GPU waits; GPU-waiting shots hid form B in every earlier sandbox run). Loads slot 1 of fixture cutscene-glitch, walks into the
+# Gaur Plain trigger (walk start ~139 s, ~frame 14800), then holds through Juju's buggy shots (~frames 16500-21000 at 120 fps).
+#   powershell -File tools\dev\agent-run.ps1 -Save cutscene-glitch -Script tests\tt\cutscene_glitch_0073_strip.tt -Seconds 250 -DebugMode -UserIni -Strip 1 -Set shot.strip_from=16500,shot.strip_to=21000
+# Check the place first (log: ma0301; shot `loaded`; `WALK start` near frame 14800), then summary.json `strip_singles`: one-frame
+# explosions (Juju's hair: a brown bar or triangles from his face, blue strands on his shirt) show as isolated flags; look at
+# each triplet in strip\singles (prev | frame | next). Delete strip\strip.raw after the scan (~2.3 GB at 4K).
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 40000
+@shot loaded
+@log WALK start
+stick left 0 1
+wait 600
+stick left 0 0
+@log WALK end
+wait 3000
+@log T3600
+wait 3200
+@log SCENE end
+@sleep 1000
+@pass

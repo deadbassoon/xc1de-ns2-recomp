@@ -32,7 +32,8 @@
   decided by the display the borderless window opens on (the primary one): summary.json "output" quotes the runtime's HDR and swapchain
   lines. With the user's HDR monitor off (only a virtual display) every run is SDR8 whatever the settings. -Hdr asks for HDR and adds
   a "why" line when the run was SDR; it does not change the verdict. Turn the HDR monitor on (primary) first.
-  -Strip N: frame strip (docs/DIAGNOSTICS.md): the run folder gets strip\strip.raw and the scan result in summary.json "strip".
+  -Strip N: frame strip (docs/DIAGNOSTICS.md): the run folder gets strip\strip.raw and the scan result in summary.json "strip";
+  "strip_singles" counts isolated one-frame flags (small explosions, issue 0073), triplets in strip\singles.
 #>
 param(
     [string]$Build = '',
@@ -367,19 +368,20 @@ if (Test-Path -LiteralPath $log) {
     }
 }
 if ($Hdr -and -not ($output['hdr'] -match 'scene HDR')) { $why += "-Hdr asked, but the run was SDR: $($output['display'])" }
-$stripScan = $null; $stripExit = $null
+$stripScan = $null; $stripExit = $null; $stripSingles = $null
 $stripRaw = Join-Path $run 'strip\strip.raw'
 if ($Strip -gt 0 -and (Test-Path -LiteralPath $stripRaw)) {
     # a scan failure must never cost the run's verdict: stderr to its own file, errors not terminating, exit code recorded (1 = flagged)
     $stripScanOut = Join-Path $run 'strip\scan.txt'
     $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     try {
-        & py -3 (Join-Path $PSScriptRoot 'strip_scan.py') $stripRaw --out (Join-Path $run 'strip\flagged') 1> $stripScanOut 2> (Join-Path $run 'strip\scan.err.txt')
+        & py -3 (Join-Path $PSScriptRoot 'strip_scan.py') $stripRaw --out (Join-Path $run 'strip\flagged') --singles (Join-Path $run 'strip\singles') 1> $stripScanOut 2> (Join-Path $run 'strip\scan.err.txt')
         $stripExit = $LASTEXITCODE
     } catch { $stripExit = -1 }
     $ErrorActionPreference = $eap
     $stripScan = ''
     if (Test-Path -LiteralPath $stripScanOut) { $stripScan = (Get-Content -LiteralPath $stripScanOut -TotalCount 40 | Out-String).Trim() }
+    if ($stripScan -match '(?m)^singles: (\d+)') { $stripSingles = [int]$Matches[1] }
     if ($stripExit -gt 1 -or $stripExit -lt 0) { $stripScan = "scan failed (exit $stripExit, see strip\scan.err.txt)`n$stripScan" }
     Write-Host $stripScan
 }
@@ -395,7 +397,7 @@ $summary = [ordered]@{
     seconds = $Seconds; stopped_by_script = $stopped; exit_code = $code; frames = $frames
     last_hitch = ($hitch | Select-Object -Last 2); errors = $errors.Count; warnings = $warnCount
     top_errors = @($distinctErr | ForEach-Object { "$($_.Count)x $($_.Name)" }); missing_shader_files = $missing
-    ini = $iniMode; output = $output; strip = $stripScan; strip_scan_exit = $stripExit; settings = $settings; ini_keys = $iniKeys; reports = $reports; run_dir = $run; log = $log; sets = $sets
+    ini = $iniMode; output = $output; strip = $stripScan; strip_singles = $stripSingles; strip_scan_exit = $stripExit; settings = $settings; ini_keys = $iniKeys; reports = $reports; run_dir = $run; log = $log; sets = $sets
 }
 $summary | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $run 'summary.json') -Encoding utf8
 Write-Host ''
