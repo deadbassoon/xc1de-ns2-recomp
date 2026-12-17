@@ -2,11 +2,11 @@
 id: 0073
 title: Gaur Plain cutscene: a moment of small exploding vertices and random black texture flickers at the trigger
 type: bug
-status: reopened
+status: in-progress
 severity: S2
 area: gfx
 found_in: dev@480e7f8
-branch: feature/cutscene-vertex
+branch: feature/vertex-form-b
 plan:
 reports: []
 soak:
@@ -509,3 +509,4 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
 - 2026-12-16 21:23: status fix-ready -> reopened
 - 2026-12-16 22:15: user: HDR off + 1080p (Thor stream): no explosions in Gaur Plain / Seizing The Future start (evidence 20)
 - 2026-12-17 08:30: user: HDR off at 4K still shows explosions; HDR ruled out (evidence 21)
+- 2026-12-17 08:22: status reopened -> in-progress; branch feature/cutscene-vertex -> feature/vertex-form-b
