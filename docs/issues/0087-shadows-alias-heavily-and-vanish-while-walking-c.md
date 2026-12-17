@@ -59,3 +59,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-16 11:11: new
+- 2026-12-16 21:25: user: shadow resolution "console" (debug menu) + reload did not change the glitches nor the shadow behaviour; on 16d31b8 vertex explosions near the Armu too (issue 0089, suspected regression). Which shadow (Armu or other) still to answer.

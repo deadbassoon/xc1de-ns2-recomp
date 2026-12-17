@@ -212,3 +212,4 @@ settings off default: `xc1de.fps=120 (-Set)`, `prof.sample_hz=500`, `prof.sample
   user (recorded, not blocking): default 1 after a battle + cutscene check (Verify 2-3). A second issue was not needed. Lessons: the
   test's first ~3 h were spent on a false semantics reading caused by the constant being mapped at the wrong (granularity-rounded) address.
 - 2026-12-16 03:45: status in-progress -> fix-ready
+- 2026-12-16 21:25: user: native_blend = 1 on dev 16d31b8, Sharla cutscene again, running around and battling: no issues noticed

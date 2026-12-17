@@ -243,6 +243,14 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    Open [not measured]: why capture mode (copy refreshed at submit) is clean when the record-time snapshot is not; which shader is the
    hair (not needed for the fix below).
 
+19. [user] 2026-12-16 ~20:55-21:05, installed dev @ 16d31b8, user ini (capture on, auto), Gaur Plain cutscene (logs
+   play-1797483291 / -483323 / -483448): after Shulk's vision, camera to Sharla: background cliff textures flicker (z-fighting-like);
+   then from Juju's shot through Sharla embracing Juju: quick vertex explosions, all in that stretch. With
+   `[nvn] mirror_gfx_storage_writeback = 1`: worse, same stretch. With `[nvn] present_ahead = 0`: **none in the cutscene**, some
+   after control returned. So form B depends on present_ahead (the render thread presenting a frame ahead): a timing-dependent
+   read of game memory. Also: grass pokes through Juju's buggy in that cutscene (not compared with the console). With
+   mirror_capture 0 + present_ahead 0 + writeback 1: black grass flicker at the title, many artifacts in the cutscene (issue 0089).
+
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
 **2026-12-16 leg 3 (evidence 18): part A narrowed [measured].** The hair's vertex shader reads its uniform block past the size the
@@ -473,3 +481,4 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
   Finding 2 measurement: `agent-run -Save film-0027 -Script tests\tt\perf_rotate.tt -Seconds 240 -Set xc1de.fps=120,debug.enabled=1,nvn.mirror_capture=0,nvn.snap_paths=15,nvn.trace_vb_clobber=135`, run 20261216-181009 (PASS, errors 0; settings xc1de.fps 120 (-Set), nvn.mirror_capture 0 (-Set), nvn.snap_paths 15, nvn.trace_vb_clobber 135, debug.enabled 1). Snapshots forced ON (bit 2) so kind 7 compares what a snapshot would have held with the pool; Colony 9 (ma0101 loaded at 105 s; kind 7 window ~138-175 s covers the warm-up turn): 935 shader/stage/slot/size classes, **287,928 uniform reads, 0 changed before the recording ended, 0 changed in flight, 0 changed in the slack, 0 snapshot-memory changes**. Together with leg 3 (0 of 761,567 in the close-up window) the declared bytes never changed in flight, so snap_paths 13 (uniform blocks read from the pool) cannot read a half-updated ring in any measured scene; the default 13 stays. Not measured: a battle (no battle fixture in tests/fixtures.tsv; Gap). A ring rewritten in flight would show as kind 7 "changed in flight" with the default off, so a later battle run with `snap_paths=15, trace_vb_clobber=N` answers it.
   Checks: unit tests 171/171; check.ps1 ok; close-up regression run 20261216-181411 (`-Save film-0027 -Script tests\tt\event_theater_0073.tt -Seconds 300 -DebugMode -UserIni -Set hdr.mode=off,nvn.mirror_capture=0`, default snap_paths; settings in its summary.json): the "ダンバン まさか貴様" close-up and the following Dunban close-ups (s0880-s1000) show the hair intact (contact sheet looked at). The verdict reads FAIL only because the script had not reached @pass in 300 s (no result.json; errors 0, 24447 frames): the shots cover the scene. Smoke with defaults 20261216-182142 PASS, errors 0. One transition frame (about s0976, a camera cut with armour/cloth pieces) looked odd in the sheet; not the hair, not examined further.
 - 2026-12-16 18:22: status fix-ready -> fix-ready
+- 2026-12-16 21:25: user checklist: form B unchanged on 16d31b8; present_ahead 0 removes it from the cutscene (evidence 19)
