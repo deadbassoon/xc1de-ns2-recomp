@@ -110,3 +110,4 @@ Nothing to verify for 0089: follow 0087 (Armu shadow) and 0073 (step-2 settings 
   step-2 real-play artifacts belong to 0073 (part A holds in the sandbox, not in play). New: 0090 (@shot lost), 0091 (frame strip).
 - 2026-12-16 21:57: status in-progress -> duplicate
 - 2026-12-16 21:55 (main session): not duplicate: the explosions the user saw here are unexplained (sandbox clean on both builds); triaged into the vertex-explosion family, no regression of 16d31b8 found
+- 2026-12-17 ~15:00: user: no vertex explosions at the Armu save on dev @ c8c6679 (0073 form B fix, barrier_keeps_pass owed barrier); likely the same cause
