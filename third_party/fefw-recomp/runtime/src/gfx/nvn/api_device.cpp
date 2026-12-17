@@ -26,7 +26,6 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
-#include <mutex>
 #include <vector>
 
 #include "nxrt/config.h"
@@ -258,7 +257,6 @@ NVNboolean nvnQueueInitialize(NVNqueue* queue, const NVNqueueBuilder* builder) {
 
 void nvnQueueFinalize(NVNqueue* queue) {
     if (!be::host_of<be::Queue>(queue)) return;
-    drain_pending();
     be::gpu::finish();
     be::unbind_guest(queue);
 }
@@ -285,26 +283,6 @@ namespace {
 
 void nvnQueueSetDebugLabel(NVNqueue*, const char*) {}
 
-// [nvn] submit_at_flush (debug key, issue 0073 experiment): the console's GPU starts on a queue's submitted commands at nvnQueueFlush,
-// so a game may write data its submitted commands read until it flushes. With the key on, submitted lists wait here until the next
-// Flush (or any other queue operation that needs them in order: fence, finish, present, acquire) and only then reach the replay (and
-// the mirror_capture's submit-time capture). One list of batches for all queues: they share one GPU timeline.
-namespace {
-bool submit_at_flush() {
-    static const bool on = nxrt::config_get_bool("nvn", "submit_at_flush", false);
-    return on;
-}
-std::mutex g_pend_mu;
-struct PendBatch { be::Queue* q; std::vector<be::Ref<be::CmdList>> lists; };
-std::vector<PendBatch> g_pend;
-void drain_pending() {
-    if (!submit_at_flush()) return;
-    std::lock_guard<std::mutex> lk(g_pend_mu);   // held while submitting: batches of two threads stay in order
-    for (PendBatch& b : g_pend) b.q->last_serial.store(be::gpu::submit(b.lists));
-    g_pend.clear();
-}
-}  // namespace
-
 void nvnQueueSubmitCommands(NVNqueue* queue, int count, const NVNcommandHandle* handles) {
     if (!be::host_of<be::Queue>(queue)) return;
     const auto t0 = GuestNvnProf::clk::now();
@@ -317,25 +295,18 @@ void nvnQueueSubmitCommands(NVNqueue* queue, int count, const NVNcommandHandle* 
             else note_unknown_handle(handles[i], count);
         }
     }
-    if (submit_at_flush()) {
-        std::lock_guard<std::mutex> lk(g_pend_mu);
-        g_pend.push_back({be::host_of<be::Queue>(queue), std::move(lists)});
-    } else {
-        be::host_of<be::Queue>(queue)->last_serial.store(be::gpu::submit(lists));
-    }
+    be::host_of<be::Queue>(queue)->last_serial.store(be::gpu::submit(lists));
     t_gprof.submit_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(GuestNvnProf::clk::now() - t0).count();
     ++t_gprof.submits;
 }
 
 void nvnQueueFlush(NVNqueue* queue) {
     if (!be::host_of<be::Queue>(queue)) return;
-    drain_pending();
     be::gpu::flush();
 }
 
 void nvnQueueFinish(NVNqueue* queue) {
     if (!be::host_of<be::Queue>(queue)) return;
-    drain_pending();
     be::gpu::finish();
 }
 
@@ -352,7 +323,6 @@ bool nvn2_sync_scope() {
 // Shared by nvnWindowAcquireTexture and nvnQueueAcquireTexture (the queue variant passes no sync object).
 NVNwindowAcquireTextureResult acquire_texture(be::Window* w, NVNsync* sync, int* index) {
     if (!w) return NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_NATIVE_ERROR;
-    drain_pending();
     const auto t0 = GuestNvnProf::clk::now();
     int slot = 0;
     uint64_t slot_serial = 0;
@@ -398,7 +368,6 @@ void nvnQueuePresentTexture(NVNqueue* queue, NVNwindow* window, int index) {
         NXLOG_W(kTag, "nvnQueuePresentTexture: index %d is not one of the %zu window textures; not presented", index, w->textures.size());
         return;
     }
-    drain_pending();
     const auto t0 = GuestNvnProf::clk::now();
     if (index < 4) w->present_serial[index].store(be::gpu::last_serial());
     // A movie's pictures are handed over here, on the presenting guest thread, so the player's events are signalled from guest code
@@ -453,7 +422,6 @@ void nvnQueueFenceSync(NVNqueue* queue, NVNsync* sync, NVNsyncCondition, int) {
     if (!be::host_of<be::Queue>(queue)) return;
     be::Sync* s = be::host_of<be::Sync>(sync);
     if (!s) return;
-    drain_pending();
     // a serial of 0 reads as already signaled (see nvnSyncWait)
     s->serial.store(nvn2_sync_scope() ? be::host_of<be::Queue>(queue)->last_serial.load() : be::gpu::last_serial());
     s->armed.store(true);
