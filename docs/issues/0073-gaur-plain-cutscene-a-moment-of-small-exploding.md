@@ -2,11 +2,11 @@
 id: 0073
 title: Gaur Plain cutscene: a moment of small exploding vertices and random black texture flickers at the trigger
 type: bug
-status: reopened
+status: fix-ready
 severity: S2
 area: gfx
 found_in: dev@480e7f8
-branch: feature/cutscene-glitch
+branch: feature/cutscene-vertex
 plan:
 reports: []
 soak:
@@ -31,6 +31,10 @@ just before the trigger: fixture `cutscene-glitch` (tests/fixtures.tsv; user slo
 `F:\Games\XB\work\logs\play-1797403508.log` (ma0301, ends 22:49).
 
 ## Repro
+0. (2026-12-16, the reliable one, upstream form) `agent-run.ps1 -Save film-0027 -Script tests\tt\event_theater_0073.tt
+   -Seconds 300 -DebugMode -UserIni -Set hdr.mode=off,nvn.mirror_capture=0`: Event Theater 未来を掴む者, the
+   "ダンバン まさか貴様!?" close-up (~3 s after the 16-56 KiB pool burst at ~237-241 s) has Dunban's hair exploded on every
+   shot. With the defaults (capture on) the sandbox has not shown the milder form yet (evidence 15).
 1. `agent-run.ps1 -Save cutscene-glitch` with the user's settings above (and without the capture), load slot 1, walk straight
    forward ~5 s (the user's direction, 2026-12-15) into the trigger, watch the cutscene start; shots around it.
 2. Scripted: `agent-run.ps1 -Save cutscene-glitch -Script tests\tt\cutscene_glitch_0073.tt -Seconds 190 -DebugMode -UserIni`
@@ -111,10 +115,171 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    `bind_snapshot` (not in 0.0.3), no 4K / shadow_scale 4 / grass x4, no OBS mentioned. So the glitch is in the upstream
    runtime, independent of push_uniforms / ubo_only_rebind and of our grass, shadow and MT-replay work, and the bind snapshot
    does not cover it. Better repro: the Event Theater (main menu > Extras) replays a named cutscene on demand.
+13. [measured] 2026-12-16 (investigator, cutscene-vertex): the four upstream #13 videos (960x540 60 fps, downloaded to the session
+   scratchpad, not kept) frame by frame: (a) Dunban close-up after the Monado scene ("Seizing The Future"): thin black
+   slivers from his hair to the screen edge on 5 of 20 consecutive frames, clean frames between; (b) the cut from a wide
+   battle shot to a Dunban close-up: one frame with a huge dark triangle; (c) Dickson / Dunban / Mumkhar two-shot: for ~1 s,
+   whole-screen dark-navy (the scene's fog colour) wedges on about half the frames, alternating with clean frames. So the
+   form is: vertices thrown to infinity (w ~ 0 or huge: triangles across the screen, filled with fog colour / black), on some
+   frames of a shot and not on the next ones, alternating. Alternating good / bad frames point at per-frame data (ring
+   buffers) read in the wrong frame, not at a broken mesh or a CPU math error (those would be steady). The upstream log
+   says `nvn.pool: mirror_capture: off` (so acquire_wait on, present_ahead 0 there): **the glitch does not need
+   mirror_capture**. Repro place: "Seizing The Future" = 未来を掴む者 = Event Theater > メインストーリー > 第一章, second entry,
+   reachable with fixture `film-0027` and the menu path of `tests/tt/film_0027.tt` (issue 0027).
+14. [read in code] Where a GPU read can see bytes of the wrong frame with mirror_capture on (RT `src/gfx/nvn/nvn_gpu_pool.cpp`):
+   pages the CPU wrote are captured on the game thread at each submit call (`mirror_capture_take`, :1695), but (a) a page's
+   **first use** is copied from the pool's live bytes on the render thread at replay time (`cap_ensure_slow`, :1325-1361,
+   `std::memcpy(u.ptr, m.pg->base + p * kPageBytes, ...)`), so with the render thread behind the game the copy can hold a
+   later frame's bytes; pages become "first use" again after `[nvn] mirror_valid_s` (60 s unused) or Map/UnmapPhysicalMemory;
+   (b) heap (non-VAMM) mirrors are skipped by the submit capture (:1712, "heap pools: the replay") and are read at replay;
+   (c) any escape (`LIVE reads (escapes)` in the 10 s `mirror_capture` log line) reads the live pool at GPU time. In the
+   user's session of evidence 11 (`play-1797452822.log`) all escape counters are 0 every 10 s, first-use copies 0.1-33 MiB
+   per 10 s (33 MiB at the map load, 1-2 MiB during the cutscene). [read] / [measured: log]
+15. [measured] Event Theater repro runs (installed DLL dev 480e7f8 = `-Build <main>\build\rt`, `-Save film-0027`, `-UserIni`,
+   `-DebugMode`, script = the menu path of `tests/tt/film_0027.tt` then `@shot` every 10 frames for 1700 shots through
+   未来を掴む者; scanned with a transient-pixel test: pixels unlike both neighbour shots while the neighbours agree, top
+   candidates looked at). summary.json `settings`: the install's ini values `(ini)` (3840x2160, DLSS K, shadow_scale 4,
+   grass_distance 4, grass_dense_max 2.5, mirror_capture / present_ahead / snapshot_instances `auto`,
+   mirror_gfx_storage_writeback 0), `xc1de.fps 120 (agent-run)`, plus the `-Set` keys below. Runs in
+   `F:\Games\XB\work\sandbox\cutscene-vertex\runs\`.
+   | run | -Set | result |
+   |---|---|---|
+   | 20261216-132747 | (none) | unusable: the display reports HDR now, `-UserIni` runs in HDR, every shot is an HDR capture that holds the present ~2.7 s |
+   | 20261216-133426 | `hdr.mode=off` | 1700 shots, 99.5 fps: **no exploded geometry** in any top candidate (motion, flashes and Dunban's breathing only) |
+   | 20261216-134240 | `hdr.mode=off`, no shots, desktop recording | unusable: the sandbox game is not on the visible desktop (the recording was deleted) |
+   | 20261216-135027 | `hdr.mode=off, nvn.mirror_capture=0` | **reproduced, heavily**: shots s0884-s0895 (the "ダンバン まさか貴様!?" close-up, ~120 frames) all show Dunban's hair shattered into black polygons over his face and black wedges to the screen edge, every shot; the upstream #13 form. Kept: `keep\s0884-s0895.png` |
+   | 20261216-135723 | `hdr.mode=off, nvn.mirror_capture_at=replay` | clean, the same close-up too (`keep\s1237-s1249.png`): taking the CPU's writes at replay instead of at submit does **not** bring it back, so it is not "the CPU wrote the next frame before the replay" |
+   | 20261216-140435 | `hdr.mode=off, nvn.mirror_capture=0, nvn.mirror_cpu_snapshot=0` | **clean**, the same close-up too (`keep\s0838-s0847.png`): with the copies off, the replay-time CPU snapshot is what breaks the hair |
+   The close-up starts right after a burst of small new pools (16-56 KiB, flags 0x64, at ~237.3 s in every run: `device-local
+   copy` lines), so the broken mesh is fresh per-scene data.
+   Note: a shot waits for the GPU to finish its frame (`vk_renderer.cpp:1013-1020`, `vkWaitForFences`), so shots drain the
+   render thread's lead every 10 frames: the sandbox shots understate anything that needs the render thread to lag.
+
+16. [measured] 2026-12-16 (xc1de-feature, cutscene-vertex, Fix 1-2 attempt). All runs: `-Save film-0027 -Script
+   tests\tt\event_theater_0073.tt -Seconds 270-420 -DebugMode -UserIni`, branch DLL; summary.json `settings`: the install's ini
+   (`(ini)`: mirror_capture / present_ahead / snapshot_instances `auto`, mirror_gfx_storage_writeback 0), `hdr.mode off (-Set)`,
+   `nvn.mirror_capture 0 (-Set)`, plus the keys below. The script never reaches `@pass` in 300 s (shots are slow), so agent-run says
+   FAIL "no testtools result.json"; frames, errors 0 and the shots are fine. Scan: shots whose subtitle matches the close-up, share of
+   near-black pixels in the left half (clean ~0.02-0.03, broken 0.1-0.8), the worst ones looked at. Run 143033 had the user's OBS
+   capture attached (closed ~14:50); the rest ran without it. Runs in `F:\Games\XB\work\sandbox\cutscene-vertex\runs\`, close-up
+   frames in each `keep\`.
+   | run | build | extra -Set | close-up |
+   |---|---|---|---|
+   | 143033 | bd9ce04 probe only | trace_vb_clobber=1 | **broken** (s0898-0902, dark up to 0.68) |
+   | 144448 | 457843f Fix 2 (refuse snapshot over in-flight GPU writes; rebind after a GPU write over a served snapshot) | trace_vb_clobber=1 | **broken** (s0887-0890) |
+   | 145404 | 517e266 + compute copy-backs mark gpu_wr, held results (gpu_new) refuse snapshots | trace_vb_clobber=1 | **broken** (s0835, smaller wedge) |
+   | 150526 | 6ae77be | snap_paths=2 (only the uniform-block snapshots) | **broken** (s0903-0908): the UBO snapshot path alone breaks it |
+   | 151550 | ca3cb86 | snap_paths=2, trace_vb_clobber=1 | did not reach the close-up (probe slowed it); kind 5 = 0 over ~1M UBO block snapshots |
+   | 152139 | 25cc1cf | same, -Seconds 420 | close-up not matched by the scan; kind 6 fires constantly (millions): not discriminating |
+   | 153104 | 38757ef | submit_at_flush=1 | **broken** (s0890-0896: hair shards over the face) |
+   | 153903 | 6b8a2b3 uniform blocks resolved with the 64 B slack | (none) | **broken** (s0893-0897) |
+   Probe findings (trace_vb_clobber, capture off): [0] ~10k "snapshot over in-flight GPU write" in 300 s, all uniform reads (use 2) of
+   pool 0x2144F80000 +0x1c00 64 B (the issue-0011 draw-once gate page, written by a graphics storage write earlier in the same
+   submission) and of pool 0x2145182000 +0x31e2xx/+0x3900 16 B; [1] ~5k "GPU write over a served snapshot", the gate (storage) and
+   transform-feedback writes at 0x2145182000 +0x31e400 256 B (xfb buffer 0x2145185a00 region). Neither is a vertex read, neither
+   bursts at the close-up (steady ~10/s from the title on), and fixing both (457843f) did not change the close-up: they are real
+   ordering errors of the snapshot path but not this glitch. [5] = 0: the bytes a uniform snapshot served never changed before its
+   submission's recording ended (no concurrent CPU write during the replay). [2]-[4] are capture-mode kinds (0 here; capture-on runs
+   not made, see History).
+   So [measured]: the culprit is the uniform-block CPU snapshot (`resolve_read` with kReadUniform, 4 KiB page blocks + exact
+   snapshots, nvn_gpu_pool.cpp); not the VB/IB snapshot, not concurrency during the recording, not "game writes after submit, before
+   flush" (submit_at_flush did not help), not the 64 B over-read clip of an exact snapshot. [read, not tested] candidates left:
+   (a) the pool's GPU import and its host view `m->pg->base` differ for these pages (VAMM alias window: a snapshot reads the alias view,
+   the GPU reads the pool import); (b) the shader reads more than 64 B past the declared block size (the pool binding then still has
+   real bytes behind it within `br.avail`, a snapshot has the upload ring's next allocation or the page end); a probe: for UBO binds served from a snapshot,
+   log shaders whose reflected block size exceeds bind.size + 64; A/B: resolve uniform blocks with the shader's reflected size (or the
+   full 64 KiB like the pool); (c) uniform data the GPU itself writes with a path that sets neither gpu_wr nor gpu_new.
+17. [measured] 2026-12-16 (xc1de-feature leg 2, cutscene-vertex). New script `tests/tt/event_theater_0073_closeup.tt` (menu path,
+   110 s without shots, then 400 shots every 10 frames; the scene runs on the clock, so frame waits do not place it): the close-up is
+   s0122-s0141, ~4 min per run. All runs `-Save film-0027 -DebugMode -UserIni`; summary.json `settings`: the install's ini (`(ini)`,
+   mirror_capture / present_ahead / snapshot_instances `auto`, mirror_gfx_storage_writeback 0), `xc1de.fps 120 (agent-run)`,
+   `hdr.mode off (-Set)`, plus the keys below. Verdict: near-black share of the upper right of each close-up shot (clean 0.03-0.10,
+   broken 0.3-0.9) and the frames looked at. Runs in `F:\Games\XB\work\sandbox\cutscene-vertex\runs\`, sample frames in `keep\`.
+   | run | build | extra -Set | close-up (s0122-s0141) |
+   |---|---|---|---|
+   | 155123 | kind 6 reworked | mirror_capture=0, trace_vb_clobber=1 | not reached by the shots (first script timing); probe data below |
+   | 161200 | same | mirror_capture=0 | **broken**, alternating: 9 of 16 shots (s0126/7, 132, 134-137, 139/40), clean between (the upstream #13 form) |
+   | 161840 | + snap_paths bit 16 | mirror_capture=0, snap_paths=31 (uniform snapshots copied by the GPU from the pool at the start of the submission, not memcpy at record time) | **broken** (s0124, 131, 133/4, 136, 138) |
+   | 162458 | + snap_paths bit 32 | mirror_capture=0, snap_paths=47 (no uniform snapshot over any page a GPU write ever touched: 57k reads, the gate page and pool 0x2145182000 +0x3c00 next to the xfb buffer) | **broken** (s0124-6, 128, 130-133, 135, 137) |
+   Conclusions: (b) refuted [read]: the descriptor range is `min(bind.size + 64, br.avail, 65536)` in both the pool and the snapshot
+   path (a block snapshot's avail >= the read when it fits the page, an exact one's avail = the read), and robust UBO access is on
+   (`uboRobustness 2` in the log), so a read past the range gives zero in both; the reflection has no block size anyway (the
+   translator declares every c[] bank as the full 64 KiB). Not "bytes as of the recording": a snapshot of the pool's bytes as of
+   the GPU's start of the submission (run 161840) breaks it the same. Not tracked GPU writes (run 162458). Left: the bytes change
+   between the submission's GPU start and the draw's execution, by (1) a GPU write in the submission that sets no `gpu_wr`
+   (an untracked path: storage writes past the bound size, a second queue, ...) or (2) the CPU writing the pool while the GPU runs
+   the submission (the pool path then reads those late bytes, and they are the right ones). Kind 6 reworked (in-flight check
+   at every recording end) shows (2) happens all the time for camera-like blocks (0x2146715100 304 B: the next frame's view data
+   written ~20 ms after the recording, while its submission is still on the GPU), i.e. the game's double buffering is one frame
+   short of our GPU lag; which block the hair reads is not identified. Open contradiction: capture mode (bytes captured at submit,
+   or at replay) is clean in the sandbox, so if (2) were the cause capture mode should break too, unless its copies of these pages
+   are refreshed in GPU order after the late writes. Next step: find the hair's draw (trace the close-up frame: `[nvn] trace_frame`)
+   and its uniform blocks, then compare, per block, snapshot vs pool at GPU completion.
+
+18. [measured] 2026-12-16 (xc1de-feature leg 3, cutscene-vertex). Same script/fixture/flags as evidence 17 (`-Save film-0027 -Script
+   tests\tt\event_theater_0073_closeup.tt -Seconds 300 -DebugMode -UserIni`); summary.json `settings`: the install's ini (`(ini)`,
+   mirror_capture / present_ahead / snapshot_instances `auto`, mirror_gfx_storage_writeback 0, DLSS K, 3840x2160, shadow_scale 4),
+   `xc1de.fps 120 (agent-run)`, `hdr.mode off (-Set)`, `nvn.mirror_capture 0 (-Set)`, plus the keys below. Verdict: contact sheets of
+   the close-up shots looked at (the close-up's shot numbers move between runs; the probe runs are slower, see the column).
+   | run | extra -Set | close-up |
+   |---|---|---|
+   | 165539 | snap_paths=79 (bit 64: read-only graphics storage buffers also from a CPU snapshot, so a draw's UBO and SSBO bytes are of one moment) | **broken** (s0126/7, 130-132, 134, 137-140) |
+   | 170136 | sync_scope=0 (queue fences / acquire syncs cover every queue's newest work) | **broken** (s0107-111, 114) |
+   | 170945 | trace_vb_clobber=228 (kind 7, window 228-268 s) | close-up between two shots (probe slows the game); probe data below |
+   | 171716 | trace_vb_clobber=230 (kind 7 + slack counts) | probe data below |
+   | 172415 | trace_vb_clobber=230 (kind 7 + snapshot-memory check) | probe data below |
+   | 173037 | mirror_cpu_snapshot=0, snap_paths=143 (bit 128: no 64 B slack: uniform blocks bound with their declared size) | **broken** (s0133, 134, 136, 137; smaller shards): the pool path, clean with the slack (evidence 15 run 140435), breaks without it |
+   Kind 7 (probe, trace_vb_clobber = N >= 2): every uniform read served from a snapshot in the window, compared with the pool over its
+   declared size at the end of its recording and at every later recording end while its submission is in flight: **0 of 761,567 reads**
+   (873 shader/stage/slot/size classes) changed in their declared bytes, before or after the recording. The 64 B **slack** past the
+   declared size changes in flight for about half the reads of the vertex-stage 240 B blocks (slots 1-3, dozens of shaders; first
+   difference at +0x100, i.e. the next 256 B allocation: matrix rows of another object or of the next frame). The snapshot's own memory
+   (upload ring) never changed while its submission was in flight (the "by GPU completion" lines are slot reuse after a 160 ms+ stall,
+   72 slots ~ 6 frames: false positives).
+   So [measured]: the declared bytes of the snapshot and of the pool are the same; what differs is the slack, and the hair's vertex
+   shader reads past its declared block (zeros there break it, run 173037; the record-time bytes there break it, every snapshot run;
+   the bytes at GPU time are clean, run 140435). Not the cause: SSBO/UBO time mixing (165539), the NVN2 sync scope (170136), a CPU
+   or GPU write over the snapshot memory (172415), CPU writes to declared uniform bytes in flight (kind 7).
+   Open [not measured]: why capture mode (copy refreshed at submit) is clean when the record-time snapshot is not; which shader is the
+   hair (not needed for the fix below).
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
-Narrowed; the race is measured (evidence 10), its link to the black spikes is not. Leading hypothesis [read in code + measured correlation]: a record/replay race on
+**2026-12-16 leg 3 (evidence 18): part A narrowed [measured].** The hair's vertex shader reads its uniform block past the size the
+game declared (the 64 B slack of nvn_replay.cpp's UniformBlock case, `kBlockSlack`); the bytes there belong to the next 256 B
+allocation, which the game writes after our recording and before the GPU draws. The pool path reads them at GPU time (clean); a CPU
+snapshot (`resolve_read`, kReadUniform, nvn_gpu_pool.cpp) serves them as of the recording (broken); zeros (no slack) break it too. The
+declared bytes themselves never differ (kind 7, 0 of 761k reads). The text below is the earlier state.
+
+**2026-12-16 (cutscene-vertex), two parts.**
+
+A. The upstream #13 form (the heavy one) is found [measured, evidence 15: 1 run each way, the broken close-up on all 12
+shots vs on none]: with `mirror_capture` off (upstream 0.0.3's default, and ours on a card whose copies' budget is under
+1536 MiB) the replay-time CPU snapshot `[nvn] mirror_cpu_snapshot` breaks per-frame character geometry (Dunban's hair in
+未来を掴む者); with the snapshot off the same scene is clean. Mechanism [read, not proven by a probe]: `resolve_read`
+(RT `src/gfx/nvn/nvn_gpu_pool.cpp:1950-2020`) serves a vertex range that has a recently CPU-written page in its 512 KiB block
+from a copy of the pool's host bytes taken when the draw is recorded. Vertex data the GPU itself writes in the same
+submission (graphics-stage storage writes, XC1DE's per-frame skinned / morphed meshes, issue 0011's notes) is in host memory
+only after the GPU ran, so the copy holds stale or other bytes. `gpu_wr_done` (:752) keeps out pages whose `gpu_wr` serial is
+not complete, but `gpu_wrote` (nvn_replay.cpp:475, :3513) marks them only when the writing draw is recorded, and a block
+already snapshotted earlier in the submission is served again from `blk_map` / the MRU (:1958-1976) without that check.
+Which of the two applies here is [guess]; the probe below tells.
+
+B. Our build (mirror_capture on, the user's) still shows a milder form (evidence 11) that the sandbox has not reproduced:
+4 capture-on runs of the same cutscene were clean (default; `mirror_capture_at=replay`; `mirror_gfx_subpage=0`; plus
+the 0073 Gaur runs, 1 in ~9). Shots drain the render lead (evidence 15 note), the user's play does not. In capture mode the
+same class of fault has two openings [read, not measured]: (1) a capture of a page the CPU wrote also copies the pool's
+stale bytes over GPU-written vertices that live only in the copy (`mirror_gfx_storage_writeback = 0`, XC1DE's default,
+xc1de/src/boot.cpp:146); `mirror_gfx_subpage` (nvn_gpu_pool.cpp:1369-1507) protects only head/tail sub-pages of ranges
+already seen as a vertex buffer, in the same submission, without recent CPU writes inside: the first frames of a new
+mesh (a cut, a new LOD) are not covered; (2) first-use copies at replay (`cap_ensure_slow`, :1325) of new pools (bursts of
+16-56 KiB pools at scene changes, evidence 15) read the pool's live bytes at replay time, after the game moved on.
+Not the cause in capture mode: CPU writes landing between submit and replay in general (`mirror_capture_at=replay` clean).
+
+Earlier hypothesis (program rewrite race, below) stays as hardening; it does not explain A (bind_snapshot is not in 0.0.3
+either way, and the snapshot toggle alone flips A).
+
+Narrowed (2026-12-15); the race is measured (evidence 10), its link to the black spikes is not. Leading hypothesis [read in code + measured correlation]: a record/replay race on
 program objects in the RT's NVN back end. Draws recorded before the cut bind programs by pointer; when the cut loads Juju's and
 Otharon's materials the game calls nvnProgramSetShaders (evidence 7) on program objects, possibly ones bound in frames the render
 thread has not replayed yet; the replay then reads their new or half-written `stage[]` (evidence 8): characters drawn with another
@@ -127,6 +292,42 @@ a new `Program`, which is safe: the command list holds the old one), and "new to
 cutscene on the recomp; the gaur-plain fixture is after meeting Juju, so ask).
 
 ## Fix
+**Implemented 2026-12-16 (leg 4), part A:** `[nvn] snap_paths` now defaults to 13 (was 15): a uniform block is no longer served from a
+record-time CPU snapshot in the snapshot mode (mirror_capture off); `resolve_read` returns the pool, read at GPU time, with the 64 B slack
+(`kBlockSlack`, nvn_replay.cpp) so the hair's over-read sees the next allocation as the game wrote it. Vertex / index snapshots stay
+(and the `gpu_wr_done` guards of 457843f / 517e266). `snap_paths=15` is the old behaviour, for A/B. The perf cost is nil (below).
+Removed: snap_paths bits 16, 32, 64, 128 (experiments of legs 2-3). Not addressed: form B (the user's, capture on) stays open as written.
+**Proposed 2026-12-16 leg 3 (not implemented):** serve uniform reads from the pool, not from a CPU snapshot, in the snapshot mode
+(mirror_capture off): kind 7 found no declared uniform byte the CPU changes in flight (acquire_wait is on in that mode), so the UBO
+snapshot protects nothing measured and loses the bytes past the declared size. Concretely: `resolve_read` skips the snapshot for
+kReadUniform by default (today's `[nvn] snap_paths` without bit 2 = 13; make it a real default, not the debug key), VB/IB snapshots
+stay. Regression check: the close-up script with `nvn.mirror_capture=0`: before (default) broken, run 20261216-161200; after, clean
+(run not made yet: first step of the next leg is that run with `-Set nvn.mirror_capture=0,nvn.snap_paths=13` on this branch's DLL).
+If a UBO snapshot is wanted for safety with `acquire_wait off`: take it only when the slack is not in a page written since the
+recording began (hard), or snapshot the declared size + slack and refuse the snapshot when the slack page is hot.
+Form B (capture on, the user's): check whether the capture copy's slack can be older than the pool at GPU time (the same mechanism);
+a fix candidate is binding uniform blocks from the pool in capture mode too when their slack page is CPU-written.
+
+**Proposed 2026-12-16 (for xc1de-feature; nothing changed yet):**
+1. Probe first (debug key `[nvn] trace_vb_clobber` in `kDebugKeys`, `nvn_gpu_pool.cpp`): count and log (first 50, then
+   every 1024th; pool, range, frame, the writer's shader hash from `mirror_gfx_write_probe`) every time a copy of the pool's
+   host bytes is served over a range a graphics storage write produced: (A) `resolve_read` block / exact snapshots and
+   `blk_map` / MRU hits whose pages have `gpu_wr` == the current serial or a not-complete one; (B) in capture mode,
+   `cap_put` runs (CPU-write captures) and `cap_ensure_slow` first-use copies that overlap a CopyOnly (`gfx_no_wb`) range
+   written in the last N submissions. Run `tests/tt/event_theater_0073.tt` with `nvn.mirror_capture=0` (A must count at
+   ~237-243 s) and with defaults (B: any count at all is the residual's opening).
+2. Fix A (deterministic, small): a range written on the GPU in the current submission is never served from a CPU snapshot:
+   when `gpu_wrote` marks pages, drop the overlapping `blk_map` / MRU / `g_snap_cache` entries (bump `blk_map.gen`), and check
+   `gpu_wr_done` on cache hits too. Also hardens our low-VRAM fallback (capture off under 1536 MiB of copies), and is the fix
+   for upstream #13 (offer it upstream).
+3. Fix B, by what the probe shows: a capture of a CPU-written page keeps the copy's bytes in byte ranges a CopyOnly GPU write
+   produced (exclusion like the in-flight `excl_for` ranges, but until the CPU writes inside the range) instead of the
+   sub-page heuristic; first-use copies of new pools taken at submit (a pre-scan of the submitted lists' vertex / index /
+   uniform ranges in `mirror_capture_take`) rather than at replay.
+Regression check: `tests/tt/event_theater_0073.tt` with `-Set hdr.mode=off,nvn.mirror_capture=0`: before, the
+"ダンバン まさか貴様!?" close-up is broken on every shot (run 20261216-135027); after fix 2, clean. For B: the probe count 0
+over the same script with defaults, and the user's Gaur Plain verify (below).
+
 Done (feature/cutscene-glitch): `P_BindProgram` now carries the program's six `stage[]` pointers and `serial` as of record time
 (`api_cmd_state.cpp` nvnCommandBufferBindProgram); the replay (`apply_bind_program`, `bind_is_same`, the run_list BindProgram) reads
 them through `bind_program_stage` (`api_program.cpp`), as NVN hardware's bind copies state. `[nvn] bind_snapshot` (default 1; 0 =
@@ -154,6 +355,18 @@ Original triage suspects: split the suspects with A/B runs on the fixture before
   upscaler (DLSS on a camera cut) as the other suspects; also whether it shows without OBS.
 
 ## Regression check
+**Leg 4 (part A)**: `tests/tt/event_theater_0073_closeup.tt -Save film-0027 -Seconds 300 -DebugMode -UserIni -Set hdr.mode=off,nvn.mirror_capture=0`,
+shots s0124-s0141 judged on a contact sheet (3840x2160 shots).
+- Before (`nvn.snap_paths=15`, the old behaviour, this branch's DLL): run 20261216-173916 PASS, errors 0: broken, 12 of the 15 close-up shots
+  have large black spikes/planes (baseline 161200: 9 of 16).
+- After (default, 13): run 20261216-174419 PASS, errors 0: no large spikes; small dark shards at Dunban's chin/eye/neck in about 6 of 15
+  shots (a milder residue, see below). Run 20261216-174915 PASS, errors 0: clean but one tiny chin shard in one shot.
+- Residue: the small shards are not the heavy form; not diagnosed (candidates: the vertex/index snapshot, i.e. the same class as form B).
+  It was clean with `mirror_cpu_snapshot=0` in evidence 15, so the next A/B is `nvn.mirror_cpu_snapshot=0` on this script.
+- perf_rotate (mirror_capture=0, xc1de.fps=120, user ini, film-0027, ma0101 loaded, PERF_WARMUP..END present): old 20261216-175443 mean
+  99.3 fps, 1% low 75.5, worst 25.2 ms; new 20261216-175753 mean 99.3, 1% low 75.2, worst 28.6 ms: no cost. Settings: xc1de.fps 120 (agent-run), nvn.mirror_capture=0, nvn.snap_paths (-Set), debug mode.
+- Smoke with defaults 20261216-180342 PASS, errors 0, 116 fps mean. Unit tests 171/171 (tools\ci\unit-tests.ps1); check.ps1 ok.
+Run with mirror_capture=0 only: the user plays capture on, where the UBO path is the capture's copy (unchanged).
 Unit test `program_and_pool_objects_are_held` (RT tests/gfx/test_nvn_cmd_state.cpp) extended: records a bind, then rewrites the
 program (stage[0] = null, serial++), and checks the recorded payload and `bind_program_stage` still give the recorded shader. It
 cannot be built against the old payload (no `stage[]` field): before the fix a replay read the live program by construction.
@@ -166,18 +379,40 @@ The RT unit test of step 2 (deterministic), plus `tests/tt/cutscene_glitch_0073.
 count 0 after the fix. The shots alone are not a check: the glitch showed in 1 of 4 runs before any fix.
 
 ## Diagnostics added
+- Leg 4 cleanup: snap_paths bits 16, 32, 64, 128 removed (code gone). Kept as debug keys: `trace_vb_clobber` (kinds 0-7; kinds 5-7 are
+  slow, diagnosis only), `snap_paths` (bits 1, 2, 4, 8; default 13), `trace_program_rewrite`. `bind_snapshot` stays a normal key (default 1).
+  Remove the debug keys at resolve if form B is closed.
+- Leg 3: `[nvn] trace_vb_clobber = N >= 2` (kind 7, nvn_gpu_pool.cpp `clob_window_end`, context from `snap_ubo_ctx` in
+  nvn_replay.cpp): snapshot uniform reads of the window [N, N+40) s compared with the pool (declared bytes, slack, snapshot memory),
+  a table per shader/stage/slot/size at the window's end. `[nvn] snap_paths` bit 64 (read-only graphics SSBOs from a CPU snapshot,
+  nvn_replay.cpp StorageBuffer case) and bit 128 (no 64 B uniform slack). All diagnosis only: remove at resolve.
+- `[nvn] trace_vb_clobber` (debug key, kDebugKeys, key-docs): kinds [0]-[6] (nvn_gpu_pool.cpp, see its comment). Kind 6 (leg 2):
+  a copy of each snapshot-served uniform read, compared with the pool at every later recording end while its submission is in
+  flight. Kinds 5/6 slow the replay a lot (the game ran at ~44 fps with them): diagnosis only. To be removed or reduced before resolve.
+- `[nvn] snap_paths` (debug key): bisection of the snapshot paths (1 VB/IB, 2 UBO, 4 mirror_fill, 8 begin_submit); leg 2 added
+  16 (uniform snapshots copied by the GPU from the pool in the submission's prologue; the upload ring buffers got TRANSFER_DST for
+  it, nvn_gpu.cpp) and 32 (no uniform snapshot over pages any GPU write touched, with a log line). Remove at resolve.
+- `[nvn] submit_at_flush` (debug key, api_device.cpp): submitted lists held until the queue flush. Did not help; removed in leg 2
+  (commits 4a2c852 / 38757ef reverted).
 - `[nvn] trace_program_rewrite` (debug key, kDebugKeys, config/key-docs.tsv): logs the first 20 replayed binds whose program was
   rewritten since recording and differs in a stage, and the first 20 (then every 1024th) SetShaders calls on programs bound in
   recorded commands. Kept as a debug key (cheap; static-bool gated).
 - `[nvn] bind_snapshot` (normal key, default 1): the fix's A/B switch (0 = old live read). Remove with the issue's soak if wanted.
 
 ## Verify steps
+0. (leg 4, part A only, needs `[nvn] mirror_capture 0`, i.e. not your normal setup) Event Theater, Dunban's close-up "ダンバン まさか貴様!?":
+   his hair shows no big black spikes. With your normal capture-on setup nothing is expected to change: form B (Sharla / Reyn / cliffs
+   in the Gaur Plain cutscene) is not addressed by this fix; steps below remain.
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
 1. Dev build, `grass_distance 4` etc. as before, load the Gaur Plain save before the trigger, walk forward into the cutscene several
    times (it is intermittent: 3 or more tries). The cut to Juju and the old man shows no black spikes or black patches.
 2. If it still glitches: set `[debug] enabled 1`, `[nvn] trace_program_rewrite 1`, reproduce, and send the log (a `program rewrite: bind`
    line means the race was real and something else remains; none means the cause is elsewhere, next suspect `mirror_capture`
    A/B in Fix step 1).
+3. (2026-12-16, optional, helps part B of the Root cause before the probe lands) Gaur Plain save, walk into the trigger 3 times
+   each with: (a) the defaults; (b) `[nvn] mirror_gfx_storage_writeback = 1` (the waterfall mist blink of issue 0011 may come
+   back: that is expected); (c) `[nvn] present_ahead = 0`. Note per setting whether Sharla / Reyn / the cliffs still break, and
+   send the three logs. (b) clean = the CPU captures over GPU-written vertices; (c) clean = it needs the render thread's lead.
 
 ## History
 - 2026-12-15 22:56: new
@@ -198,3 +433,43 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
 - 2026-12-16 (xc1de-feature, coordinator request): 5 old-behaviour runs, no glitch, 3 with a replayed rewritten bind (evidence 10); 3 more cancelled (queue). Snapshot kept (NVN semantics). Next if it recurs: mirror_capture A/B.
 - 2026-12-16: reopened: user still sees exploding vertices in the cutscene on dev @ 480e7f8 (evidence 11)
 - 2026-12-16 12:34: status fix-ready -> reopened; found_in dev@75edcb6 -> dev@480e7f8
+- 2026-12-16 13:20: status reopened -> in-progress; branch feature/cutscene-glitch -> feature/cutscene-vertex
+- 2026-12-16 (xc1de-investigator, cutscene-vertex): reliable repro of the upstream #13 form: Event Theater 未来を掴む者
+  (`tests/tt/event_theater_0073.tt`, fixture film-0027) with `nvn.mirror_capture=0` breaks Dunban's hair on every shot of one close-up;
+  `nvn.mirror_cpu_snapshot=0` makes it clean (cause A, nvn_gpu_pool.cpp resolve_read snapshot). Capture-on (our default) clean in 4
+  runs, the user's milder form not reproduced (cause B narrowed to host-byte copies over GPU-written vertices). Next: xc1de-feature,
+  probe `[nvn] trace_vb_clobber` + fix A (Fix 1-2); optional user A/B (Verify 3).
+- 2026-12-16 15:45 (xc1de-feature, cutscene-vertex): Fix 1 (probe) and Fix 2 built and run; Fix 2 does NOT clear the close-up
+  (evidence 16). Bisected to the uniform-block CPU snapshot (`[nvn] snap_paths=2` alone breaks it); ruled out: in-flight GPU writes,
+  compute copy-backs / held results, CPU writes during the recording, writes between submit and flush, the 64 B over-read clip.
+  Branch commits 457843f, 517e266, 6b8a2b3 are NVN-correct hardening but unproven against this glitch; the probe and experiment keys
+  (bd9ce04, 6ae77be, ca3cb86, 25cc1cf, 4a2c852/38757ef) are diagnosis only. Unit test tests/gfx/test_nvn_snap_rules.cpp written, not
+  built yet (the runtime test build was not run). Fix 3 probe on capture-on runs not made (turn budget). Next (fresh agent): candidates
+  (a)-(c) of evidence 16, starting with (b) (reflected UBO block size vs bind.size for snapshot-served binds) and (a).
+- 2026-12-16 (xc1de-feature leg 2, cutscene-vertex): evidence 17. (b) refuted by reading (same descriptor range in both paths, robust
+  UBO access on); GPU-copied snapshots at the submission's start (snap_paths 16) and no snapshots over GPU-written pages (snap_paths 32)
+  both still break the close-up, so the bytes change between the GPU's start of the submission and the draw (an untracked GPU write
+  or the CPU writing during the GPU's run); the hair's uniform block is not identified yet. Capture on (the user's mode), same script
+  with `trace_vb_clobber=1` (run 20261216-163124, PASS, errors 0): close-up clean (s0180-s0200); kinds [2] 124 (all at boot, 14.6 s,
+  shader 3d7352b1bd6dc293), [3] 7872 (steady, shaders 4bc9cdd034edfd72 / 66795c2bd63770d2), [4] 0, i.e. no capture-path burst at the
+  close-up; the user's milder form is still not reproduced. Hardening kept (each fixes a measured or read ordering error, none fixes this
+  glitch): 457843f (kind 0 measured ~10k/300 s: host bytes served over a pending GPU write), 517e266 (same for compute copy-backs and held
+  results), 6b8a2b3 (an exact snapshot clipped the bound 64 B slack). Debug keys kept for the next leg: trace_vb_clobber, snap_paths,
+  trace_program_rewrite; submit_at_flush removed. Next (fresh agent): trace the close-up frame (`[nvn] trace_frame` at a broken shot of
+  run 161200's timing) to find the hair draw and its uniform blocks; then for those blocks compare snapshot vs pool at GPU completion
+  (narrow kind 6 to them), and check for an untracked GPU write (storage writes past the bound size, a second queue's work).
+- 2026-12-16 (leg 2, end): submit_at_flush reverted (cae07bb, 315d69d); unit tests 171/171 (tools\ci\unit-tests.ps1, includes test_nvn_snap_rules.cpp); check.ps1 ok; smoke run 20261216-164710 PASS, errors 0 (reference.ini defaults, `xc1de.fps 120 (agent-run)`). Status stays in-progress: no fix for part A yet.
+- 2026-12-16 (xc1de-feature leg 3, cutscene-vertex): evidence 18. Cause of part A measured: the hair's vertex shader reads past its
+  declared uniform block; the bytes there (next allocation) are written after our recording, so the record-time CPU snapshot (and zeros)
+  break it while the pool at GPU time is clean; declared bytes never differ (kind 7). Ruled out: SSBO/UBO mixing (snap_paths 64),
+  sync_scope, snapshot memory overwrites. Probe code committed (debug only). Next (fresh agent): implement the Fix proposal (no UBO
+  snapshot in snapshot mode), run the close-up with `nvn.mirror_capture=0` (regression check) and a perf_rotate run; then form B.
+- 2026-12-16 (xc1de-feature leg 4): fix of part A implemented (snap_paths default 13), regression check recorded (heavy form gone; small
+  residual shards in about 6 of 15 shots in one run, 1 in the other), perf identical, unit/check/smoke ok. Form B open. Status fix-ready for part A.
+- 2026-12-16 18:05: status in-progress -> fix-ready
+- 2026-12-16 (xc1de-feature, review-fix leg, cutscene-vertex): the four review findings, each checked against the code, all four right.
+  (1) `compute_out_guard` set `g_dirty` only; the draw's end resets it, so a guard inside a draw's setup lost the dirty bits: now also `g_mirror_stale = true` (as gpu_wrote).
+  (2) Measured, not changed (below). (3) `record_copies` takes `stamp`: gpu_wr is stamped only by `out_flush` and `out_end_submit` (render thread), not by `out_fetch`'s synchronous `submit_once` copy-back (a game thread with by_fault; the copy has completed when it returns). (4) Reverted 6b8a2b3 (it did not fix the glitch in leg 1; with snap_paths 13 the uniform blocks are not snapshots, so the slack needs no resolve; resolving over bind.size + 64 could span a granule chunk (skip path) or an invalid slack page (host path) that out_draw_read, which flushes bind.size only, did not cover). The 64 B slack stays the binding's range (kBlockSlack); resolve and out_draw_read use the declared size again.
+  Finding 2 measurement: `agent-run -Save film-0027 -Script tests\tt\perf_rotate.tt -Seconds 240 -Set xc1de.fps=120,debug.enabled=1,nvn.mirror_capture=0,nvn.snap_paths=15,nvn.trace_vb_clobber=135`, run 20261216-181009 (PASS, errors 0; settings xc1de.fps 120 (-Set), nvn.mirror_capture 0 (-Set), nvn.snap_paths 15, nvn.trace_vb_clobber 135, debug.enabled 1). Snapshots forced ON (bit 2) so kind 7 compares what a snapshot would have held with the pool; Colony 9 (ma0101 loaded at 105 s; kind 7 window ~138-175 s covers the warm-up turn): 935 shader/stage/slot/size classes, **287,928 uniform reads, 0 changed before the recording ended, 0 changed in flight, 0 changed in the slack, 0 snapshot-memory changes**. Together with leg 3 (0 of 761,567 in the close-up window) the declared bytes never changed in flight, so snap_paths 13 (uniform blocks read from the pool) cannot read a half-updated ring in any measured scene; the default 13 stays. Not measured: a battle (no battle fixture in tests/fixtures.tsv; Gap). A ring rewritten in flight would show as kind 7 "changed in flight" with the default off, so a later battle run with `snap_paths=15, trace_vb_clobber=N` answers it.
+  Checks: unit tests 171/171; check.ps1 ok; close-up regression run 20261216-181411 (`-Save film-0027 -Script tests\tt\event_theater_0073.tt -Seconds 300 -DebugMode -UserIni -Set hdr.mode=off,nvn.mirror_capture=0`, default snap_paths; settings in its summary.json): the "ダンバン まさか貴様" close-up and the following Dunban close-ups (s0880-s1000) show the hair intact (contact sheet looked at). The verdict reads FAIL only because the script had not reached @pass in 300 s (no result.json; errors 0, 24447 frames): the shots cover the scene. Smoke with defaults 20261216-182142 PASS, errors 0. One transition frame (about s0976, a camera cut with armour/cloth pieces) looked odd in the sheet; not the hair, not examined further.
+- 2026-12-16 18:22: status fix-ready -> fix-ready

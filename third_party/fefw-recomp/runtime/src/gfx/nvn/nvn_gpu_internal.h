@@ -172,6 +172,7 @@ bool mirror_enabled();
 enum ReadUse { kReadVertex = 0, kReadIndex = 1, kReadUniform = 2, kReadVertexInst = 3 };
 enum WriteUse { kWriteStorage = 0, kWriteXfb = 1, kWriteImageCopy = 2, kWriteUpdate = 3, kWriteFill = 4, kWriteCopy = 5 };
 BufRef resolve_read(uint64_t gpu_address, uint64_t size, int use);
+void snap_ubo_ctx(int stage, int idx, uint64_t decl, const char* hash);   // [nvn] trace_vb_clobber kind 7 (issue 0073 probe)
 // The device-local copy of [gpu_address, +size) for the compute shadows (nvn_replay.cpp): its chunk and offset (buf null: no copy for it, or the
 // range spans two chunks), and whether the copy holds the pool's bytes right now. Call it before note_gpu_write invalidates the range.
 struct MirrorSpan { VkBuffer buf = VK_NULL_HANDLE; VkDeviceSize offset = 0; bool valid = false; VkDeviceSize avail = 0; };   // avail: bytes to the chunk's end
@@ -185,6 +186,10 @@ void mirror_span_written(uint64_t gpu_address, uint64_t size);
 // copied) when a page is hot, banned or cannot be tracked, or the range has no copy. *bytes (optional) receives the bytes copied.
 bool mirror_fill(VkCommandBuffer cb, uint64_t gpu_address, uint64_t size, uint64_t* bytes);
 bool note_gpu_write(uint64_t gpu_address, uint64_t size, int use);
+// The GPU copies bytes into the pool itself in the submission being recorded (a compute shadow's result, issue 0073): until it completes
+// the pool's host bytes do not hold them, so no CPU snapshot of [mirror_cpu_snapshot] may stand in for them (gpu_wr; nvn_snap_rules.h).
+// Unlike note_gpu_write it leaves the copy's pages alone (the caller wrote the same bytes there or tracks them itself).
+void note_pool_gpu_copy(uint64_t gpu_address, uint64_t size);
 void mirror_begin_submit(Frame& f, bool on);
 void mirror_end_submit();   // [nvn] mirror_cpu_snapshot: no submission is recorded any more (snapshots need one)
 void mirror_destroy(PoolGpu* p);

@@ -2801,6 +2801,11 @@ void compute_out_guard(uint64_t addr, uint64_t size, int why) {
     if (!size || !out_overlaps(addr, size)) return;
     end_pass();
     if (out_flush(F->cmd(), addr, size, why)) {
+        if (!mirror_capture_on()) {      // issue 0073: bindings made before the copy-back may name a CPU snapshot of the old bytes
+            g_dirty |= kVb | kDesc;
+            g_vb_dirty_mask = 0xFFFF;
+            g_mirror_stale = true;   // a draw's setup in progress: its end keeps the dirty bits (g_dirty is reset there)
+        }
         ++g_sh_flushes;
         gstamp("compute out");
     }
@@ -3127,6 +3132,7 @@ void shadows_after_dispatch() {
         if (!any) { memory_barrier(F->cmd()); any = true; }
         VkBufferCopy c = {0, u.host.offset, u.size};
         vkCmdCopyBuffer(F->cmd(), u.buf, u.host.buffer, 1, &c);
+        note_pool_gpu_copy(u.addr, u.size);   // issue 0073: no CPU snapshot of these pages until this copy has run
         g_sh_bytes_out += u.size;
         if (u.mirror.buf) {
             VkBufferCopy mc = {0, u.mirror.offset, u.size};
@@ -3135,6 +3141,12 @@ void shadows_after_dispatch() {
         }
     }
     if (any) gstamp("shadow out");
+    for (const ShadowUse& u : g_shadow_uses)
+        if (u.writes && !mirror_capture_on()) {   // issue 0073: graphics bindings made before the dispatch may name a CPU snapshot of the old bytes
+            g_dirty |= kVb | kDesc;
+            g_vb_dirty_mask = 0xFFFF;
+            break;
+        }
     g_shadow_uses.clear();
     g_shadowing = false;
     static uint64_t last_sweep = 0;
@@ -3332,7 +3344,11 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
                             const VkDeviceSize ua = device().properties().limits.minUniformBufferOffsetAlignment;
                             out_draw_read(bind.addr, bind.size ? bind.size : 65536, ua && (bind.addr % ua) == 0, kOutDrawBuffer);   // resolve_read serves the copy
                         }
+                        // Resolved over the declared size (issue 0073 review): the 64 B slack below is only the binding's range, so resolve_read
+                        // validates and flushes the declared pages; the slack is read from the pool bytes at GPU time (snap_paths default 13).
+                        snap_ubo_ctx(d.nvn_stage, idx, bind.size, S.stage[d.nvn_stage] ? S.stage[d.nvn_stage]->hash.c_str() : "?");
                         BufRef br = resolve_read(bind.addr, bind.size, kReadUniform);
+                        snap_ubo_ctx(-1, -1, 0, nullptr);
                         const VkDeviceSize align = device().properties().limits.minUniformBufferOffsetAlignment;
                         const float ufs = ufs_scale_for(d, idx);
                         const bool tsr = d.nvn_stage == kVertex && idx == 0 && bind.size >= 272 && extras::temporal_wanted() && S.depth_tex;
@@ -3341,7 +3357,7 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
                         // 48 bytes (three rows), and a binding of exactly 48 makes robustBufferAccess return zeros for that row:
                         // gl_Position.w becomes 0, the caster collapses, the cascade maps stay empty and the sun leaks through the
                         // roof (HANDOVER 28.9). Bind the block plus one matrix row of slack, taken from the same pool bytes.
-                        constexpr VkDeviceSize kBlockSlack = 64;
+                        const VkDeviceSize kBlockSlack = 64;
                         const VkDeviceSize want = std::min<VkDeviceSize>((bind.size ? bind.size : 65536) + kBlockSlack, 65536);
                         bool bound_tsr = false;
                         if (br.ok && tsr && ufs == 1.0f) {
