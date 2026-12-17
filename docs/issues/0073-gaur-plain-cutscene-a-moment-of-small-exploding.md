@@ -265,6 +265,14 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    the sandbox window opens on the virtual display, the HDR monitor is off), which fits form B never reproducing there. Next split
    (user, at the 4K monitor): HDR off at 3840x2160; and the sandbox with the HDR monitor on and primary.
 
+21. [user + log] 2026-12-17 ~08:17-08:21, dev 16d31b8, defaults (mirror_capture on, present_ahead 1), at the 4K monitor with HDR
+   off: **explosions still seen** (Gaur Plain). Log play-1797524279: `HDR: mode 0, scene SDR`, swapchain **3840x2160** sdr8, render
+   scale 3.000, ma0301, 115.7 fps mean, 1% low 90-101. HDR is ruled out. The clean Thor run (evidence 20) had the same render scale
+   3.000 and fps; only the swapchain (1920x1080) and the final output pass differed, so the 4K output is a weak suspect and that
+   clean run may have been chance (form B is intermittent). The one switch that removed form B in real play is still present_ahead 0
+   (evidence 19). (The user had also edited the repository's development copy of controls.ini, which the game does not read; the
+   install's copy, written by the F1 page, already had `mode = off`.)
+
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
 **2026-12-16 leg 3 (evidence 18): part A narrowed [measured].** The hair's vertex shader reads its uniform block past the size the
@@ -500,3 +508,4 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
 - 2026-12-16 21:45: part A NOT confirmed: user saw severe explosions in the Event Theater with mirror_capture 0 on 16d31b8 (evidence 19 correction); status reopened
 - 2026-12-16 21:23: status fix-ready -> reopened
 - 2026-12-16 22:15: user: HDR off + 1080p (Thor stream): no explosions in Gaur Plain / Seizing The Future start (evidence 20)
+- 2026-12-17 08:30: user: HDR off at 4K still shows explosions; HDR ruled out (evidence 21)
