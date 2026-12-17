@@ -385,6 +385,17 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    palette reads against its writes; dropped, the GPU may overwrite the palette while an earlier draw of the same pass is still being
    shaded (a burst: it holds while the same draws share one pass). Hypothesis, tested by the fix in evidence 27.
 
+27. [measured] 2026-12-17 (xc1de-feature, vertex-form-b, DLL 982154a: the fix, see Fix). **With the owed barrier paid before the next
+   writing draw, defaults (barrier_keeps_pass 1, pass_barriers tracked) are clean: 6 of 6 runs, 0 explosions.** Runs and settings as
+   evidence 25 (no barrier key set).
+   | runs | strip_peaks | real explosions |
+   |---|---|---|
+   | 120435, 120838, 121237, 121637, 122036, 122436 (the last with `nvn.replay_stats=600`) | 1, 2, 4, 4, 3, 2 | **0** in all 6 (peaks: the dust / sparkle shot 17208-17431, Shulk's hand at 17070 / 17093, Sharla talking 20990 (306 px, no wedge)) |
+   `replay_stats` (run 122436, the cutscene's last three 600-frame windows): barriers/frame 283-341, of them **pass kept 95-114, paid
+   before a writing draw 32-55** (so about half of the dropped barriers were followed by a memory-writing draw in the same pass or
+   before the next full barrier), pass ended because its draws wrote memory 44-68, feedback attachment 107-124. All PASS, errors 0,
+   115.4-115.8 fps (10 s lines, the 116 cap). Chance of 6 clean runs at the old rate (p = 0.5): 1.6%.
+
 ## Root cause
 **2026-12-17 leg 2 (vertex-form-b, evidence 24): not the frame rate, not the host pose blend [measured].** Form B shows at 60 fps with
 the framerate feature not armed and at 120 with `native_blend=0`, and the other XC1 DE NS2 project on NVN-HLE reports explosions too
