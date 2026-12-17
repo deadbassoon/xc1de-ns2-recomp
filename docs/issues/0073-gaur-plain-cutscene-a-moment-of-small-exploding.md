@@ -396,6 +396,24 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    before the next full barrier), pass ended because its draws wrote memory 44-68, feedback attachment 107-124. All PASS, errors 0,
    115.4-115.8 fps (10 s lines, the 116 cap). Chance of 6 clean runs at the old rate (p = 0.5): 1.6%.
 
+29. [measured] 2026-12-17 (xc1de-investigator, perf leg; recorded by the main session because the vertex-form-b worktree was
+   removed mid-leg by another session's issue review). **The form B fix costs no fps in the Event Theater cutscene.** Script
+   tests/tt/event_theater_0091_strip.tt on film-0027, `-UserIni -DebugMode`, `xc1de.fps=120`, 3840x2160 SDR fifo, no strip/shots,
+   `nvn.frame_csv` on; window = "skip to the close-up" + 2 s to "shots end" (146.3 s, same in every run); OBS/GSM not running.
+   Runs F:\Games\XB\work\sandbox\vertex-form-b\runs\ (csv in F:\Games\XB\work\perf0073\), interleaved:
+   | arm | runs | cutscene mean fps | 1% low | worst ms | limiter wait ms/frame |
+   |---|---|---|---|---|---|
+   | (a) fix c8c6679 | 144502, 145917, 151341 | 115.6, 115.6, 115.5 | 83.4, 85.3, 80.7 | 45.7, 44.1, 60.9 | 5.12, 5.16, 5.11 |
+   | (b) pre-fix (frame-strip DLL, 16d31b8 + strip) | 145006, 150403 | 115.4, 115.2 | 76.6, 67.9 | 81.5, 110.8 | 5.13, 5.12 |
+   | (c) fix + `barrier_keeps_pass=0` | 145430, 150851 | 115.6, 113.9 | 82.6, 45.0 | 47.8, 249.7 | 5.12, 4.79 |
+   1% low / worst swing by one-off streaming stalls (c2: one 255 ms replay frame on a 2.7 MB texture upload); mean and limiter wait
+   hold within 0.2 fps / 0.05 ms. All arms hold the 116 cap with ~5.1 ms spare per frame. Not run: uncapped arms (`xc1de.fps=240,
+   gfx.present_mode=immediate`), b3/c3, a replay_stats run for a9dc374 (optional; nothing points at the fix).
+   The user's slower session (play-1797546486, ma1401 100-111 fps) was game-thread-bound: render thread idle 3-6 ms/frame, present
+   0.4-2.8 ms, replay ~3.2 ms as in the sandbox (sandbox: idle 0.1, present 5.4 = limiter). Entered from in-game (Colony 9, 460 s)
+   rather than the title; cause not established, not the fix (it changes replay/GPU work only). Next time: `[nvn] frame_csv` on and
+   note the path into the cutscene.
+
 ## Root cause
 **2026-12-17 leg 3 (vertex-form-b, evidence 25-27): form B is a dropped GPU barrier in the replay [measured: bisected and fixed].**
 `[nvn] barrier_keeps_pass` (issue 0058, default on) drops a game barrier that arrives in an open render pass when no draw of the pass
@@ -778,3 +796,4 @@ bars or blue strands from the hair for single frames. Also look once at the earl
 - 2026-12-17 14:16: status fix-ready -> verifying
 - 2026-12-17 ~15:00: user verified dev @ c8c6679 (defaults, 4K SDR): Gaur Plain cutscene clean, Event Theater Dunban close-up clean, Colony 9 Armu save clean (shadow unchanged, 0087). User thinks the Event Theater cutscene ran slower than before: play-1797546486, ma1401 segment 100-111 fps mean, 1% low 64-84; perf A/B pending before resolving.
 - 2026-12-17: Issue review: 0089 is the same symptom (proposed duplicate). Related subsystem: 0011 (gate write-back; step 3(b) here may bring its waterfall-mist blink back, expected) and the scan items 0093/0094/0098. The Event Theater cutscene running slower (100-111 fps) needs its own issue if it reproduces.
+- 2026-12-17 ~15:50: evidence 29: no fps cost of the fix in the Event Theater (7 runs, 4K); the user session at 100-111 fps was game-thread-bound. Status stays verifying (part A check with mirror_capture 0 pending, user).
