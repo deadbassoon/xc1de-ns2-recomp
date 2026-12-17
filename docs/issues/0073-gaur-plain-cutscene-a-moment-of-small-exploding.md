@@ -320,8 +320,24 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    writes are captured (submit vs replay) does not matter either (evidence 22's one clean replay run was chance). The broken meshes are
    not only hair: the buggy's roll cage drew flat blue for one frame (a material / colour input, not only positions), Shulk's hair got
    blue strands. Base rate with the strip at every frame: about one real explosion per run (3 of 3 default runs).
+   Without the capture: run 20261217-095526, `nvn.mirror_capture=0,nvn.mirror_cpu_snapshot=0` (log: `mirror_capture: off`,
+   `present_ahead: 0 (auto: mirror_capture is off)`), ~74 fps, so the strip covered frames 16500-19334 only (agent-run died at the timeout,
+   issue 0092: no summary.json; scanned by hand): singles 17936 (a black wedge across Shulk's jacket, real) and 18769 (a strand of Sharla's
+   hair displaced, small). **Form B shows without the capture and without CPU snapshots too** (1 run; device copies of valid pages are
+   still served in that mode). `nvn.pool_mirror=off` (no mirror at all) is no A/B: device lost in all 3 runs (100049, 100511, 100956;
+   `devicelost ... no_chunk`), strip empty.
 
 ## Root cause
+**2026-12-17 leg (vertex-form-b, evidence 23): H1 refuted [measured].** Neither the uniform slack (`cap_ubo_slack` 1: the copy over the
+slack; 2: vertex blocks from the pool, far worse), graphics storage write-back, the capture's timing (submit / replay) nor present_ahead
+(evidence 22) removes form B, and it shows with `mirror_capture=0, mirror_cpu_snapshot=0` (1 run). So the capture copy's staleness is no
+longer the leading suspect. What the frames show [seen, 19 explosions]: always one frame; mostly hair (Juju, Reyn, Sharla, Shulk) stretched
+into a wedge toward a point below or beside the character (the seat, the wheel, the hands); twice a flat-blue mesh or blue strands (the
+buggy's roll cage, Shulk's hair). Wedges to a fixed point fit skinned vertices whose bone matrix reads as zero or garbage for one frame
+(position collapses to the model origin) [guess]; blue fits a wrong colour / material input in the same draw [guess]. Open: which buffer
+the hair's skinning reads (uniform palette, storage buffer, a GPU-written vertex buffer) and who writes it (CPU, a compute or vertex-stage
+write earlier in the frame).
+
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
 **2026-12-17 (vertex-form-b, evidence 22): form B narrowed [measured + read in code].** Form B reproduces in the sandbox at 3840x2160 with
 the frame strip (no GPU waits): one-frame explosions of **Juju's hair** in the buggy shots, with `present_ahead` 1 (run 082518, frame
@@ -384,6 +400,16 @@ a new `Program`, which is safe: the command list holds the old one), and "new to
 cutscene on the recomp; the gaur-plain fixture is after meeting Juju, so ask).
 
 ## Fix
+**Proposed 2026-12-17 (after H1, for the next leg; nothing implemented).** The copy-vs-pool probe of step 3 below is not built: with form B
+present without the capture, a probe of the capture alone would not separate the suspects. Instead:
+1. Firm up evidence 23's capture-off result: 2 more runs `-Set nvn.mirror_capture=0,nvn.mirror_cpu_snapshot=0` with `-Seconds 330` (74 fps)
+   and `shot.strip_from=16500,shot.strip_to=21000`. If form B stays, the mirror is out and the hunt moves to the draw itself.
+2. Identify the hair draw: a frame trace (`[nvn] trace_frame`, docs/DIAGNOSTICS.md) of one buggy-shot frame (any frame: the draw is the
+   same every frame), list Juju's hair draws: VS hash, uniform / storage bindings (size, pool, CPU- or GPU-written), vertex buffers, and
+   whether a compute or vertex-stage write produced any of them earlier in the frame. Check the VS for a bone palette indexed past its
+   binding (robust access returns zeros: the vertex goes to the model origin).
+3. Then a probe narrowed to those bindings (by VS hash): per present, a hash of the bytes the draw is served and of the pool at the
+   submission's completion; log the presents where they differ and compare with `strip_singles` (strip frame = present number).
 **Proposed 2026-12-17 (vertex-form-b), for xc1de-feature; nothing implemented:**
 1. Detection first (cheap, no game code): commit the strip variant of the fixture script (`tests/tt/cutscene_glitch_0073_strip.tt`,
    evidence 22) and give `tools/dev/strip_scan.py` a `--singles` mode (isolated one-frame flags at `--min-px 150`, reported when >= 400
@@ -489,6 +515,8 @@ The RT unit test of step 2 (deterministic), plus `tests/tt/cutscene_glitch_0073.
 count 0 after the fix. The shots alone are not a check: the glitch showed in 1 of 4 runs before any fix.
 
 ## Diagnostics added
+- 2026-12-17 leg: `[nvn] cap_ubo_slack` (debug key, A/B of H1) added in 0f532cc and removed in bce5b5a (H1 refuted). Kept as a tool
+  (promoted, docs/DIAGNOSTICS.md): `strip_scan.py --singles`, `strip_singles` in agent-run's summary.json, `tests/tt/cutscene_glitch_0073_strip.tt`.
 - Leg 4 cleanup: snap_paths bits 16, 32, 64, 128 removed (code gone). Kept as debug keys: `trace_vb_clobber` (kinds 0-7; kinds 5-7 are
   slow, diagnosis only), `snap_paths` (bits 1, 2, 4, 8; default 13), `trace_program_rewrite`. `bind_snapshot` stays a normal key (default 1).
   Remove the debug keys at resolve if form B is closed.
@@ -593,3 +621,6 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
 - 2026-12-17 (xc1de-investigator, vertex-form-b): evidence 22. Form B reproduced in the sandbox at 4K with the frame strip (Juju's hair, one
   frame) with present_ahead 1 and also 0: present_ahead is not the switch. H1: the hair shader's uniform slack served from the capture copy
   (part A's mechanism in capture mode). Next: xc1de-feature, Fix steps 1-2 of 2026-12-17 (strip singles detection, `cap_ubo_slack` A/B).
+- 2026-12-17 (xc1de-feature, vertex-form-b): evidence 23. Strip singles detection + the strip script committed; `cap_ubo_slack` A/B (3 runs
+  per value) refutes H1, write-back and capture timing do not matter either, and form B shows with mirror_capture=0 + no snapshots (1 run).
+  Key removed. Not fix-ready. Next: Fix "Proposed 2026-12-17 (after H1)" (capture-off runs, then the hair draw from a frame trace). Filed 0092.
