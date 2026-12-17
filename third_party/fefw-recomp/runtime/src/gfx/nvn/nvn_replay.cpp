@@ -2804,6 +2804,7 @@ void compute_out_guard(uint64_t addr, uint64_t size, int why) {
         if (!mirror_capture_on()) {      // issue 0073: bindings made before the copy-back may name a CPU snapshot of the old bytes
             g_dirty |= kVb | kDesc;
             g_vb_dirty_mask = 0xFFFF;
+            g_mirror_stale = true;   // a draw's setup in progress: its end keeps the dirty bits (g_dirty is reset there)
         }
         ++g_sh_flushes;
         gstamp("compute out");
@@ -3343,14 +3344,10 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
                             const VkDeviceSize ua = device().properties().limits.minUniformBufferOffsetAlignment;
                             out_draw_read(bind.addr, bind.size ? bind.size : 65536, ua && (bind.addr % ua) == 0, kOutDrawBuffer);   // resolve_read serves the copy
                         }
-                        // Issue 0073: resolved with the slack below (kBlockSlack), so a CPU snapshot or the capture's copy holds the bytes the
-                        // shader reads past the declared size too. Resolved with the declared size only, a snapshot ended there and the binding's
-                        // range with it (robustBufferAccess2: zeros past it), which is the collapse described below: Dunban's hair in the Event
-                        // Theater exploded with [nvn] mirror_capture = 0 (upstream #13).
-                        const VkDeviceSize rsize = bind.size ? std::min<VkDeviceSize>(bind.size + 64, 65536) : 0;
+                        // Resolved over the declared size (issue 0073 review): the 64 B slack below is only the binding's range, so resolve_read
+                        // validates and flushes the declared pages; the slack is read from the pool bytes at GPU time (snap_paths default 13).
                         snap_ubo_ctx(d.nvn_stage, idx, bind.size, S.stage[d.nvn_stage] ? S.stage[d.nvn_stage]->hash.c_str() : "?");
-                        BufRef br = resolve_read(bind.addr, rsize, kReadUniform);
-                        if (!br.ok && rsize != bind.size) br = resolve_read(bind.addr, bind.size, kReadUniform);   // the slack is past the pool's end
+                        BufRef br = resolve_read(bind.addr, bind.size, kReadUniform);
                         snap_ubo_ctx(-1, -1, 0, nullptr);
                         const VkDeviceSize align = device().properties().limits.minUniformBufferOffsetAlignment;
                         const float ufs = ufs_scale_for(d, idx);

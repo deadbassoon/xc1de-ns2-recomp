@@ -2814,7 +2814,7 @@ void copy_barrier_host(VkCommandBuffer cb) {                         // the copi
     vkCmdPipelineBarrier2(cb, &di);
 }
 
-uint64_t record_copies(VkCommandBuffer cb, const std::vector<size_t>& idx) {
+uint64_t record_copies(VkCommandBuffer cb, const std::vector<size_t>& idx, bool stamp) {   // stamp: only the render thread's submission (out_flush / out_end_submit), not out_fetch's synchronous copy-back
     if (idx.empty()) return 0;
     copy_barrier_in(cb);
     uint64_t bytes = 0;
@@ -2824,7 +2824,7 @@ uint64_t record_copies(VkCommandBuffer cb, const std::vector<size_t>& idx) {
         VkBufferCopy c = {e.moff, e.hoff, e.size};
         vkCmdCopyBuffer(cb, e.mbuf, e.hbuf, 1, &c);
         bytes += e.size;
-        if (e.m)   // issue 0073: the pool gets the result when this copy has run; CPU snapshots wait for it (resolve_read)
+        if (e.m && stamp)   // issue 0073: the pool gets the result when this copy has run; CPU snapshots wait for it (resolve_read)
             for (uint64_t p = e.first; p <= e.last && p < e.m->npages; ++p) e.m->gpu_wr[static_cast<size_t>(p)] = ser;
     }
     copy_barrier_host(cb);
@@ -3024,7 +3024,7 @@ uint64_t out_flush(VkCommandBuffer cb, uint64_t addr, uint64_t size, int why) {
             if (overlaps(e, lo, hi)) idx.push_back(i);
         }
         if (idx.empty()) return 0;
-        bytes = record_copies(cb, idx);
+        bytes = record_copies(cb, idx, true);
         for (size_t i : idx) {
             OutEntry& e = g_out[i];
             if (e.guarded) {                                // the CPU may still read old bytes until the copy has run: guarded until then;
@@ -3069,7 +3069,7 @@ void out_end_submit(VkCommandBuffer cb, uint64_t serial) {
                 eager.push_back(i);
             }
         }
-        const uint64_t bytes = record_copies(cb, eager);   // (gpu_wr of their pages: record_copies)
+        const uint64_t bytes = record_copies(cb, eager, true);   // (gpu_wr of their pages: record_copies)
         g_ob_end.fetch_add(bytes, std::memory_order_relaxed);
         for (size_t i : eager) {
             OutEntry& e = g_out[i];
@@ -3138,7 +3138,7 @@ void out_fetch(uint64_t addr, uint64_t size, bool by_fault) {
             continue;
         }
         uint64_t bytes = 0;
-        if (!copy.empty()) device().submit_once([&](VkCommandBuffer cb) { bytes = record_copies(cb, copy); });
+        if (!copy.empty()) device().submit_once([&](VkCommandBuffer cb) { bytes = record_copies(cb, copy, false); });
         (by_fault ? g_ob_fault : g_ob_inval).fetch_add(bytes, std::memory_order_relaxed);
         (by_fault ? g_on_fault : g_on_inval).fetch_add(1, std::memory_order_relaxed);
         std::vector<size_t> gone;
