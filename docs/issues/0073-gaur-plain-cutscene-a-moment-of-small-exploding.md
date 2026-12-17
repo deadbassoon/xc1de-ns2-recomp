@@ -353,6 +353,22 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    104332, Sharla in 103319). Per-run rates cannot separate the settings with 2 runs each; nothing here says native_blend or 120 fps make
    it worse or better. Strip raws deleted after the scans.
 
+25. [measured] 2026-12-17 (xc1de-feature, vertex-form-b, DLL b0b5d46 of evidence 23; tools c2eecf0: `strip_scan.py --peaks`,
+   `strip_peaks` in summary.json). **H3 (a dropped or narrowed NVN barrier) first arm: with full barriers no run exploded.** Every run
+   `agent-run -Save cutscene-glitch -Script tests\tt\cutscene_glitch_0073_strip.tt -Seconds 250 -DebugMode -UserIni -Strip 1 -Set
+   shot.strip_from=16500,shot.strip_to=21000[,keys]`, arms interleaved; summary.json `settings`: the install's nxrt.ini as evidence 24
+   (3840x2160, DLSS K, shadow_scale 4, grass_distance 4, native_blend 1, mirror_capture / present_ahead `auto`,
+   mirror_gfx_storage_writeback 0), `xc1de.fps 120 (agent-run)`, `debug.enabled 1`, `shot.strip*`, plus the keys below. Neither barrier
+   key is in nxrt.ini; the install's controls.ini has `[display] fewer_gpu_waits = 1`, so arm 0 runs `pass_barriers = tracked`
+   (play.cpp:1557) and `barrier_keeps_pass` at its default 1. All PASS, errors 0, ~115.7 fps (10 s lines). Peaks (`strip_peaks`) looked at by
+   eye as triplets (`strip\peaks`); the dust shot (~17200-17410) and Reyn waving in the buggy shot (~16600-16640) peak in every run.
+   | arm | runs | strip_peaks | real explosions |
+   |---|---|---|---|
+   | 0: defaults | 105728, 110553, 111350, 112149 | 3, 6, 6, 4 | 0, 0, **6** (Juju's hair: brown wedges / bars to the wheel, 18525-18662), **1** (Juju's hair bar, 18665) |
+   | 1: `nvn.pass_barriers=full,nvn.barrier_keeps_pass=0` | 110126, 110951, 111749, 112548 | 0, 2, 0, 2 | **0** in all 4 (peaks: dust 17255, Reyn waving 16623-16634) |
+   With the default runs of evidence 23-25 (6 of 9 exploded), 4 clean runs in a row by chance is ~1-6% (p 0.5-0.67 per run); suggestive, not proof. Cost of
+   arm 1: none visible in the 10 s lines of this cutscene (115.5-115.7 fps both). Strip raws deleted after the scans.
+
 ## Root cause
 **2026-12-17 leg 2 (vertex-form-b, evidence 24): not the frame rate, not the host pose blend [measured].** Form B shows at 60 fps with
 the framerate feature not armed and at 120 with `native_blend=0`, and the other XC1 DE NS2 project on NVN-HLE reports explosions too
