@@ -166,15 +166,18 @@ def main():
             row = np.concatenate([x[1] for x in win], axis=1)
             Image.fromarray(row).save(os.path.join(a.out, 'flag_%06d.png' % win[1][0]))
     floor = min(a.min_px, a.single_floor) if a.singles else a.min_px
-    counts = [] if a.peaks else None
+    counts = [] if (a.peaks or a.singles) else None
     total, low, changes = scan(iter_strip(a.strip), a.thresh, floor, keep, counts)
     fl = [x for x in low if x[1] >= a.min_px]
     print('strip: %d frames, flagged %d, size changes %d' % (total, len(fl), changes))
     sg = []
     if a.singles:
-        sg = isolated(low, a.single_px, a.single_gap)
-        print('singles: %d (isolated one-frame flags: >= %d px, no flag >= %d px within +-%d frames; %d flags >= %d px)'
-              % (len(sg), a.single_px, a.single_floor, a.single_gap, len(low), floor))
+        fr_ = [c[0] for c in counts]
+        step = max(1, int(np.median(np.diff(fr_)))) if len(fr_) > 1 else 1   # frames per strip entry (-Strip N)
+        gap_fr = a.single_gap * step   # --single-gap counts strip entries, like --peak-gap
+        sg = isolated(low, a.single_px, gap_fr)
+        print('singles: %d (isolated one-frame flags: >= %d px, no flag >= %d px within +-%d strip entries (%d frames); %d flags >= %d px)'
+              % (len(sg), a.single_px, a.single_floor, a.single_gap, gap_fr, len(low), floor))
         for f_, n in sg:
             print('  single %d: %d outlier pixels' % (f_, n))
         want = {f for f, _ in sg}
@@ -193,7 +196,7 @@ def main():
             save_triplets(a.strip, {f for f, _ in pk[:a.max_peaks_save]}, a.peaks, 'peak')
     for f_, n in fl:
         print('  frame %d: %d outlier pixels' % (f_, n))
-    return 1 if (fl or sg or pk) else 0
+    return 1 if fl else 0   # exit 1 = min-px flags only; singles and peaks are reported, not failed (docs/DIAGNOSTICS.md)
 
 
 if __name__ == '__main__':

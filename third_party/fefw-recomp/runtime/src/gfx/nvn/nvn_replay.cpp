@@ -1383,6 +1383,8 @@ bool ensure_pass(bool depth_ro = false, bool writes = false, bool depth_general 
         g_rs_pass.begin(!P.open ? kPrClosed : !matched ? kPrTargets : P.depth_ro != depth_ro ? kPrDepthRo : P.depth_general != depth_general ? kPrDepthGeneral
                         : P.color_general != color_general ? kPrColorGeneral : (P.color_feedback & color_feedback) != color_feedback ? kPrColorFeedback : kPrExtent);
     }
+    // Issue 0073: a pass that opens on different targets may write an image the dropped barrier's pass sampled (write-after-read with no layout change): pay it first.
+    if (g_barrier_owed) pay_owed_barrier();
     end_pass(true);
     flush_write_mem_barrier();
     if (!g_pending.empty()) {
