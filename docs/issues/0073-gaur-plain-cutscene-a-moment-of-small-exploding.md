@@ -189,6 +189,32 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    real bytes behind it within `br.avail`, a snapshot has the upload ring's next allocation or the page end); a probe: for UBO binds served from a snapshot,
    log shaders whose reflected block size exceeds bind.size + 64; A/B: resolve uniform blocks with the shader's reflected size (or the
    full 64 KiB like the pool); (c) uniform data the GPU itself writes with a path that sets neither gpu_wr nor gpu_new.
+17. [measured] 2026-12-16 (xc1de-feature leg 2, cutscene-vertex). New script `tests/tt/event_theater_0073_closeup.tt` (menu path,
+   110 s without shots, then 400 shots every 10 frames; the scene runs on the clock, so frame waits do not place it): the close-up is
+   s0122-s0141, ~4 min per run. All runs `-Save film-0027 -DebugMode -UserIni`; summary.json `settings`: the install's ini (`(ini)`,
+   mirror_capture / present_ahead / snapshot_instances `auto`, mirror_gfx_storage_writeback 0), `xc1de.fps 120 (agent-run)`,
+   `hdr.mode off (-Set)`, plus the keys below. Verdict: near-black share of the upper right of each close-up shot (clean 0.03-0.10,
+   broken 0.3-0.9) and the frames looked at. Runs in `F:\Games\XB\work\sandbox\cutscene-vertex\runs\`, sample frames in `keep\`.
+   | run | build | extra -Set | close-up (s0122-s0141) |
+   |---|---|---|---|
+   | 155123 | kind 6 reworked | mirror_capture=0, trace_vb_clobber=1 | not reached by the shots (first script timing); probe data below |
+   | 161200 | same | mirror_capture=0 | **broken**, alternating: 9 of 16 shots (s0126/7, 132, 134-137, 139/40), clean between (the upstream #13 form) |
+   | 161840 | + snap_paths bit 16 | mirror_capture=0, snap_paths=31 (uniform snapshots copied by the GPU from the pool at the start of the submission, not memcpy at record time) | **broken** (s0124, 131, 133/4, 136, 138) |
+   | 162458 | + snap_paths bit 32 | mirror_capture=0, snap_paths=47 (no uniform snapshot over any page a GPU write ever touched: 57k reads, the gate page and pool 0x2145182000 +0x3c00 next to the xfb buffer) | **broken** (s0124-6, 128, 130-133, 135, 137) |
+   Conclusions: (b) refuted [read]: the descriptor range is `min(bind.size + 64, br.avail, 65536)` in both the pool and the snapshot
+   path (a block snapshot's avail >= the read when it fits the page, an exact one's avail = the read), and robust UBO access is on
+   (`uboRobustness 2` in the log), so a read past the range gives zero in both; the reflection has no block size anyway (the
+   translator declares every c[] bank as the full 64 KiB). Not "bytes as of the recording": a snapshot of the pool's bytes as of
+   the GPU's start of the submission (run 161840) breaks it the same. Not tracked GPU writes (run 162458). Left: the bytes change
+   between the submission's GPU start and the draw's execution, by (1) a GPU write in the submission that sets no `gpu_wr`
+   (an untracked path: storage writes past the bound size, a second queue, ...) or (2) the CPU writing the pool while the GPU runs
+   the submission (the pool path then reads those late bytes, and they are the right ones). Kind 6 reworked (in-flight check
+   at every recording end) shows (2) happens all the time for camera-like blocks (0x2146715100 304 B: the next frame's view data
+   written ~20 ms after the recording, while its submission is still on the GPU), i.e. the game's double buffering is one frame
+   short of our GPU lag; which block the hair reads is not identified. Open contradiction: capture mode (bytes captured at submit,
+   or at replay) is clean in the sandbox, so if (2) were the cause capture mode should break too, unless its copies of these pages
+   are refreshed in GPU order after the late writes. Next step: find the hair's draw (trace the close-up frame: `[nvn] trace_frame`)
+   and its uniform blocks, then compare, per block, snapshot vs pool at GPU completion.
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
@@ -292,10 +318,14 @@ The RT unit test of step 2 (deterministic), plus `tests/tt/cutscene_glitch_0073.
 count 0 after the fix. The shots alone are not a check: the glitch showed in 1 of 4 runs before any fix.
 
 ## Diagnostics added
-- `[nvn] trace_vb_clobber` (debug key, kDebugKeys, key-docs): kinds [0]-[6] (nvn_gpu_pool.cpp, see its comment). Kinds 5/6 slow
-  the replay a lot (6 hashes every uniform read): diagnosis only. To be removed or reduced before resolve.
-- `[nvn] snap_paths` (debug key): bisection of the snapshot paths (1 VB/IB, 2 UBO, 4 mirror_fill, 8 begin_submit). Remove at resolve.
-- `[nvn] submit_at_flush` (debug key, api_device.cpp): submitted lists held until the queue flush. Did not help; remove.
+- `[nvn] trace_vb_clobber` (debug key, kDebugKeys, key-docs): kinds [0]-[6] (nvn_gpu_pool.cpp, see its comment). Kind 6 (leg 2):
+  a copy of each snapshot-served uniform read, compared with the pool at every later recording end while its submission is in
+  flight. Kinds 5/6 slow the replay a lot (the game ran at ~44 fps with them): diagnosis only. To be removed or reduced before resolve.
+- `[nvn] snap_paths` (debug key): bisection of the snapshot paths (1 VB/IB, 2 UBO, 4 mirror_fill, 8 begin_submit); leg 2 added
+  16 (uniform snapshots copied by the GPU from the pool in the submission's prologue; the upload ring buffers got TRANSFER_DST for
+  it, nvn_gpu.cpp) and 32 (no uniform snapshot over pages any GPU write touched, with a log line). Remove at resolve.
+- `[nvn] submit_at_flush` (debug key, api_device.cpp): submitted lists held until the queue flush. Did not help; removed in leg 2
+  (commits 4a2c852 / 38757ef reverted).
 - `[nvn] trace_program_rewrite` (debug key, kDebugKeys, config/key-docs.tsv): logs the first 20 replayed binds whose program was
   rewritten since recording and differs in a stage, and the first 20 (then every 1024th) SetShaders calls on programs bound in
   recorded commands. Kept as a debug key (cheap; static-bool gated).
@@ -345,3 +375,15 @@ count 0 after the fix. The shots alone are not a check: the glitch showed in 1 o
   (bd9ce04, 6ae77be, ca3cb86, 25cc1cf, 4a2c852/38757ef) are diagnosis only. Unit test tests/gfx/test_nvn_snap_rules.cpp written, not
   built yet (the runtime test build was not run). Fix 3 probe on capture-on runs not made (turn budget). Next (fresh agent): candidates
   (a)-(c) of evidence 16, starting with (b) (reflected UBO block size vs bind.size for snapshot-served binds) and (a).
+- 2026-12-16 (xc1de-feature leg 2, cutscene-vertex): evidence 17. (b) refuted by reading (same descriptor range in both paths, robust
+  UBO access on); GPU-copied snapshots at the submission's start (snap_paths 16) and no snapshots over GPU-written pages (snap_paths 32)
+  both still break the close-up, so the bytes change between the GPU's start of the submission and the draw (an untracked GPU write
+  or the CPU writing during the GPU's run); the hair's uniform block is not identified yet. Capture on (the user's mode), same script
+  with `trace_vb_clobber=1` (run 20261216-163124, PASS, errors 0): close-up clean (s0180-s0200); kinds [2] 124 (all at boot, 14.6 s,
+  shader 3d7352b1bd6dc293), [3] 7872 (steady, shaders 4bc9cdd034edfd72 / 66795c2bd63770d2), [4] 0, i.e. no capture-path burst at the
+  close-up; the user's milder form is still not reproduced. Hardening kept (each fixes a measured or read ordering error, none fixes this
+  glitch): 457843f (kind 0 measured ~10k/300 s: host bytes served over a pending GPU write), 517e266 (same for compute copy-backs and held
+  results), 6b8a2b3 (an exact snapshot clipped the bound 64 B slack). Debug keys kept for the next leg: trace_vb_clobber, snap_paths,
+  trace_program_rewrite; submit_at_flush removed. Next (fresh agent): trace the close-up frame (`[nvn] trace_frame` at a broken shot of
+  run 161200's timing) to find the hair draw and its uniform blocks; then for those blocks compare snapshot vs pool at GPU completion
+  (narrow kind 6 to them), and check for an untracked GPU write (storage writes past the bound size, a second queue's work).
