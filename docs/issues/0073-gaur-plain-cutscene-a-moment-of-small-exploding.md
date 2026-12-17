@@ -2,7 +2,7 @@
 id: 0073
 title: Gaur Plain cutscene: a moment of small exploding vertices and random black texture flickers at the trigger
 type: bug
-status: fix-ready
+status: verifying
 severity: S2
 area: gfx
 found_in: dev@480e7f8
@@ -775,3 +775,4 @@ bars or blue strands from the hair for single frames. Also look once at the earl
 - 2026-12-17 12:44: status in-progress -> fix-ready
 - 2026-12-17 (xc1de-feature, vertex-form-b, review-fix leg; PAUSED for the user's meeting): the three review findings were right, all fixed in one commit. (1) `ensure_pass` pays `g_barrier_owed` (`pay_owed_barrier`) before ending the pass to open one on other targets (nvn_replay.cpp), in addition to the pay before a writing draw. (2) `strip_scan.py` `--single-gap` now counts strip entries like `--peak-gap` (frames = gap x median strip step; counts are collected for singles too). (3) exit code 1 only for min-px flags; singles and peaks are reported, never fail; documented in docs/DIAGNOSTICS.md. Done: build ok (below normal), check.ps1 ok, unit tests 170/171 (gfx_scene flaky, issue 0103), strip_scan selftest ok. STILL TO RUN (no game run done this leg): 3 strip runs of the cutscene with defaults (command in Regression check, Leg 3; every peak by eye, delete strip.raw after scanning), 1 perf_rotate run at 120, 1 smoke run; then record the evidence here and in Regression check.
 - 2026-12-17 (xc1de-feature, vertex-form-b, review-fix leg, resumed; DLL a9dc374): evidence 28. Strip runs (Regression check command, defaults, settings: the install's nxrt.ini, `xc1de.fps 120`, `debug.enabled 1`, `shot.strip_from/to`): 20261217-135620, -140015, -140412 (`F:\Games\XB\work\sandbox\vertex-form-b\runs\`): **0 of 3 with explosions**, singles 0 in all; peaks 1 / 2 / 2, every triplet looked at: 17408-17418 is the sparkle/dust shot (particles), 17222-17229 is Juju's hair close-up, the three frames identical to the eye (a sub-threshold shimmer, not an explosion). strip.raw deleted. perf_rotate (film-0027, `-UserIni -Set xc1de.fps=120`) 20261217-141023: 115.8 fps, 1% low 99.1 (before the review fix 115.7-115.8): no fps loss. Smoke 20261217-141323 PASS, errors 0, 116.0 fps. check.ps1 ok, unit tests 170/171 (gfx_scene flaky, 0103). Status stays fix-ready.
+- 2026-12-17 14:16: status fix-ready -> verifying
