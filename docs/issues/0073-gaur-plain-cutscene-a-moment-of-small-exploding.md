@@ -369,6 +369,22 @@ Juju at walk frame 808-830). Runs in `F:\Games\XB\work\sandbox\cutscene-glitch\r
    With the default runs of evidence 23-25 (6 of 9 exploded), 4 clean runs in a row by chance is ~1-6% (p 0.5-0.67 per run); suggestive, not proof. Cost of
    arm 1: none visible in the 10 s lines of this cutscene (115.5-115.7 fps both). Strip raws deleted after the scans.
 
+26. [measured] 2026-12-17 (xc1de-feature, vertex-form-b, same DLL, runs and settings as evidence 25, interleaved). **Bisection: the
+   dropped in-pass barrier (`barrier_keeps_pass`) is the trigger, not `pass_barriers`.**
+   | keys (`-Set`) | runs | strip_peaks | real explosions |
+   |---|---|---|---|
+   | `nvn.pass_barriers=full` (barrier_keeps_pass 1) | 113010, 113811, 114606, 115357 | 11, 5, 4, 1 | **7** (Juju's hair wedges 18467-18607, a blue strand on the buggy 17928), 0, **1** (a brown wedge beside Sharla's face, 19688), 0 |
+   | `nvn.barrier_keeps_pass=0` (pass_barriers tracked) | 113412, 114210, 115002, 115753 | 0, 4, 2, 6 | **0** in all 4 (peaks: dust 17211-17425, Reyn waving 16622-16630) |
+   Together with evidence 25: `barrier_keeps_pass=0` 8 of 8 runs clean; `barrier_keeps_pass=1` 4 of 8 exploded (defaults 2/4, full
+   pass barriers 2/4). Chance of 8 clean runs at p = 0.5: 0.4%. Fps the same in the 10 s lines (115.5-115.7).
+   Reading (nvn_replay.cpp Op::Barrier, `barrier_in_pass` in nvn_replay_stats.h): a barrier in an open pass is dropped when no draw of
+   the pass so far wrote memory (`g_pass_unsafe` false), no attachment is general / feedback and no report waits. That judges only
+   the writes *before* the barrier (read-after-write); it does not see that a draw *after* it may write memory the draws before it
+   still read (write-after-read). XC1DE barriers around its skinning draws (the comment at `barrier_keeps_pass`: a draw that writes the
+   blended bone matrices the character draws read): the barrier before the next skinning draw orders the previous character draws'
+   palette reads against its writes; dropped, the GPU may overwrite the palette while an earlier draw of the same pass is still being
+   shaded (a burst: it holds while the same draws share one pass). Hypothesis, tested by the fix in evidence 27.
+
 ## Root cause
 **2026-12-17 leg 2 (vertex-form-b, evidence 24): not the frame rate, not the host pose blend [measured].** Form B shows at 60 fps with
 the framerate feature not armed and at 120 with `native_blend=0`, and the other XC1 DE NS2 project on NVN-HLE reports explosions too
