@@ -2,7 +2,7 @@
 id: 0092
 title: agent-run: a game that exits at the -Seconds timeout makes Kill() throw, no summary.json
 type: bug
-status: verifying
+status: resolved
 severity: S4
 area: tooling
 found_in: dev@16d31b8
@@ -75,3 +75,5 @@ None (tooling: no in-game step). Agents see `exited_at_limit` in summary.json wh
 - 2026-12-17 20:40: fix on feature/agent-run-hardening (main session): Kill wrapped, `exited_at_limit` in summary.json.
 - 2026-12-17 20:27: status new -> fix-ready; branch  -> feature/agent-run-hardening
 - 2026-12-17 20:57: status fix-ready -> verifying
+- 2026-12-17 21:10: status verifying -> resolved
+- 2026-12-17 (main session): resolved by the user.

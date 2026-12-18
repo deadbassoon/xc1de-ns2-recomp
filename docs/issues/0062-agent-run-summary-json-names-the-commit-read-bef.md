@@ -2,7 +2,7 @@
 id: 0062
 title: agent-run: summary.json names the commit read before -Wait, the DLL is copied after it
 type: chore
-status: verifying
+status: resolved
 severity: S4
 area: tooling
 found_in: dev@477f590
@@ -88,3 +88,5 @@ None (tooling: no in-game step).
 - 2026-12-17 20:45: fix on feature/agent-run-hardening (main session), with 0092 and the 0043 obs guard.
 - 2026-12-17 20:27: status triaged -> fix-ready; branch  -> feature/agent-run-hardening
 - 2026-12-17 20:57: status fix-ready -> verifying
+- 2026-12-17 21:10: status verifying -> resolved
+- 2026-12-17 (main session): resolved by the user.

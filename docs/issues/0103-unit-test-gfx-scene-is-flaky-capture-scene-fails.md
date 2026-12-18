@@ -2,7 +2,7 @@
 id: 0103
 title: Unit test gfx_scene is flaky: capture_scene fails in random subtests
 type: bug
-status: verifying
+status: resolved
 severity: S4
 area: tooling
 found_in: dev@16d31b8
@@ -76,3 +76,5 @@ None (tests only).
 - 2026-12-17 21:30: fix on feature/agent-run-hardening (main session): screenshot waits in the scene tests; play_pad_live tolerates an outside Xbox 360 pad.
 - 2026-12-17 20:52: status new -> fix-ready; branch  -> feature/agent-run-hardening
 - 2026-12-17 20:57: status fix-ready -> verifying
+- 2026-12-17 21:10: status verifying -> resolved
+- 2026-12-17 (main session): resolved by the user.
