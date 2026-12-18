@@ -318,3 +318,29 @@ I think I have found the cause, working on my fork, though I could not reproduce
 Your log shows `nvn.pool: mirror_capture: off`, the mode used when the pool copies' budget is under 1536 MiB. In that mode the runtime binds uniform blocks from a copy of the CPU's bytes taken when the frame is recorded. The hair's vertex shader reads 64 bytes past its block, into data the game writes a little later, so the copy can be stale there and the hair vertices fly off. On my fork the large spikes in the Event Theater went away once uniform blocks were read from the pool when the GPU runs the draw; #22 does the same on main.
 
 If you want to try something in the meantime: `mirror_cpu_snapshot = 0` under `[nvn]` in `nxrt.ini` was clean in one test on my fork. I have not measured its frame-rate cost, and that test predates another fix on my fork, so it may not be enough on its own.
+
+## C1 review answer on PR #18 (draft, 2026-12-18)
+Branch `pr/nvn-launch-defaults-r2` fee1cf7 (on aa2d1d3; not pushed yet). Tested on main d23ee0c + the two commits, the install's exe, the five
+`[nvn]` keys dropped from the sandbox ini (= an upstream install), DLSS preset `default`; runs under `F:\Games\XB\work\sandbox\dev\runs`
+20261218-1105..1208 (shots deleted after the scan).
+
+### Comment (draft)
+
+Thanks for testing, and for the numbers. I've pushed fee1cf7 with all three points:
+
+**1. `present_ahead` is back to `auto`** (1 while mirror_capture is on). The lead was not what drew the black lines: it was the DLSS switch that #19 fixes, happening at boot. With the lead on, DLSS switched to Performance mode about 9 s after boot on a 1080p frame (`DLSS: mode Performance, 1920x1080 -> 3840x2160 ..., model preset default`), and that model draws these lines on the native-size frames that follow. On current main the same switch picks model K and the lines are gone. Title screen, 4K HDR, DLSS preset `default`, a screenshot every 4 frames, checked for evenly spaced black rows:
+
+| build | `present_ahead` | frames with lines |
+|---|---|---|
+| this PR as first submitted (d566fdf base, without #19) | 1 | 1 of 30 (black every 64th row) |
+| this PR on main d23ee0c (with #19) | 1 | 0 of 32, 0 of 32 |
+| this PR on main d23ee0c | 0 | 0 of 32 |
+| fee1cf7 on main d23ee0c (`auto`, resolves to 1) | auto | 0 of 32 |
+
+On my side (RTX 4090, driver 610.88) the frame rate does not separate the two, because everything runs at the 60 fps cap. Event Theater > Seizing the Future, mean of the 10 s windows from 110 s to 250 s, three interleaved runs each: 58.4 / 57.6 / 58.5 fps with 0, 58.7 / 57.6 / 59.3 with 1 (those runs take a screenshot every 20 s, hence a little under 60). A Colony 9 camera turn: 60.0 for both. So your 4-5 fps decides it.
+
+**2. Paths.** The launch-switch line now skips any value that looks like a path (a drive letter, `/` or `\`) besides the keys already listed. On my setup it was also printing `NXRT_LAUNCHER_DIR` and `NXRT_LOG`. With a dummy `NXRT_FFMPEG_DIR=C:\Users\someone\ffmpeg` set, none of the three is in the line any more.
+
+**3. #13 with this PR.** I ran the Event Theater close-up on main d23ee0c + this PR: mirror_capture `auto` (on here: "the copies may take 6035 MiB"), present_ahead 1, barrier_keeps_pass at its default, a screenshot every 10 frames through Dunban's close-up (400 shots). No stretched hair or spikes in any of them. As with #22, I could not reproduce #13 on main on this machine with the capture off either, so this shows the capture-on path is clean here, not that it would have shown the bug on the reporter's card. With this PR their 5080 (16 GB) should get the capture on, so a run on their setup would settle it.
+
+The tests above were run by an AI coding assistant (Claude) on my machine.
