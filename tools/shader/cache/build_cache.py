@@ -70,8 +70,11 @@ class Reporter:
 
 
 def read_manifest(path):
-    """The blocks manifest: one row per distinct block, with the hash in column code_sha1_16."""
+    """The blocks manifest: one row per distinct block, with the hash in column code_sha1_16. A run-time dump folder written by
+    older runtimes repeats a block once per session (issue 0104: 207 rows of one hash); only the first row of a hash is kept."""
     rows = []
+    seen = set()
+    repeats = 0
     with open(path, encoding="utf-8") as f:
         header = f.readline().rstrip("\n").split("\t")
         try:
@@ -84,8 +87,12 @@ def read_manifest(path):
             raw = line.rstrip("\n")
             p = raw.split("\t")
             if len(p) > max(i_hash, i_code, i_ctrl):
+                if p[i_hash] in seen:
+                    repeats += 1
+                    continue
+                seen.add(p[i_hash])
                 rows.append({"hash": p[i_hash], "code": p[i_code], "ctrl": p[i_ctrl], "cols": p, "raw": raw})
-    return header, rows, (i_code, i_ctrl)
+    return header, rows, (i_code, i_ctrl), repeats
 
 
 def run_stream(cmd, rep):
@@ -179,13 +186,13 @@ def main(argv):
         rep.fail(EXIT_DEP, "no shader harness at " + a.harness)
         return EXIT_DEP
 
-    header, rows, (i_code, i_ctrl) = read_manifest(manifest)
+    header, rows, (i_code, i_ctrl), repeats = read_manifest(manifest)
     if not rows:
         rep.fail(EXIT_INPUT, "the manifest has no rows")
         return EXIT_INPUT
     have = cached(a.cache)
     missing = list(rows) if a.refresh else [r for r in rows if r["hash"] not in have]
-    rep.step("plan", blocks=len(rows), cached=len(have), missing=len(missing), refresh=a.refresh)
+    rep.step("plan", blocks=len(rows), repeated_rows=repeats, cached=len(have), missing=len(missing), refresh=a.refresh)
     if not missing:
         rep.done(translated=0, installed=0, note="the cache already covers every block")
         return EXIT_OK
@@ -202,7 +209,8 @@ def main(argv):
 
     blocks_abs = os.path.abspath(a.blocks)
     out_abs = os.path.abspath(stage_out)
-    direct = (len(missing) == len(rows)) and not out_abs.startswith(blocks_abs + os.sep)
+    # Direct mode hands the folder's own manifest to the harness, so only when it names each block once.
+    direct = (len(missing) == len(rows)) and not repeats and not out_abs.startswith(blocks_abs + os.sep)
     if direct:
         if not a.ard:
             for r in missing:
@@ -293,9 +301,8 @@ def main(argv):
                         if h in produced:
                             updated[h] = line
             if updated:
-                bak = results + ".bak-before-build"
-                if not os.path.exists(bak):
-                    shutil.copy2(results, bak)
+                # Written to a temporary file and renamed over results.tsv: no backup copy is left in the cache (the install
+                # keeps none, docs/INVARIANTS.md; issue 0104).
                 merged = []
                 seen = set()
                 with open(results, encoding="utf-8") as f:
@@ -344,16 +351,21 @@ def main(argv):
                     if line and line.split("\t", 1)[0] not in known and line.split("\t", 1)[0] in produced:
                         add.append(line)
             if add:
-                if os.path.exists(results):
-                    bak = results + ".bak-before-build"
-                    if not os.path.exists(bak):
-                        shutil.copy2(results, bak)
-                else:
-                    with open(results, "w", encoding="utf-8", newline="\n") as f:
-                        f.write(head + "\n")
-                with open(results, "a", encoding="utf-8", newline="\n") as f:
+                # The old rows unchanged and the new ones after them, written to a temporary file and renamed over
+                # results.tsv: an interrupted fill leaves the old file whole, and no backup copy is left in the cache.
+                tmp_results = results + ".tmp"
+                with open(tmp_results, "w", encoding="utf-8", newline="\n") as out:
+                    if os.path.exists(results):
+                        with open(results, encoding="utf-8") as f:
+                            old = f.read()
+                        out.write(old)
+                        if old and not old.endswith("\n"):
+                            out.write("\n")
+                    else:
+                        out.write(head + "\n")
                     for line in add:
-                        f.write(line + "\n")
+                        out.write(line + "\n")
+                os.replace(tmp_results, results)
                 added = len(add)
 
     packed = "left alone"

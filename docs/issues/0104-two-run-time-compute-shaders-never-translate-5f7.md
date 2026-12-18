@@ -43,29 +43,64 @@ Next action (investigate):
 3. Tooling: fill-cache should deduplicate the dumps (207 copies of one block) and say once per block that it was rejected.
 
 ## Repro
-1.
+1. Any boot (a 60 s `agent-run.ps1` is enough): the log has `nvnProgramSetShaders: no translated shader for block
+   be38679c314933f6; program not linked` and the same for `5f722ce1044057c7`; the box's `missing\` folder receives both.
+2. `py -3 tools\shader\cache\build_cache.py --blocks <missing> --cache <scratch> --harness <spirv_harness>`: both rejected
+   (`.UNKNOWN_59f: not handled`).
 
 ## Expected / Actual
-- Expected:
-- Actual:
+- Expected: both blocks translate, the programs link.
+- Actual: the decoder had no entry for opcode 0x59f, so the translator refused both blocks; the programs never linked.
 
 ## Evidence
+- Both blocks are 48 instructions ending in `0x59f` (SURED) into a 2D image (handles 0xa / 0xc); see History 2026-12-17.
+- After the fix (2026-12-18, harness published from feature/sured): both translate and pass `spirv-val --target-env vulkan1.3`.
+  GLSL (spirv-cross): `texelFetch` of texture 8 (be38679c also texture 10), the texel's bin among 11 thresholds in cb3, then
+  `imageAtomicAdd(img, ivec2(min(bin, 11), 0), 1)`: a 12-bin histogram into an r32i image. The harness's note
+  "Unsupported format for texture N: R8G8B8A8Unorm" is the one 35 cached shaders already carry (format unknown at translation).
+- Sandbox, dev @ 9cb00c3 with a scratch copy of the cache plus the two shaders (`[nvn] shader_cache` =
+  F:\Games\XB\work\sured_cache\spirv): run 20261218-085327, 0 errors, no "no translated shader" line, nothing dumped.
+- Who dispatches them: not found. Run 20261218-085905 traced frames 300, 1500, 3000, 5000, 7000, 10000, 12000 and 14000 (title,
+  load, Gaur Plain field with perf_rotate): one dispatch per frame, always cs 0794aaf86ae7fd58, never these two (nor a dispatch
+  without a shader). The game builds the programs at boot but did not run them in this play; no play log mentions a skipped
+  dispatch either. So no visible change is expected from this fix in ordinary play; what it feeds stays open (low value).
+- The torn fragment block 38b2e5ca094c662f stays rejected (`.UNKNOWN_600`, one zeroed byte: History 2026-12-17); not a translator gap.
 
 ## Root cause
-<!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+`tools/shaders/ampere/decoder/SassDecoder.Tex.cs`: no `Op12(0x59f, ...)`, so SURED decoded as `UNKNOWN_59f` and the frontend
+(`tools/shaders/ampere/frontend/AmpereEmit.cs`) refused the block. SURED is SUATOM (0x593) + 0xc with the same field layout, as in
+Mesa NAK (bound SUATOM 0x394 / SURED 0x3a0): an atomic with no result register and no predicate result.
 
 ## Fix
+feature/sured:
+- Decoder `Op12(0x59f, Sured)`: SUATOM's fields, no destination. Emitter `case "SURED"` through `EmitSuatomAmpere(..., reduction:
+  true)`: RZ as the result register, no predicate check, no write of Dst.
+- Tooling (Next action 3): `build_cache.py` keeps the first manifest row of a hash (`plan ... repeated_rows=N`) and uses manifest
+  mode when there are repeats, so the folder's own repeated manifest is not handed to the harness (the 2026-12-17 fill planned 212
+  blocks for 4); the runtime's `[nvn] dump_missing` (`nvn_shaders.cpp` `dump_missing_block`) no longer appends a row a previous
+  session already wrote.
+- `build_cache.py` and `pack.py` no longer leave `results.tsv.bak-before-build` / `<pack>.bak-before-full` in the cache: both write
+  a temporary file and rename it over the old one (docs/INVARIANTS.md, no backups in the install).
+- Install note: the fix reaches the user's cache by appending the two `.spv` files and their rows to F:\Games\XB\shader_cache\spirv
+  (append-only) with the fixed harness, and the install's `app\tools\spirv_harness` should be the fixed one so the after-exit
+  fill handles SURED in future blocks.
 
 ## Regression check
-<!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
-golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+- Translation: `build_cache.py --blocks F:\Games\XB\work\missing --cache <scratch with a copy of results.tsv> --harness <fixed>`:
+  before, 0 of the two compute blocks (fill-cache.log 2026-12-17: all rejected); after, `plan blocks=4 repeated_rows=208`, mode
+  manifest, translated 4, installed 3, results rows +2 (11829 -> 11831), header unchanged, no `.bak` in the folder.
+- Manifest: two 60 s branch runs in one box (sured 20261218-090544, -090646, both PASS, 0 errors): one row per block after each.
+  Before (dev box, no fix): 32 rows of each block.
+- Not automated as a unit test: the inputs are game shader code, which is not committed.
 
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+None (the frame trace and `[nvn] shader_cache` already existed; the comma lists went in as `NXRT_NVN_TRACE_*` variables,
+which `agent-run.ps1 -Set` cannot carry).
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Boot and load a save: the newest log in F:\Games\XB\work\logs has no `no translated shader for block be38679c314933f6` or
+   `5f722ce1044057c7` line, and the session runs as before.
 
 ## History
 - 2026-12-17 21:32: new
