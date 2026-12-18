@@ -2,11 +2,11 @@
 id: 0068
 title: DLSS mode follows the input size, not the render quality: stuck in Performance after Load Game
 type: bug
-status: new
+status: fix-ready
 severity: S3
 area: gfx
 found_in: HEAD@62b3b51
-branch:
+branch: feature/dlss-dlaa-vp
 plan:
 reports: []
 soak:
@@ -59,6 +59,11 @@ feature); if not, it needs its own issue.
 - Actual: Performance mode with a 3840x2160 input until restart (and, on model M, flashing black lines).
 
 ## Evidence
+- [measured] the user's last 6 play logs (F:\Games\XB\work\logs, render quality native, preset K): every one starts `mode DLAA,
+  3840x2160 -> 3840x2160` and switches to `mode Performance, 1920x1080 -> 3840x2160 (input range 1920x1080 .. 3840x2160)` 30-374 s
+  in (the Load Game list), with no DLAA line after: the sessions are played in Performance on a native input.
+- [measured] dev (sandbox pipe-defer run 20261218-004351, perf_rotate on film-0027): DLAA at 6 s, Performance at 87 s (the load
+  list), no return.
 - 2026-12-15, scripted (title 25 frames, Load Game, B, 50 frames), DLSS 4K HDR, frames with lines after backing out:
   main 5b7e938 13/50, dev 19a74e9 14/50, both on preset `default`; 6d1ba21 10/50 on `default`, 0/50 on `K`, 0/50 on
   `default` with a throwaway patch that re-picks DLAA; main d566fdf + #19 (87e1ab6) 0/50 on `default`.
@@ -69,8 +74,20 @@ feature); if not, it needs its own issue.
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
 
 ## Fix
+feature/dlss-dlaa-vp (57f1ce7, review fix 5d25618), temporal_dlss.cpp `Dlss::evaluate`: the alternative of the Summary, without part 1.
+An input at the output size goes to a DLAA instance on a viewport of its own (base + 2; base is 0, or 1 with DLSS-G); a smaller input to
+the searched upscale mode on the base viewport, as before. Both instances stay, so moving between them never re-creates one (~30 ms);
+the second one's memory is taken only once an upscale happens. A viewport a frame moves to gets `reset` (its history is stale).
+Review finding (a dip around native would reset on every crossing): hysteresis, a native input stays on the upscale viewport while that
+mode's range holds it and moves to DLAA after 120 native frames in a row. Log: `DLSS: viewport N (native input, DLAA | upscale), ...`
+(first 40 switches). Part 1 (telling a menu from a dynamic-resolution dip) is not needed for this; the `present_ahead` question stays.
 
 ## Regression check
+perf_rotate on film-0027 (`-DebugMode -UserIni -Save film-0027 -Script tests\tt\perf_rotate.tt -Seconds 260`), the log's DLSS lines:
+- before (dev, run pipe-defer 20261218-004351): DLAA 6 s, Performance 87 s, nothing after: **fails**.
+- after (5d25618, run dlss-dlaa-vp 20261218-011353): `mode DLAA ... (native input, viewport 2)` 5.7 s; `viewport 0 (upscale), input
+  1920x1080` + `mode Performance` 86.1 s (the load list); **`viewport 2 (native input, DLAA)` 100.6 s** (the field, after 120 native
+  frames); no other switch through the camera turns. PASS, 0 errors; shots clean.
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
 
@@ -78,8 +95,11 @@ golden compare), with both run results; or why it cannot be automated + its entr
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 
 ## Verify steps
+1. Play with DLSS at native quality, go through Load Game (or any menu drawn at 1920x1080) and back into the field.
+2. The log has `DLSS: viewport 2 (native input, DLAA)` a second or two after the field is back, and the image is as sharp as at boot.
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
 1.
 
 ## History
 - 2026-12-15 18:13: new
+- 2026-12-18 01:20 (main session): fix on feature/dlss-dlaa-vp, review finding fixed (hysteresis), regression run passes; fix-ready.
