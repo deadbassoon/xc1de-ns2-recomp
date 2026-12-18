@@ -421,7 +421,7 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
         xc1de::pad_select::Sample &p = pads[i];
         nxrt::platform::GamepadRaw &raw = raws[i];
         p.id = list[i].id;
-        p.kind = static_cast<int>(list[i].kind);
+        p.kind = xc1de::prompts::pad_kind_with_name(static_cast<int>(list[i].kind), list[i].name);   // a Switch pad over Bluetooth by name (PR #17)
         p.synthetic = std::strstr(list[i].name, "ynthetic") || std::strstr(list[i].name, "irtual");
         p.polled = nxrt::platform::gamepad_poll(list[i].id, &raw);
         if (!p.polled) continue;

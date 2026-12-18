@@ -11,6 +11,11 @@ void install() { start_watcher(); }
 
 void note_pad_kind(int pad_kind) { detail::g_pad_kind.store(pad_kind, std::memory_order_relaxed); }
 
+int pad_kind_with_name(int sdl_kind, const char *name) {
+    if (sdl_kind == static_cast<int>(nxrt::input::PadKind::Other) && detail::is_switch_pad_name(name)) return static_cast<int>(nxrt::input::PadKind::Switch);
+    return sdl_kind;
+}
+
 bool swap_confirm_for(const nxrt::play::LivePadConfig &pcfg, int pad_kind) { return detail::confirm_swap(pcfg, pad_kind); }
 
 void shutdown() {
