@@ -2,7 +2,7 @@
 id: 0094
 title: Mirror capture: lost pages keep the capture id; mirror_destroy purges g_cap_wr/g_cap_wb (hardening, Cybermoon14 port)
 type: chore
-status: triaged
+status: wontfix
 severity: S4
 area: gfx
 found_in: dev@76f238b
@@ -67,3 +67,16 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-17: filed from the upstream scan, triaged (confirm before implementing)
 - 2026-12-17: Issue review: upstream-scan confirm leg; same subsystem as 0073.
+- 2026-12-17 (main session): **confirm step 1 done by reading (dev@91bdbd1): no live path; wontfix.**
+  - `mirror_destroy` (nvn_gpu_pool.cpp:2645) has one caller, `pool_gpu_destroy` (:608), reached through `gpu::destroy_pool_gpu`
+    (nvn_gpu.cpp:1631-1634) = `defer_destroy`: off the render thread it records the reserved serial (nvn_gpu.cpp:741-748);
+    `drain_pending_destroy` re-keys it to max(that, the serial being recorded) (:188-196), and `retire` runs it only once the GPU
+    has completed that serial (:204-208), on the render thread.
+  - `lost` (nvn_gpu_pool.cpp:2093-2094): a capture is completed when its submission is recorded, which is before the destroy can
+    run, so `l.first` is never a deleted mirror when it is read; the id-through-the-pointer read has no live path.
+  - `g_cap_wr` (render thread): at destroy time every entry of the mirror has serial <= done; `capord::excluded` keeps only
+    `serial > done` (nvn_capture_order.h:36-41), and a later capture's `done` is at least that, so a stale entry cannot exclude
+    bytes of a new mirror at the same address. `g_cap_wb` is cleared at every submission's end (nvn_gpu_pool.cpp:2195).
+  - The only immediate destroys are `!g` and pool_shutdown (nvn_gpu_pool.cpp:588): no capture is in flight then.
+  - Porting it would add fork diff with no behaviour change. Reopen if destroys stop being deferred past GPU completion.
+- 2026-12-17 21:23: status triaged -> wontfix
