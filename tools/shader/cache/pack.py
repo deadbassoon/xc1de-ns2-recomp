@@ -85,7 +85,7 @@ def main(argv):
     ap.add_argument("--rows", nargs="+", required=True, help="one or more results.tsv files")
     ap.add_argument("--cache", required=True, help="the spirv cache folder")
     ap.add_argument("--out", required=True, help="where to write the pack")
-    ap.add_argument("--install", default="", help="also copy the pack here (keeps a .bak-before-full)")
+    ap.add_argument("--install", default="", help="also copy the pack here (replaced in place, no backup copy)")
     ap.add_argument("--skip", default="", help="file of hashes to leave out")
     ap.add_argument("--level", type=int, default=19)
     ap.add_argument("--json", action="store_true")
@@ -172,12 +172,10 @@ def main(argv):
 
     if a.install:
         import shutil
-        bak = a.install + ".bak-before-full"
-        if os.path.exists(a.install) and not os.path.exists(bak):
-            shutil.copy2(a.install, bak)
-            if not a.json:
-                print("backup:", bak)
-        shutil.copy2(a.out, a.install)
+        # Copied beside it and renamed over it: no backup copy is left in the install (docs/INVARIANTS.md; issue 0104).
+        tmp = a.install + ".tmp"
+        shutil.copy2(a.out, tmp)
+        os.replace(tmp, a.install)
         emit(event="installed", path=a.install, bytes=os.path.getsize(a.install))
         if not a.json:
             print("installed:", a.install, os.path.getsize(a.install), "bytes")

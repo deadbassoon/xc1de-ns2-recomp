@@ -90,6 +90,10 @@ namespace Nx.Shaders.Ampere
         // and the emitter reads them, so nothing is lost to a spelling here. 0x595 is the compare-and-swap form.
         Op12(0x593, c => Suatom(c, false));
         Op12(0x595, c => Suatom(c, true));
+        // SURED: SUATOM without a result (a reduction), 0x593 + 0xc as NAK's bound pair SUATOM 0x394 / SURED 0x3a0. Same operands
+        // minus Rd; bits 81..83 (SUATOM's predicate result, 7 = none) read 0 here and are not used. [XC1DE run-time compute blocks
+        // 5f722ce1044057c7 / be38679c314933f6: SURED.ADD.U32 into a 2D image, issue 0104]
+        Op12(0x59f, Sured);
         }
 
         static string Channels(int m)
@@ -109,6 +113,15 @@ namespace Nx.Shaders.Ampere
             c.Dst = 1;
             c.Add(c.R(16));                                    // Rd: the value the image held
             c.Add(MemOp(c, c.I(24, 8), null, -1, 0), c.R(32));  // [Ra] address, Rb the operand (CAS: compare, then new value)
+            TexHandle(c, false);                               // bank, handle
+        }
+
+        static void Sured(Ctx c)
+        {
+            c.Op = "SURED";
+            c.Mod(ImgDim[c.I(61, 3)]);
+            c.Dst = 0;
+            c.Add(MemOp(c, c.I(24, 8), null, -1, 0), c.R(32));   // [Ra] address, Rb the operand
             TexHandle(c, false);                               // bank, handle
         }
 
