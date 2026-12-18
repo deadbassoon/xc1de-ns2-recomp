@@ -150,7 +150,10 @@ Done (`xc1de/src/features/fx_arena.cpp`, new feature module, installed from `boo
 ## Regression check
 `tests/tt/event_theater_0026.tt` (title screen -> Event Theater path -> the opening cutscene in the sandbox, see Repro), probe on,
 at the user's maximum multipliers:
-`powershell -File tools\dev\agent-run.ps1 -DebugMode -Script tests\tt\event_theater_0026.tt -Seconds 420 -Set xc1de.fps=120,xc1de.fx_arena_probe=1,xc1de.draw_distance=4,xc1de.lod_distance=auto,xc1de.grass_distance=4,gfx.shadow_scale=4`
+`powershell -File tools\dev\agent-run.ps1 -DebugMode -Script tests\tt\event_theater_0026.tt -Seconds 420 -Set xc1de.fps=120,xc1de.grass_distance=4,gfx.shadow_scale=4`
+(The runs below also set `xc1de.fx_arena_probe=1`, `xc1de.draw_distance=4` and `xc1de.lod_distance=auto`: draw and LOD distance were
+removed in 08b1816 (issue 0032) and the probe is no longer in config/keys.tsv, so agent-run refuses them; the command above is the
+current one, issue 0062.)
 Final DLL (after the second review: positive-evidence block reuse, code of 2d442ba):
 - Before (`xc1de.fx_arena_kb=0`): **FAIL**, `xc1de_boot_crash.txt`, last guest function f_71006a87e0 (stack through
   f_7100653c10, the hooked thunk), 20 W `fx arena overflow` lines, run peak 168904 of 131072.

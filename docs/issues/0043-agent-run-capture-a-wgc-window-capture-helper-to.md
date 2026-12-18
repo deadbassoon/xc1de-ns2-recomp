@@ -84,3 +84,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-14 02:07: status new -> triaged; severity S3 -> S3; area tooling -> tooling
 - 2026-12-14 02:10: triaged (xc1de-triage): no duplicate (0038 proposed it; nothing in tools/ does WGC yet). S3 tooling: it gates 0038's (S2) regression check and labels perf runs taken under the user's OBS. Done-when written in Repro; entry points in agent-run.ps1 named. No run needed for triage.
 - next: fix (xc1de-feature: the obs64 guard in summary.json first, then the WGC helper + `-Capture`; prove it with one `-Seconds 110 -Capture` run vs one without, numbers into 0038's Regression check).
+- 2026-12-17: the obs64 guard (`external_capture` in summary.json, a warning line) landed on feature/agent-run-hardening with 0062/0092; the WGC helper (`-Capture`) is still open here.

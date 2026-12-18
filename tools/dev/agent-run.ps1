@@ -35,6 +35,10 @@
   -Strip N: frame strip (docs/DIAGNOSTICS.md): the run folder gets strip\strip.raw and the scan result in summary.json "strip";
   "strip_singles" counts isolated one-frame flags (small explosions, issue 0073), triplets in strip\singles; "strip_peaks" counts
   peaks (bursts included: >= 300 px and >= 2x both neighbours), per-frame counts and triplets in strip\peaks.
+  summary.json (UTF-8, no BOM): "commit" / "dirty" come from build-info.txt beside the DLL as it is copied (after any -Wait),
+  "head" is the build tree's HEAD then (a warning when they differ); "exited_at_limit" is a game that exited by itself as the
+  -Seconds limit ran out (not killed, not a failure); "external_capture" lists obs64 / obs32 / GameSentenceMiner seen running
+  at the start or the end of the run (a warning line: perf numbers taken under a capture are not clean).
 #>
 param(
     [string]$Build = '',
@@ -186,6 +190,22 @@ try {
         Write-Host "agent-run: exe $Exe"
     }
     Copy-Item -LiteralPath $dll -Destination (Join-Path $box 'xc1de_rt.dll') -Force
+    # build-info.txt is read again now, beside the DLL just copied: a rebuild during -Wait is what runs, and the summary names it
+    # (issue 0062). "head" is the build tree's HEAD at this moment; a different commit or a dirty build is said in the output.
+    $info = Get-BuildInfo $Build
+    $headNow = ''
+    $infoRoot = $info['root']
+    if (-not $infoRoot) { $infoRoot = $script:RepoRoot }
+    try { $headNow = (Get-GitInfo $infoRoot).Commit } catch { }
+    $codeMoved = @()
+    if ($headNow -and $info['commit'] -and $headNow -ne $info['commit']) {
+        # only commits that change more than docs\ make the DLL stale
+        $codeMoved = @(git -C $infoRoot diff --name-only $info['commit'] $headNow -- . ':(exclude)docs' 2>$null)
+    }
+    if ($codeMoved.Count) {
+        Write-Warning ("the DLL was built at {0}, {1} is now at {2} ({3} files changed outside docs\): rebuild if the run should test HEAD" -f $info['commit'], $infoRoot, $headNow, $codeMoved.Count)
+    }
+    if ($info['dirty'] -eq 'True') { Write-Warning ("the DLL was built from a dirty tree ({0} plus uncommitted changes)" -f $info['commit']) }
     $map = Join-Path $Build 'xc1de_rt.map'
     if (Test-Path -LiteralPath $map) { Copy-Item -LiteralPath $map -Destination (Join-Path $box 'xc1de_rt.map') -Force }
     Copy-Item -LiteralPath $srcIni -Destination (Join-Path $box 'nxrt.ini') -Force
@@ -291,13 +311,23 @@ try {
     ($envs.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) | Set-Content -LiteralPath (Join-Path $run 'env.txt') -Encoding ascii
 
     Write-Host ("agent-run: {0} @ {1} in {2}, {3} s" -f $info['branch'], $info['commit'], $box, $Seconds)
+    # An outside capture (OBS, GameSentenceMiner's OBS) contaminates frame pacing: the summary labels the run (issue 0043's guard).
+    $extCapNames = @('obs64', 'obs32', 'GameSentenceMiner')
+    $extCap = @(Get-Process -Name $extCapNames -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName })
     $p = [System.Diagnostics.Process]::Start($psi)
     $errTask = $p.StandardError.ReadToEndAsync()
     $outTask = $p.StandardOutput.ReadToEndAsync()
     $exited = $p.WaitForExit($Seconds * 1000)
     $stopped = $false
-    if (-not $exited) { $p.Kill(); $p.WaitForExit(); $stopped = $true }
+    $exitedAtLimit = $false
+    if (-not $exited) {
+        # A game that exits by itself at the limit makes Kill() throw (Access is denied, InvalidOperation): that is its own exit,
+        # and the run goes on to the summary (issue 0092).
+        try { $p.Kill(); $stopped = $true } catch { if (-not $p.HasExited) { throw }; $exitedAtLimit = $true }
+        $p.WaitForExit()
+    }
     $code = $p.ExitCode
+    $extCap = @(@($extCap) + @(Get-Process -Name $extCapNames -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName }) | Sort-Object -Unique)
     Set-Content -LiteralPath (Join-Path $run 'stderr.txt') -Value $errTask.Result
     Set-Content -LiteralPath (Join-Path $run 'stdout.txt') -Value $outTask.Result
     (Get-Date).ToString('o') | Set-Content -LiteralPath $lastExit
@@ -316,7 +346,7 @@ if (Test-Path -LiteralPath $log) {
     foreach ($l in Get-Content -LiteralPath $log) {
         if ($l -match '^\[\s*[\d.]+ E ') { $errors += $l }
         elseif ($l -match '^\[\s*[\d.]+ W ') { $warnCount++ }
-        if ($l -match '\] hitch: (\d+) frames in ') { $hitch += $l }
+        if ($l -match '\] hitch: (\d+) frames in ') { $hitch += [string]$l }   # [string]: no PSPath note properties in summary.json
         if (-not $stampLine -and $l -match 'build stamp: ') { $stampLine = $l }
     }
 }
@@ -389,21 +419,25 @@ if ($Strip -gt 0 -and (Test-Path -LiteralPath $stripRaw)) {
 }
 if ($reports.Count) { $verdict = 'FAIL'; $why += "reports: $($reports -join ', ')" }
 if ($frames -eq 0) { $verdict = 'FAIL'; $why += 'no presented frames (no hitch summary in the log)' }
-if (-not $stopped -and -not $Script) { $verdict = 'FAIL'; $why += "the game exited by itself after less than $Seconds s (code $code)" }
+if (-not $stopped -and -not $exitedAtLimit -and -not $Script) { $verdict = 'FAIL'; $why += "the game exited by itself after less than $Seconds s (code $code)" }
 if ($test) {
     if ($test.verdict -ne 'pass') { $verdict = 'FAIL'; $why += "testtools verdict: $($test.verdict) (exit $($test.exit_code))" }
 } elseif ($Script) { $verdict = 'FAIL'; $why += 'no testtools result.json' }
 
 $summary = [ordered]@{
     verdict = $verdict; why = $why; branch = $info['branch']; commit = $info['commit']; dirty = $info['dirty']
-    seconds = $Seconds; stopped_by_script = $stopped; exit_code = $code; frames = $frames
-    last_hitch = ($hitch | Select-Object -Last 2); errors = $errors.Count; warnings = $warnCount
+    head = $headNow; seconds = $Seconds; stopped_by_script = $stopped; exited_at_limit = $exitedAtLimit; exit_code = $code; frames = $frames
+    external_capture = @($extCap)
+    last_hitch = @($hitch | Select-Object -Last 2); errors = $errors.Count; warnings = $warnCount
     top_errors = @($distinctErr | ForEach-Object { "$($_.Count)x $($_.Name)" }); missing_shader_files = $missing
     ini = $iniMode; output = $output; strip = $stripScan; strip_singles = $stripSingles; strip_peaks = $stripPeaks; strip_scan_exit = $stripExit; settings = $settings; ini_keys = $iniKeys; reports = $reports; run_dir = $run; log = $log; sets = $sets
 }
-$summary | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $run 'summary.json') -Encoding utf8
+# UTF-8 without a BOM: PowerShell 5.1's -Encoding utf8 writes one, and Python's json.load(open(p)) then fails (issue 0062)
+[System.IO.File]::WriteAllText((Join-Path $run 'summary.json'), ($summary | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding $false))
 Write-Host ''
 Write-Host "agent-run: $verdict  ($run)"
+if ($extCap.Count) { Write-Warning ("outside capture running during the run (" + ($extCap -join ', ') + "): frame pacing and perf numbers are not clean") }
+if ($exitedAtLimit) { Write-Host "  the game exited by itself at the $Seconds s limit (code $code)" }
 foreach ($w in $why) { Write-Host "  - $w" }
 Write-Host ("  frames {0}, errors {1}, warnings {2}, missing-shader files {3}" -f $frames, $errors.Count, $warnCount, $missing)
 foreach ($h in ($hitch | Select-Object -Last 1)) { Write-Host ("  " + ($h -replace '^\[[^\]]*\]\s*', '')) }
