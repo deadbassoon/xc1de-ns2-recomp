@@ -5422,11 +5422,13 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
     static const int64_t defer_log = nxrt::config_get_int("nvn", "defer_log", 0);
     if (defer_log > 0) {
         static auto& last_drawn = *new std::unordered_map<uint32_t, uint64_t>;   // texture id -> present it was last drawn to
+        static auto& skipped_new = *new std::unordered_map<uint32_t, uint64_t>;  // never-drawn target of a skipped draw -> that present
         static int64_t logged = 0;
         const uint64_t now = counters().presents.load(std::memory_order_relaxed);
         auto ago = [&](const Texture* t) -> std::string {
             if (!t) return "";
             auto it = last_drawn.find(t->id);
+            if (it == last_drawn.end()) skipped_new.emplace(t->id, now);
             return it == last_drawn.end() ? " (never drawn)" : " (drawn " + std::to_string(now - it->second) + " presents ago)";
         };
         if (!g_pipe && graphics_pipeline_deferred() && logged < defer_log) {
@@ -5445,9 +5447,18 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
                     tg.c_str(), dd.c_str());
         }
         if (g_pipe) {
+            // a target first met in a skipped draw that a draw now reaches: it was delayed, not lost (a target never logged here was lost)
+            auto mark = [&](const Texture* t) {
+                last_drawn[t->id] = now;
+                if (auto it = skipped_new.find(t->id); it != skipped_new.end()) {
+                    NXLOG_I(kTag, "defer_log: present %llu: texture %u drawn, %llu presents after its first draw was skipped",
+                            static_cast<unsigned long long>(now), t->id, static_cast<unsigned long long>(now - it->second));
+                    skipped_new.erase(it);
+                }
+            };
             for (uint32_t i = 0; i < S.ncolor; ++i)
-                if (const Texture* t = S.color_tex[i].get()) last_drawn[t->id] = now;
-            if (S.depth_tex) last_drawn[S.depth_tex->id] = now;
+                if (const Texture* t = S.color_tex[i].get()) mark(t);
+            if (S.depth_tex) mark(S.depth_tex.get());
         }
     }
     if (!g_pipe) return false;
