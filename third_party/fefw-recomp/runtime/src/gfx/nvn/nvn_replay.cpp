@@ -5203,6 +5203,21 @@ const ShaderInfo* passthrough_tcs_for(const ShaderInfo* vs, const ShaderInfo* te
 // the background threads still compile ([nvn] gpl_async)? `recent` (default): only when every target was drawn in the last 2 presents,
 // so the next frame's draw stands in for it; a draw into a target the game draws once or rarely (XC1DE: the 512x256 toon ramps at boot,
 // 640x360 RGBA16F bakes) compiles here instead of being lost. `all`: skip whatever the target (the old behaviour). `never`: never skip.
+// Recency counts only presents before the current one (a bake of several draws marks its target with its first draw), and only
+// plain targets (2D, one layer, level 0: a face, layer or level of a bigger texture may be baked once while another is drawn every
+// frame). Only the targets the draw writes count: colour targets with a channel mask, the depth target with depth writes on.
+bool depth_written_now() { return S.depth_tex && S.ds.depth_test && S.ds.depth_write; }
+bool plain_target(uint32_t i) {
+    const Target t = make_target(S.color_tex[i].get(), S.color_view[i], S.color_has_view[i]);
+    return t.tex && t.level == 0 && t.layer == 0 && t.tex->layers == 1 && t.tex->b.target == NVN_TEXTURE_TARGET_2D && t.tex->b.depth <= 1;
+}
+bool plain_depth() {
+    const Texture* t = S.depth_tex.get();
+    return t && t->layers == 1 && t->b.target == NVN_TEXTURE_TARGET_2D && t->b.depth <= 1;
+}
+void mark_drawn(Texture* t, uint64_t now) {
+    if (t->drawn_present != now) { t->drawn_prev = t->drawn_present; t->drawn_present = now; }
+}
 bool pipe_may_defer() {
     static const int mode = [] {
         const std::string v = nxrt::config_get_str("nvn", "pipe_skip", "recent");
@@ -5210,10 +5225,16 @@ bool pipe_may_defer() {
     }();
     if (mode != 0) return mode == 1;
     const uint64_t now = counters().presents.load(std::memory_order_relaxed) + 1;
-    auto recent = [now](const Texture* t) { return !t || (t->drawn_present != 0 && now - t->drawn_present <= 2); };
-    for (uint32_t i = 0; i < S.ncolor; ++i)
-        if (!recent(S.color_tex[i].get())) return false;
-    return recent(S.depth_tex.get());
+    auto recent = [now](const Texture* t) {
+        const uint64_t last = t->drawn_present != now ? t->drawn_present : t->drawn_prev;
+        return last != 0 && now - last <= 2;
+    };
+    for (uint32_t i = 0; i < S.ncolor; ++i) {
+        if (!S.color_tex[i] || !(S.chmask.mask[i] & 0xf)) continue;
+        if (!plain_target(i) || !recent(S.color_tex[i].get())) return false;
+    }
+    if (depth_written_now() && (!plain_depth() || !recent(S.depth_tex.get()))) return false;
+    return true;
 }
 
 const ShaderInfo* tcs_now() { return S.stage[kTessCtl] ? S.stage[kTessCtl] : g_gen_tcs; }
@@ -5490,11 +5511,11 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
         }
     }
     if (!g_pipe) return false;
-    {   // [nvn] pipe_skip: the present each target was last drawn
+    {   // [nvn] pipe_skip: the present each plain target the draw writes was last drawn
         const uint64_t drawn = counters().presents.load(std::memory_order_relaxed) + 1;
         for (uint32_t i = 0; i < S.ncolor; ++i)
-            if (Texture* t = S.color_tex[i].get()) t->drawn_present = drawn;
-        if (S.depth_tex) S.depth_tex->drawn_present = drawn;
+            if (S.color_tex[i] && (S.chmask.mask[i] & 0xf) && plain_target(i)) mark_drawn(S.color_tex[i].get(), drawn);
+        if (depth_written_now() && plain_depth()) mark_drawn(S.depth_tex.get(), drawn);
     }
     // a draw inside a stream-out section that has no stream-out variant and nothing to render to has no effect
     if (g_xfb_active && !g_pipe_xfb && !P.ncolor && !S.depth_tex) return false;

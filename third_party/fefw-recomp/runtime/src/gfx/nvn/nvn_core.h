@@ -167,7 +167,9 @@ struct Texture : Obj {
     // logs "frame N sampled texture T from FILE" once per texture per frame, so a UI element can be traced to its resource.
     char dbg_file[29] = {};
     uint32_t dbg_frame = 0;
-    uint64_t drawn_present = 0;             // 1 + the present a draw last wrote it as a target, 0 = never ([nvn] pipe_skip, issue 0105; render thread)
+    // [nvn] pipe_skip (issue 0105; render thread): 1 + the present a draw last wrote it as a plain target, 0 = never, and the same for
+    // the last earlier present than that one (so a draw sees whether the texture was drawn before the present it is in)
+    uint64_t drawn_present = 0, drawn_prev = 0;
     std::atomic<bool> cpu_dirty{true};      // the CPU may have written the storage since the last upload
     std::atomic<bool> destroyed{false};     // finalized by the game
     // Background preparation of the upload data (nvn_texprep.cpp). prep_gen counts the CPU-write notifications; a prepared result is only used

@@ -1402,7 +1402,17 @@ VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout, b
                 fs.pipe = e.second;
                 fs.key = key;
             }
-            if (!e.second && e.up && e.up->state.load(std::memory_order_acquire) == 0) t_pipe_deferred = true;
+            if (!e.second && e.up && e.up->state.load(std::memory_order_acquire) == 0) {
+                // the whole pipeline is still being built for a key whose parts were pending: a draw that may not be skipped
+                // ([nvn] pipe_skip) links one now, compiling what is missing; the upgrade replaces it as for any linked pipeline
+                if (!may_defer) {
+                    e.second = gpl_link(key, layout, nullptr, nullptr);
+                    if (!e.second) e.second = build_graphics_pipeline(key, layout);
+                    if (e.second) ++g_pipeline_count;
+                    return e.second;
+                }
+                t_pipe_deferred = true;
+            }
             return e.second;
         }
     prewarm_init();
