@@ -86,3 +86,7 @@ golden compare), with both run results; or why it cannot be automated + its entr
     runs (warm cache) show 0. Which targets those draws had is not logged: a probe naming them decides whether to port. New issue.
   - `5da8a2a`: `[gfx] render_scale_min_width` default 0 -> 330 (xc3's 320x180 AO masks scaled 1.5x drew lines on rock). Ours is
     still 0; XC1's scale is 2x (integer). To settle with a screenshot diff of 0 vs 330 in Colony 9.
+- 2026-12-18 00:55 (main session): **pipe_skip ported** as issue 0105 (merged b3291e3): cold-cache runs showed 7 skipped draws lost for
+  good, among them a toon-ramp bake at boot; `[nvn] pipe_skip = recent` (default) compiles those at the draw. **5da8a2a not ported**:
+  XC1's scene scale is 3.000 (`nvn.tex: render scale 3.000`), an integer, and the user has reported no lines on rock; xc3's lines came
+  from 1.5x scaling of its 320x180 AO masks. Nothing of 0099 left but the user's install.
