@@ -255,7 +255,7 @@ held until upstream answers on C2), D1 debug mode, D4 keys.tsv generator, F1 dev
 Branch `pr/snapshot-uniform-slack` 84857bb (base origin/main d566fdf; worktree `.claude/worktrees/pr-snap-uniforms`). Port of
 dev 16d31b8 (issue 0073 part A) without the probes (`trace_vb_clobber`, `snap_paths`) and without the leftover
 `VK_BUFFER_USAGE_TRANSFER_DST_BIT` of the removed snap_paths bit 16 experiment. 6 files, +66 / -15 plus the new header and test.
-**Not posted.** No before/after on upstream's own code: main did not reproduce in 5 sandbox runs on 2026-12-17 (issue 0073 log);
+**Posted 2026-12-17: PR #22, comment on #13 (issuecomment-7828234861); branch pushed to `mine`.** No before/after on upstream's own code: main did not reproduce in 5 sandbox runs on 2026-12-17 (issue 0073 log);
 the PR text says so. The reporter's log shows `mirror_capture: off`, 60 fps, 4K HDR10, DLSS.
 
 ### PR description (draft)
@@ -292,7 +292,7 @@ start on main (static initialisation order of the freeze-report registry in `wat
 
 **Measured** (Ryzen 9 7900X3D, GeForce RTX 4090, driver 610.88, Windows 11; Event Theater, a scripted run through Dunban's close-up
 with `mirror_capture = 0`, a screenshot every 10 frames):
-- On my fork (same code path): before, 12 of 15 close-up shots broken; after, no spikes in two runs. Frame rate unchanged (a
+- On my fork (same code path): before, 12 of 15 close-up shots broken; after, no large spikes in two runs (small shards stayed in some shots until the separate barrier fix). Frame rate unchanged (a
   scripted camera turn in Colony 9: 99.3 / 99.3 fps mean, 1% low 75.5 / 75.2). Played: clean in the Event Theater.
 - This branch (main + this commit): builds; a 300 s scripted run passes with no errors, the close-up is clean, the log shows
   `ubo_blocks 0`, same frame rate as main.
@@ -308,14 +308,13 @@ Related, only if `[nvn] barrier_keeps_pass` is turned on (default off here): it 
 write-after-read on the bone palette, a second form of these spikes with the capture on. My fork pays the dropped barrier before
 the next writing draw; I can offer that separately.
 
-This change was written with an AI coding assistant (Claude) and reviewed and tested by me on the hardware above. The commit
-carries a `Co-Authored-By` trailer for it.
+This change was written with an AI coding assistant (Claude), which also ran the scripted tests above on my machine; I checked
+the Event Theater in play on my fork. The commit carries a `Co-Authored-By` trailer for it.
 
 ### Comment on #13 (draft)
 
-I tracked this down on my fork. Your log shows `nvn.pool: mirror_capture: off`, the mode used when the pool copies' budget is under
-1536 MiB. In that mode the runtime binds uniform blocks from a copy of the CPU's bytes taken when the frame is recorded, but the
-hair's vertex shader reads 64 bytes past its block into data the game writes slightly later, so the copy is stale there and the hair
-vertices fly off. PR #<n> reads uniform blocks from the pool when the GPU runs the draw instead. Until it is merged,
-`mirror_cpu_snapshot = 0` under `[nvn]` in `nxrt.ini` should avoid it (it was clean that way in my tests; I have not measured its
-frame-rate cost).
+I think I have found the cause, working on my fork, though I could not reproduce it on current main on my machine (RTX 4090), so a test on your setup would help.
+
+Your log shows `nvn.pool: mirror_capture: off`, the mode used when the pool copies' budget is under 1536 MiB. In that mode the runtime binds uniform blocks from a copy of the CPU's bytes taken when the frame is recorded. The hair's vertex shader reads 64 bytes past its block, into data the game writes a little later, so the copy can be stale there and the hair vertices fly off. On my fork the large spikes in the Event Theater went away once uniform blocks were read from the pool when the GPU runs the draw; #22 does the same on main.
+
+If you want to try something in the meantime: `mirror_cpu_snapshot = 0` under `[nvn]` in `nxrt.ini` was clean in one test on my fork. I have not measured its frame-rate cost, and that test predates another fix on my fork, so it may not be enough on its own.

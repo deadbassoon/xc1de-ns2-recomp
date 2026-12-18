@@ -839,3 +839,5 @@ bars or blue strands from the hair for single frames. Also look once at the earl
   `barrier_keeps_pass`, our default on) is in today's build. So the 2026-12-16 'before' of part A may have needed form B too.
   Upstream main: 181535 clean (4 of 4), 182045 with `nvn.barrier_keeps_pass=1` clean (the key's effect not confirmed in the log).
   F1 draft updated to say main did not reproduce here; the PR rests on the mechanism, the unit test and the report.
+- 2026-12-17 ~18:40 (main session, user's go): `pr/snapshot-uniform-slack` pushed to `mine`; upstream PR #22 opened ("Aims to fix #13",
+  states main did not reproduce here); softened comment posted on #13 asking the reporter to test.
