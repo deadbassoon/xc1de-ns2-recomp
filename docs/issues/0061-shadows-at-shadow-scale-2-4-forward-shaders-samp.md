@@ -2,7 +2,7 @@
 id: 0061
 title: Shadows at shadow_scale 2/4: forward shaders sampling the cascades with a compare sampler use console map sizes
 type: bug
-status: in-progress
+status: fix-ready
 severity: S4
 area: gfx
 found_in: dev@477f590
@@ -39,7 +39,7 @@ may show the same half-texel terracing.
 ## Evidence
 
 ## Root cause
-Console map sizes baked into the shaders' constants (as 0046 part 1).
+Console map sizes baked into the constants of forward shader ef5a50554a300cb9 (4-tap sun-shadow code identical in layout to the resolve 477de85c: matrices fp_c3[4..15], taps [16..27]); it was missing from kShadowResolveRules. The 01:10 trace's 90c5f246 needs nothing (hardware PCF, normalised coordinates).
 
 ## Fix
 **Brief (2026-12-18, after 0087):** one shader is left, `ef5a50554a300cb9`, a forward fragment shader (perspective `gl_FragCoord.w`,
@@ -58,15 +58,18 @@ Console map sizes baked into the shaders' constants (as 0046 part 1).
 The other 16 compare shaders (1-3 taps; 525769925600bbd5, 7db58a4d0cd5863d, 18c1fa553659bb56, 97609f8637aef66a, ...): out of scope
 unless step 3's trace shows one drawn with texel constants; note what you find.
 Out of bounds: the RT's TexScaleRule mechanism (gfx_tuning) and the 0046 rows for the other four shaders.
+## Fix (done)
+Added `XC1_SHADOW_CASCADES(0xef5a50554a300cb9ull)` to `kShadowResolveRules` (xc1de/src/features/gfx_ns2.cpp) and updated the comment. SPIR-V confirms identical rows (matrix rows 4-7/8-11/12-15 with the translation in rows 7/11/15, taps 16-19/20-23/24-27 per tcb_A/C/E). Whether the +0.5 console texel translation is really in its matrices is not measurable without a draw; the HalfTexel rule is by construction (same game code as the resolve).
+
 ## Regression check
-Per shader: the terracing metric of 0046 before/after at scale 4, unchanged at scale 1.
+No fixture draws ef5a5055 (none searched beyond the two traces already known); a draw-time regression check was not possible. Check: build ok, check.ps1 passes except an unrelated 0068 issue-file problem on dev (empty Root cause), smoke at gfx.shadow_scale=4 PASS (F:\Games\XB\work\sandbox\shadow-forward\runs\20261218-152521, 0 errors, 116 fps). Scale 1 is unchanged by construction (rules are identity at scale 1).
+Original text: Per shader: the terracing metric of 0046 before/after at scale 4, unchanged at scale 1.
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 
 ## Verify steps
-<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Play with shadow_scale 4; if any shadow (forward-lit terrain/objects) shows stepped grey bands in its penumbra, report where; otherwise nothing visibly changes (the shader's draw site is unknown).
 
 ## History
 - 2026-12-15 03:01: new
@@ -86,3 +89,4 @@ Per shader: the terracing metric of 0046 before/after at scale 4, unchanged at s
 - 2026-12-18 01:03: status triaged -> wontfix
 - 2026-12-18 15:00 (main session): wontfix reconsidered: 0087's investigation (feature/shadow-alias, merged today) found **ef5a50554a300cb9**, a forward shader with the resolve 477de85c's 4-tap sun-shadow code (cascade matrices `fp_c3[4..15]`, taps `[16..27]` for tcb_A / C / E, read in SPIR-V), not in `kShadowResolveRules`: it terraces at shadow_scale 2/4 wherever it is drawn. Neither trace (shadow-tree spot, Armu spot) drew it, which is why the 01:10 note found only 90c5f246. Status wontfix -> triaged: add a rule for ef5a5055 (same rows as 477de85c); the other 16 compare shaders: read each layout first. Where ef5a5055 is drawn is not known yet.
 - 2026-12-18 15:19: status triaged -> in-progress; branch  -> feature/shadow-forward
+- 2026-12-18 15:27: status in-progress -> fix-ready

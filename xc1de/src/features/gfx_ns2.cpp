@@ -2013,7 +2013,10 @@ inline void arm_map_distances(uint64_t main_base) {
 //   3bfd76e981a8a250  A, C, E by sampler2DShadow (hardware PCF: no sizes), 10 by textureGather
 //   477de85c14a28f96  A, C, E by sampler2DShadow
 //   d1e33c5fce50011a  A, C, E by sampler2DShadow (its fp_t_tcb_10 is a plain texture with another layout: not a shadow map tap)
-// The forward shaders that sample the cascades with a compare sampler are not listed (their constants are not read yet).
+//   ef5a50554a300cb9  a forward fragment shader (issue 0061): A, C, E by sampler2DShadow, same rows as 477de85c (read in SPIR-V; its
+//                     other samplers are plain textures)
+// The other forward shaders that sample the cascades with a compare sampler (1-3 taps, e.g. 90c5f2462fd81f4f: normalised coordinates
+// from the matrices, no texel constants) are not listed.
 #define XC1_SHADOW_MAP(hash, name, mat_row, tap_row) \
     {hash, name, 0, nxrt::gfx::TexScaleRule::HalfTexel, (mat_row) * 4, 1}, {hash, name, 0, nxrt::gfx::TexScaleRule::Div, (tap_row) * 4, 4}
 #define XC1_SHADOW_CASCADES(hash) \
@@ -2030,6 +2033,7 @@ constexpr nxrt::gfx::TexScaleRule kShadowResolveRules[] = {
     {0x3bfd76e981a8a250ull, "fp_t_tcb_10", 0, nxrt::gfx::TexScaleRule::Mul, 34 * 4, 1},      // [34].xy
     XC1_SHADOW_CASCADES(0x477de85c14a28f96ull),
     XC1_SHADOW_CASCADES(0xd1e33c5fce50011aull),
+    XC1_SHADOW_CASCADES(0xef5a50554a300cb9ull),
 };
 #undef XC1_SHADOW_CASCADES
 #undef XC1_SHADOW_MAP
