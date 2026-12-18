@@ -2,7 +2,7 @@
 id: 0097
 title: Mirror chunks and VMA blocks allocated inside the frame: pre-made chunks, dedicated allocations (xc3 f6c26fd)
 type: feature
-status: triaged
+status: wontfix
 severity: S3
 area: fps
 found_in: dev@76f238b
@@ -65,3 +65,12 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-17: filed from the upstream scan, triaged (confirm before implementing)
+- 2026-12-17 (main session): **confirm step 1 from logs, no build**: the hitch lines' "during it" counters in the 34 play logs since
+  2026-12-13 (570 frames over 50 ms; 371 with nothing tracked). `pool_mirror_chunks_mb` grew on 36 of them (median 83 ms, max 133 ms),
+  and **every one of the 36 also had `pools_imported`, `texture_uploads` or `pipelines_created`**: loading moments (area loads, new
+  models), never chunk growth alone. XC3's pattern (a cutscene frame of 121-216 ms whose only cost was `mirror_chunk ->
+  vkAllocateMemory`) does not show in XC1DE. Top hitch causes here: texture uploads (142), pipeline creation (91), pool imports (74).
+  A reserve could shave part of a few loading hitches at most; not worth the port on this evidence. **wontfix** (reopen if a hitch
+  line shows `pool_mirror_chunks_mb` alone, or the 4K A/B of a cutscene says otherwise). The 64 MiB `vma_block_mb` question goes with
+  it: no hitch shows VMA block creation.
+- 2026-12-17 21:16: status triaged -> wontfix
