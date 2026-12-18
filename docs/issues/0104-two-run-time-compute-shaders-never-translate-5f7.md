@@ -2,7 +2,7 @@
 id: 0104
 title: Two run-time compute shaders never translate (5f722ce1044057c7, be38679c314933f6): program not linked every session
 type: bug
-status: fix-ready
+status: verifying
 severity: S3
 area: gfx
 found_in: dev@c8c6679
@@ -128,3 +128,4 @@ which `agent-run.ps1 -Set` cannot carry).
     2026-12-09, F:\Games\XB\work\missing). Not a translator gap; it would resolve itself if the game asks for the intact hash.
 - 2026-12-18 morning: harness built (.NET 10 SDK installed); both translate; nothing dispatches them in 8 traced frames;
   fill dedupe, no .bak, review fixes; fix-ready.
+- 2026-12-18 09:49: status fix-ready -> verifying
