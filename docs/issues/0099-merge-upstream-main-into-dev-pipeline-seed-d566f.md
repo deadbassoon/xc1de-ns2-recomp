@@ -75,3 +75,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
   Step 2: live_translate: no. Our only missing shaders are two run-time compute blocks the translator rejects (filed as 0104),
   not blocks absent from the cache, so translating during play would not help. `pipe_skip` and 5da8a2a (small effect textures stay
   1x) not evaluated tonight: they need xc3's commits read first; left open here.
+- 2026-12-17 (main session): merged into dev (27ffc52) after review: the one finding (a failed pipeline seed write stopped setup; upstream code) fixed with a test (offer upstream). Smoke PASS (run upstream-merge 20261217-213403). Open here: `pipe_skip` and 5da8a2a.
