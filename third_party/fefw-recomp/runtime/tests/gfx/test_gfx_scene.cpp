@@ -34,7 +34,9 @@ NXTEST(environment_switches_force_headless_and_capture) {
     SceneRunDesc d = base_desc();
     d.headless = false;          // the caller asked for a window ...
     d.frames = 30;
+    std::remove("env_shot.png");
     const SceneRunResult r = run_scene(d);
+    wait_screenshot_writes();   // the PNG is written on a worker (issue 0103)
     _putenv_s("NXRT_GFX_HEADLESS", "");
     _putenv_s("NXRT_GFX_SCREENSHOT", "");
     _putenv_s("NXRT_GFX_SCREENSHOT_FRAME", "");
@@ -132,7 +134,9 @@ NXTEST(same_scene_on_the_integrated_gpu) {
     d.screenshot_frame = 60;
     d.screenshot_path = tmp;
     d.frames = 100;
+    std::remove(tmp.c_str());
     r = run_scene(d);
+    wait_screenshot_writes();   // the PNG is written on a worker (issue 0103)
     if (!r.ok && r.error.find("no usable") != std::string::npos) {
         nxtest::skip("no integrated GPU");
         return;
