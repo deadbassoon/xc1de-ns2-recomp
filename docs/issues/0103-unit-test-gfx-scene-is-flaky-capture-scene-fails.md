@@ -2,7 +2,7 @@
 id: 0103
 title: Unit test gfx_scene is flaky: capture_scene fails in random subtests
 type: bug
-status: fix-ready
+status: verifying
 severity: S4
 area: tooling
 found_in: dev@16d31b8
@@ -75,3 +75,4 @@ None (tests only).
 - 2026-12-17: Issue review: agent-run / tt hardening bundle. The 2026-12-16 handoff also saw gfx_pacing flake (OBS sharing the GPU); fold into this one.
 - 2026-12-17 21:30: fix on feature/agent-run-hardening (main session): screenshot waits in the scene tests; play_pad_live tolerates an outside Xbox 360 pad.
 - 2026-12-17 20:52: status new -> fix-ready; branch  -> feature/agent-run-hardening
+- 2026-12-17 20:57: status fix-ready -> verifying
