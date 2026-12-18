@@ -90,3 +90,4 @@ Agent-tool only: nothing for the user in game. `agent-run.ps1 -Strip 2` on any s
 - 2026-12-16 21:58: status new -> in-progress; branch  -> feature/frame-strip
 - 2026-12-16 22:26: status in-progress -> fix-ready
 - 2026-12-17 15:07: status fix-ready -> verifying
+- 2026-12-17 (main session): its sandbox runs were deleted for disk space (F: was filling up); the numbers quoted here are what remains.

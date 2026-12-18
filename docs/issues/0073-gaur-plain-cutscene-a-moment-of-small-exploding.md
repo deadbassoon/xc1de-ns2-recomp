@@ -841,3 +841,4 @@ bars or blue strands from the hair for single frames. Also look once at the earl
   F1 draft updated to say main did not reproduce here; the PR rests on the mechanism, the unit test and the report.
 - 2026-12-17 ~18:40 (main session, user's go): `pr/snapshot-uniform-slack` pushed to `mine`; upstream PR #22 opened ("Aims to fix #13",
   states main did not reproduce here); softened comment posted on #13 asking the reporter to test.
+- 2026-12-17 (main session): its sandbox runs were deleted for disk space (F: was filling up); the numbers quoted here are what remains.
