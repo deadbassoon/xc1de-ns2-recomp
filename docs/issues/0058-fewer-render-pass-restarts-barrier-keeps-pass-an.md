@@ -2,7 +2,7 @@
 id: 0058
 title: Fewer render-pass restarts: barrier_keeps_pass and the one-draw occlusion/feedback enders (0047 item 4)
 type: feature
-status: verifying
+status: resolved
 severity: S3
 area: fps
 found_in: dev@477f590
@@ -87,3 +87,5 @@ None beyond the extended `nvn.rstats` barrier/occlusion fields (under the existi
 - 2026-12-15 09:07: status in-progress -> fix-ready
 - 2026-12-15: GPU A/B done (gpu 5.66 -> 5.18 ms), review bug fixed (4b28f8e), guards rerun. fix-ready.
 - 2026-12-17 15:07: status fix-ready -> verifying
+- 2026-12-18 14:13: status verifying -> resolved
+- 2026-12-18 (main session): user played the installed builds (dev @ eb9897d and the night before, both contain merge b66f53a, ini leaves both keys at their default on): nothing wrong seen. Resolved.
