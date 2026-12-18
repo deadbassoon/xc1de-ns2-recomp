@@ -2,7 +2,7 @@
 id: 0098
 title: mirror_valid_s churn: first-use re-copies per 10 s at the default 60 s (Cybermoon14 a30afe6)
 type: chore
-status: triaged
+status: wontfix
 severity: S4
 area: fps
 found_in: dev@76f238b
@@ -73,3 +73,15 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-17: filed from the upstream scan, triaged (confirm before implementing)
 - 2026-12-17: log check: material churn in the 2026-12-09 long sessions (evidence 1)
 - 2026-12-17: Issue review: upstream-scan confirm leg; same subsystem as 0073.
+- 2026-12-17 (main session): **confirm step done from logs, no build** (all 1036 min of F:\Games\XB\work\logs\play-*.log with
+  `first-use pages copied again` lines, capture on in all):
+  - up to 2026-12-12 (10 long sessions, 15-245 min): 3.6-6.1 MiB per 10 s, nearly every 10 s window >= 4 MiB (6.2 GiB over the
+    245 min session). Hitch lines mostly fell in such windows, but so did almost every window, so that says nothing.
+  - from 2026-12-13 12:02 on (16-60 min sessions, 2026-12-13 .. 12-17): 0.01-0.05 MiB per 10 s (1.4-4.4 MiB per session), no 10 s
+    window over 4 MiB except one, no hitch line in one.
+  - The drop matches 6bd8727 (2026-12-13 11:16, issue 0035: `[xc1de] dynamic_res` holds the game's dynamic-resolution controller at
+    its top rung). Probably the cause: the controller resizing render targets brought first-use copies of the pages behind them.
+    Not proven by an A/B; `dynamic_res = console` would bring it back if so.
+  - Raising `mirror_valid_s` 60 -> 120 has nothing left to save at today's defaults (~2 MiB per hour). **wontfix**; reopen if
+    `dynamic_res = console` becomes a default or the re-copy lines climb again.
+- 2026-12-17 21:15: status triaged -> wontfix
