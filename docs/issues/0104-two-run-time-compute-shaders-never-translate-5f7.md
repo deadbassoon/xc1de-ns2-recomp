@@ -70,3 +70,17 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-17 21:32: new
 - 2026-12-17 21:33: found_in dev@c8c6679 -> dev@c8c6679
+- 2026-12-17 night (main session, reading only while the user plays): **cause found for the two compute blocks.**
+  - The fill's harness summary (F:\Games\XB\shader_cache\shader-cache-work\build_cache\out\summary.txt): status `unsupported`,
+    `.UNKNOWN_59f: not handled` (both compute blocks) and `.UNKNOWN_600` (a third block, fragment 38b2e5ca094c662f, 1 stage).
+  - Both compute blocks are 48 instructions: S2R, TXQ, TLD, some math, then one `0x59f` and EXIT. 0x59f is SURED, the handle form
+    of a surface reduction: SUATOM (our 0x593) + 0xc, as NAK's bound SUATOM 0x394 / SURED 0x3a0. Fields with SUATOM's layout:
+    Ra = R0 (coordinates), Rb = R2 (value), handle 0xa / 0xc, dim 2D, op (87..90) 0 = ADD, size (73..76) 0 = U32: an atomic add
+    into a 2D image after a texture load, the shape of a histogram (luminance / exposure is a guess until the reader is found).
+    Bits 81..83 (SUATOM's predicate result, 7 = none, refused otherwise) read 0 in SURED; unused for a reduction.
+  - Fix on feature/sured: decoder `Op12(0x59f, Sured)` (SassDecoder.Tex.cs), emitter `case "SURED"` through EmitSuatomAmpere with
+    no result (AmpereEmit.cs). Not built yet (the user is playing): next, build the harness, translate both blocks into a scratch
+    cache, spirv-val, then the shader-cache append and a sandbox run to see the dispatch run and what reads the image.
+  - The fragment block's `0x600` (@0x800) is a FADD R1, R27, c[6][0xb0] whose low byte reads 0x00 instead of 0x21 (same fields and
+    high word as the FADD at @0x7a0): one zeroed byte, most likely a torn dump of code the game was still writing (dumped once,
+    2026-12-09, F:\Games\XB\work\missing). Not a translator gap; it would resolve itself if the game asks for the intact hash.
