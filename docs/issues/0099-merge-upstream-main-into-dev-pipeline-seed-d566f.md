@@ -76,3 +76,17 @@ golden compare), with both run results; or why it cannot be automated + its entr
   not blocks absent from the cache, so translating during play would not help. `pipe_skip` and 5da8a2a (small effect textures stay
   1x) not evaluated tonight: they need xc3's commits read first; left open here.
 - 2026-12-17 (main session): merged into dev (27ffc52) after review: the one finding (a failed pipeline seed write stopped setup; upstream code) fixed with a test (offer upstream). Smoke PASS (run upstream-merge 20261217-213403). Open here: `pipe_skip` and 5da8a2a.
+- 2026-12-18 night (main session): the two xc3 extras read (gh api on MorpheusCode117/xc3-ns2-recomp).
+  - `3363b3e` pipe_skip: xc3's gpl_async skipped a draw whose shader parts were still compiling whatever its target, so a one-shot
+    bake / render-to-texture could be lost; pipe_skip = recent (default) allows the skip only when every target of the pass was drawn
+    in the last 2 frames or is a main target, else the draw compiles at once (~260 lines, nvn_gpl/nvn_pipeline/nvn_replay).
+    **Ours has the old behaviour** (nvn_pipeline.cpp ~1418: `if (pending && !later) return VK_NULL_HANDLE`). The user's play logs
+    (`libraries ahead: ... draws deferred N for M parts`, F:\Games\XB\work\logs): 0 in 10 of the last 12 sessions, **24 for 22 parts**
+    (play-1797578681) and **48 for 23** (play-1797573820), 1-2 draws at a time from 150 s to 66 min (new areas' pipelines). Sandbox
+    runs (warm cache) show 0. Which targets those draws had is not logged: a probe naming them decides whether to port. New issue.
+  - `5da8a2a`: `[gfx] render_scale_min_width` default 0 -> 330 (xc3's 320x180 AO masks scaled 1.5x drew lines on rock). Ours is
+    still 0; XC1's scale is 2x (integer). To settle with a screenshot diff of 0 vs 330 in Colony 9.
+- 2026-12-18 00:55 (main session): **pipe_skip ported** as issue 0105 (merged b3291e3): cold-cache runs showed 7 skipped draws lost for
+  good, among them a toon-ramp bake at boot; `[nvn] pipe_skip = recent` (default) compiles those at the draw. **5da8a2a not ported**:
+  XC1's scene scale is 3.000 (`nvn.tex: render scale 3.000`), an integer, and the user has reported no lines on rock; xc3's lines came
+  from 1.5x scaling of its 320x180 AO masks. Nothing of 0099 left but the user's install.

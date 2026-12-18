@@ -160,6 +160,7 @@ public:
         if (on != dlaa_) {   // a fresh choice at the next frame
             unheld_ = {};
             last_out_ = {};
+            native_out_ = {};
         }
         dlaa_ = on;
     }
@@ -168,12 +169,47 @@ public:
         Sl& s = sl_state();
         if (failed_) return false;
         // DLSS-G consumes viewport 0 at present; keep SR tags/constants separate.
-        const sl::ViewportHandle vp(framegen_dlss() ? 1u : 0u);
+        const uint32_t base_vp = framegen_dlss() ? 1u : 0u;
         sl::FrameToken* frame = static_cast<sl::FrameToken*>(sl_frame_token());
         if (!frame) return fail("slGetNewFrameToken");
+        // Issue 0068: an input at the output size (render quality native) is drawn by DLAA on a viewport of its own (base + 2), and every
+        // smaller input by the searched upscale mode on the base viewport. Before, a menu rendered at 1920x1080 (Load Game) picked
+        // Performance, whose range reaches 1:1, so the native input stayed in Performance for the rest of the session. Two viewports keep
+        // both DLSS instances: going between them never re-creates one (~30 ms), so a dynamic-resolution dip costs nothing more than before;
+        // the second instance's memory is taken only once an upscale happens. The viewport a frame changes to starts from a reset history.
+        // Hysteresis (review): an input back at native stays on the upscale viewport, history kept, while that mode's range holds it, and
+        // moves to DLAA once it has stayed native for kNativeSettle frames: a dynamic-resolution dip (the 960x540 rung reaches DLSS as
+        // 1920x1080 even with the ladder locked) then costs one reset going down and one when the picture has settled, not one per crossing.
+        constexpr uint32_t kNativeSettle = 120;
+        const bool native_raw = !dlaa_ && f.render.width == f.out.width && f.render.height == f.out.height;
+        native_frames_ = native_raw ? native_frames_ + 1 : 0;
+        const bool upscale_holds = last_mode_ != sl::DLSSMode::eCount && f.out.width == last_out_.width && f.out.height == last_out_.height &&
+                                   in_range(range_, f.render);
+        const bool native_in = native_raw && (last_vp_ == base_vp + 2 || !upscale_holds || native_frames_ >= kNativeSettle);
+        const uint32_t vp_id = native_in ? base_vp + 2 : base_vp;
+        const sl::ViewportHandle vp(vp_id);
+        const bool vp_changed = last_vp_ != UINT32_MAX && vp_id != last_vp_;
+        if (vp_changed && vp_switch_logs_ < 40) {
+            ++vp_switch_logs_;
+            NXLOG_I(kTag, "%s: viewport %u (%s), input %ux%u -> %ux%u, history reset", name(), vp_id, native_in ? "native input, DLAA" : "upscale",
+                    f.render.width, f.render.height, f.out.width, f.out.height);
+        }
+        last_vp_ = vp_id;
+        if (native_in) {
+            const uint32_t epoch = g_dlss_preset_epoch.load(std::memory_order_acquire);
+            if (f.out.width != native_out_.width || f.out.height != native_out_.height || epoch != native_epoch_) {
+                const WatchdogLongOp long_op(true);
+                if (s.set_options(vp, options(sl::DLSSMode::eDLAA, f.out, false)) != sl::Result::eOk) return fail("slDLSSSetOptions");
+                NXLOG_I(kTag, "%s: mode DLAA, %ux%u -> %ux%u (native input, viewport %u), model preset %s", name(), f.render.width, f.render.height,
+                        f.out.width, f.out.height, vp_id, dlss_preset_in_mode(sl::DLSSMode::eDLAA, false).c_str());
+                native_out_ = f.out;
+                native_epoch_ = epoch;
+            }
+        }
         // The mode: kept while the input size stays in its dynamic range (the game may change its render size per frame), else the one
         // whose scale is nearest the actual ratio and whose range holds the input (DLAA at the same size). An input no known range holds
         // keeps the mode the last search gave it while it repeats exactly (unheld_); any other size searches. DLAA asked for: fixed, no search.
+        if (!native_in) {
         const bool same_out = f.out.width == last_out_.width && f.out.height == last_out_.height;
         const bool held = dlss_mode::keep(same_out, range_, f.render.width, f.render.height, dlaa_);
         const bool memo = !held && same_out && unheld_.hit(f.out.width, f.out.height, f.render.width, f.render.height);
@@ -223,6 +259,7 @@ public:
             last_out_ = f.out;
             range_ = rg;   // the mode's real range: lm_ok and the keep test never see a range stretched over the input
         }
+        }   // !native_in
         sl::Constants c;
         c.cameraViewToClip = mat(f.view_to_clip);
         c.clipToCameraView = mat(f.clip_to_view);
@@ -243,7 +280,7 @@ public:
         c.depthInverted = sl::Boolean::eTrue;
         c.cameraMotionIncluded = sl::Boolean::eTrue;
         c.motionVectors3D = sl::Boolean::eFalse;
-        c.reset = f.reset ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+        c.reset = (f.reset || vp_changed) ? sl::Boolean::eTrue : sl::Boolean::eFalse;   // a viewport's history is stale when it comes back
         c.motionVectorsJittered = sl::Boolean::eFalse;
         if (s.constants(c, *frame, vp) != sl::Result::eOk) return fail("slSetConstants");
         sl::Resource col = resource(f.color), dep = resource(f.depth), mv = resource(f.motion), out = resource(f.output);
@@ -311,6 +348,11 @@ private:
     sl::DLSSMode last_mode_ = sl::DLSSMode::eCount;
     uint32_t preset_epoch_ = 0;
     VkExtent2D last_out_ = {};
+    VkExtent2D native_out_ = {};       // issue 0068: the output size the native-input DLAA viewport is set up for (0: not yet)
+    uint32_t native_epoch_ = 0;        // ... and the [dlss] preset epoch it was set with
+    uint32_t last_vp_ = UINT32_MAX;    // the viewport the last frame used
+    uint32_t native_frames_ = 0;       // frames in a row with a native input
+    uint32_t vp_switch_logs_ = 0;
     Range range_;
     dlss_mode::Unheld unheld_;
     dlss_mode::WarnOnce warn_;

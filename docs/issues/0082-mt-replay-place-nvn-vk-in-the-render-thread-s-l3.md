@@ -114,3 +114,9 @@ None new: `[sched] vk_place` is a user-facing setting (documented in key-docs); 
   `kernel_render_place` 8/8 (cases added). Run `20261216-074740` (`nvn.replay_backend=Thread`, place_log): PASS, 0 errors; nvn-vk
   affinity ffc beside the render core (affinity 3), back end busy 1.29 ms/frame (the agent's B runs 1.23).
 - 2026-12-17 15:07: status fix-ready -> verifying
+- 2026-12-18 00:15 (main session): **thread mode through the cutscene, on dev @ 3fb1287 with the 0089 explosion fixes**
+  (`-Save cutscene-glitch -Script cutscene_glitch_0073.tt -Seconds 190 -DebugMode -UserIni`; the user's ini, which since tonight has
+  `native_blend`, `ww_hot_cold`, `vamm_run_reserve` on). A = inline (run dev 20261218-001533), B = `replay_backend=thread, rec_hash=600`
+  (20261218-001804): both PASS, 0 errors; B's loopback compare **15753 submissions, 0 mismatches, 0 unsynced**; B's 73 shots (contact
+  sheet) show the cutscene whole, no vertex explosions. Perf not comparable: B overlapped a cold DLL build and OBS/GSM were attached
+  (B 1% low 34.1 vs A 71.7). The perf call for the default stays with the 4K A/B.
