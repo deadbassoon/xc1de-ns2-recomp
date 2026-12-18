@@ -2,7 +2,7 @@
 id: 0100
 title: Pre-rendered films on NVIDIA: Vulkan Video decode can give garbled frames (xc2 #206); cuda as fallback
 type: bug
-status: triaged
+status: wontfix
 severity: S3
 area: media
 found_in: dev@76f238b
@@ -65,3 +65,13 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-17: filed from the upstream scan, triaged (confirm before implementing)
 - 2026-12-17: Issue review: the film oracle (0008) is the natural check for this (decode the same file with ffmpeg, compare with what the NVIDIA Vulkan Video path presents).
+- 2026-12-17 (main session): **confirm step done: no corruption on the RTX 4090; wontfix.** The user's play logs decode the films
+  as AV1 on Vulkan Video (`auto` ladder). Two runs of the Event Theater film (fixture film-0027, `tests\tt\film_0027.tt -Seconds 440
+  -DebugMode -Set xc1de.fps=120,nvn.film_slot_trace=1,media.hwdec_backend=<auto|cuda>`, dev c8c6679 DLL; runs
+  F:\Games\XB\work\sandbox\film-0100\runs\20261217-213022 Vulkan Video, 20261217-213635 CUDA/NVDEC): the Y-plane hash of every decoded
+  picture (`nvn.film read #k`) is equal in order for all 883 frames both runs hashed (818 distinct; the CUDA run hashed 2 more at the
+  end). AV1 decode is bit-exact, so any garbling in the Vulkan path would have shown as a differing hash. First picture 201 ms
+  (Vulkan) vs 187 ms (CUDA) after the first packet; no hitch line during the film in either run. Keep `vulkan` first on NVIDIA; the
+  xc2 #206 report may be another driver or GPU: reopen with a log if a film garbles here. This hash comparison is a cheap oracle for
+  issue 0008 (film oracle) on any later decoder change.
+- 2026-12-17 21:44: status triaged -> wontfix
