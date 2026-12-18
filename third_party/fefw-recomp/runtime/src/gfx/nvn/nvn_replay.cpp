@@ -5199,6 +5199,44 @@ const ShaderInfo* passthrough_tcs_for(const ShaderInfo* vs, const ShaderInfo* te
     cache.emplace(key, std::move(si));
     return out;
 }
+// [nvn] pipe_skip (issue 0105, after xc3-ns2-recomp 3363b3e): may this draw be skipped while its pipeline is linked from parts that
+// the background threads still compile ([nvn] gpl_async)? `recent` (default): only when every target was drawn in the last 2 presents,
+// so the next frame's draw stands in for it; a draw into a target the game draws once or rarely (XC1DE: the 512x256 toon ramps at boot,
+// 640x360 RGBA16F bakes) compiles here instead of being lost. `all`: skip whatever the target (the old behaviour). `never`: never skip.
+// Recency counts only presents before the current one (a bake of several draws marks its target with its first draw), and only
+// plain targets (2D, one layer, level 0: a face, layer or level of a bigger texture may be baked once while another is drawn every
+// frame). Only the targets the draw writes count: colour targets with a channel mask, the depth target with depth writes on.
+bool depth_written_now() { return S.depth_tex && S.ds.depth_test && S.ds.depth_write; }
+bool plain_target(uint32_t i) {
+    const Target t = make_target(S.color_tex[i].get(), S.color_view[i], S.color_has_view[i]);
+    return t.tex && t.level == 0 && t.layer == 0 && t.tex->layers == 1 && t.tex->b.target == NVN_TEXTURE_TARGET_2D && t.tex->b.depth <= 1;
+}
+bool plain_depth() {
+    const Texture* t = S.depth_tex.get();
+    return t && t->layers == 1 && t->b.target == NVN_TEXTURE_TARGET_2D && t->b.depth <= 1;
+}
+void mark_drawn(Texture* t, uint64_t now) {
+    if (t->drawn_present != now) { t->drawn_prev = t->drawn_present; t->drawn_present = now; }
+}
+bool pipe_may_defer() {
+    static const int mode = [] {
+        const std::string v = nxrt::config_get_str("nvn", "pipe_skip", "recent");
+        return v == "all" ? 1 : v == "never" ? 2 : 0;
+    }();
+    if (mode != 0) return mode == 1;
+    const uint64_t now = counters().presents.load(std::memory_order_relaxed) + 1;
+    auto recent = [now](const Texture* t) {
+        const uint64_t last = t->drawn_present != now ? t->drawn_present : t->drawn_prev;
+        return last != 0 && now - last <= 2;
+    };
+    for (uint32_t i = 0; i < S.ncolor; ++i) {
+        if (!S.color_tex[i] || !(S.chmask.mask[i] & 0xf)) continue;
+        if (!plain_target(i) || !recent(S.color_tex[i].get())) return false;
+    }
+    if (depth_written_now() && (!plain_depth() || !recent(S.depth_tex.get()))) return false;
+    return true;
+}
+
 const ShaderInfo* tcs_now() { return S.stage[kTessCtl] ? S.stage[kTessCtl] : g_gen_tcs; }
 
 bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* topo_out) {
@@ -5401,7 +5439,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
         ++g_rs.keys;
         GraphicsKey key;
         { RsScope rs(kRsKey); build_key(key, topo); }
-        { RsScope rs(kRsLookup); g_pipe = graphics_pipeline(key, *pl); }
+        { RsScope rs(kRsLookup); g_pipe = graphics_pipeline(key, *pl, pipe_may_defer()); }
         g_pipe_key = key;             // [nvn] earlyz: the depth pre-pass runs this key with the colour writes masked off
         g_pipe_key_valid = true;
         g_pipe_xfb = key.xfb != 0;
@@ -5416,7 +5454,69 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
                 g_key_inst_mask |= 1u << b;
         }
     }
+    // [nvn] defer_log = N (debug, issue 0105): names the targets of the first N draws skipped because their pipeline was still being
+    // linked from parts (gpl_async), with how many presents ago each target was last drawn ("never": a bake candidate, lost if the
+    // game does not draw it again). Every drawn target's present is kept while the key is on.
+    static const int64_t defer_log = nxrt::config_get_int("nvn", "defer_log", 0);
+    if (defer_log > 0) {
+        static auto& last_drawn = *new std::unordered_map<uint32_t, uint64_t>;   // texture id -> present it was last drawn to
+        static auto& skipped_new = *new std::unordered_map<uint32_t, uint64_t>;  // never-drawn target of a skipped draw -> that present
+        static auto& skipped_draws = *new std::unordered_map<std::string, uint64_t>;   // "vs fs first-target" of a skipped draw -> present
+        const Texture* first_t = S.ncolor && S.color_tex[0] ? S.color_tex[0].get() : S.depth_tex.get();
+        const std::string draw_id = vs->hash + " " + (S.stage[kFragment] ? S.stage[kFragment]->hash : std::string("-")) + " t" +
+                                    std::to_string(first_t ? first_t->id : 0u);
+        static int64_t logged = 0;
+        const uint64_t now = counters().presents.load(std::memory_order_relaxed);
+        auto ago = [&](const Texture* t) -> std::string {
+            if (!t) return "";
+            auto it = last_drawn.find(t->id);
+            if (it == last_drawn.end()) skipped_new.emplace(t->id, now);
+            return it == last_drawn.end() ? " (never drawn)" : " (drawn " + std::to_string(now - it->second) + " presents ago)";
+        };
+        if (!g_pipe && graphics_pipeline_deferred() && logged < defer_log) {
+            ++logged;
+            skipped_draws.emplace(draw_id, now);
+            std::string tg;
+            for (uint32_t i = 0; i < S.ncolor; ++i) {
+                char b[96];
+                const Target t = make_target(S.color_tex[i].get(), S.color_view[i], S.color_has_view[i]);
+                if (!t.tex) continue;
+                tg += " rt" + std::to_string(i) + " " + tex_desc(t.tex, b, sizeof b) + " layer " + std::to_string(t.layer) + "+" + std::to_string(t.layers) + ago(t.tex);
+            }
+            char b[96];
+            const std::string dd = S.depth_tex ? std::string(tex_desc(S.depth_tex.get(), b, sizeof b)) + ago(S.depth_tex.get()) : std::string("-");
+            NXLOG_I(kTag, "defer_log: present %llu: draw skipped while its pipeline links: vs %s fs %s,%s depth %s",
+                    static_cast<unsigned long long>(now), vs->hash.c_str(), S.stage[kFragment] ? S.stage[kFragment]->hash.c_str() : "-",
+                    tg.c_str(), dd.c_str());
+        }
+        if (g_pipe) {
+            // a target first met in a skipped draw that a draw now reaches: it was delayed, not lost (a target never logged here was lost)
+            auto mark = [&](const Texture* t) {
+                last_drawn[t->id] = now;
+                if (auto it = skipped_new.find(t->id); it != skipped_new.end()) {
+                    NXLOG_I(kTag, "defer_log: present %llu: texture %u drawn, %llu presents after its first draw was skipped",
+                            static_cast<unsigned long long>(now), t->id, static_cast<unsigned long long>(now - it->second));
+                    skipped_new.erase(it);
+                }
+            };
+            if (!skipped_draws.empty())
+                if (auto it = skipped_draws.find(draw_id); it != skipped_draws.end()) {
+                    NXLOG_I(kTag, "defer_log: present %llu: draw %s ran, %llu presents after it was skipped", static_cast<unsigned long long>(now),
+                            draw_id.c_str(), static_cast<unsigned long long>(now - it->second));
+                    skipped_draws.erase(it);
+                }
+            for (uint32_t i = 0; i < S.ncolor; ++i)
+                if (const Texture* t = S.color_tex[i].get()) mark(t);
+            if (S.depth_tex) mark(S.depth_tex.get());
+        }
+    }
     if (!g_pipe) return false;
+    {   // [nvn] pipe_skip: the present each plain target the draw writes was last drawn
+        const uint64_t drawn = counters().presents.load(std::memory_order_relaxed) + 1;
+        for (uint32_t i = 0; i < S.ncolor; ++i)
+            if (S.color_tex[i] && (S.chmask.mask[i] & 0xf) && plain_target(i)) mark_drawn(S.color_tex[i].get(), drawn);
+        if (depth_written_now() && plain_depth()) mark_drawn(S.depth_tex.get(), drawn);
+    }
     // a draw inside a stream-out section that has no stream-out variant and nothing to render to has no effect
     if (g_xfb_active && !g_pipe_xfb && !P.ncolor && !S.depth_tex) return false;
     if (g_trace) {

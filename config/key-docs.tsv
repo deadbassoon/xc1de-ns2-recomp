@@ -257,6 +257,7 @@ nvn	gpl			Link pipelines from separately compiled parts (VK_EXT_graphics_pipelin
 nvn	gpl_ab			Measurement only. N > 0 keeps the linked and the replacement pipeline of every draw and uses one or the other in alternating windows of N presents (log lines "ab: present ..."), so one run compares the two. Report: `gplopt_ab_report.py`.
 nvn	gpl_ab_pause			Measurement only. N > 0: the compile threads rest in every other window of N presents. Slows loading (draws wait for parts); not for play.
 nvn	gpl_async			Graphics pipeline library pipelines are linked on a background thread while frames flow. `false`: on the render thread.
+nvn	pipe_skip			`recent` (default), `all` or `never` (issue 0105, after xc3-ns2-recomp `pipe_skip`). With `[nvn] gpl_async`, a draw whose pipeline is linked from shader parts still compiling on the background threads is skipped and the next draw asks again. `recent`: only when every target of the draw was drawn in the last 2 presents (the next frame stands in for it); a draw into a target drawn once or rarely (a bake: XC1DE's toon ramps at boot) compiles its parts at the draw instead, a short wait rather than a lost picture. `all`: every such draw is skipped (the behaviour before). `never`: none is. Read at start.
 nvn	gpl_cold			Compile the shader parts of programs the game has set but not yet drawn with. This is a guess, and it avoids waiting at the first draw. `false`: only programs a command buffer was recorded with are compiled, a few frames ahead. About 10 times less compile work, at the cost of a wait of up to one part at the first draw of a new program.
 nvn	gpl_lto			Ask the driver to optimise the linked pipeline (costs more at the draw, keeps the optimisation data of every part in memory). For comparisons.
 nvn	gpl_threads			Default: `max(1, min(4, cpus / 6))`. Background threads that compile the shader parts.
@@ -321,6 +322,7 @@ nvn	shadow_always			Debugging (HANDOVER 90.20.3): every depth comparison passes,
 nvn	shot_dir			Folder that `shot_frames` writes to, relative to the working directory.
 nvn	shot_frames			Presented frames to save as PNG, counted from 1: a comma list of numbers and `from:to:step` ranges (e.g. `300,1000:2000:50`). Files are `<shot_dir>/<number, 6 digits>.png`. Lets a run be compared frame by frame with a reference capture.
 nvn	skip_fs_file			Debugging: a file of fragment shader hashes whose draws are skipped (re-read during play).
+nvn	defer_log			Debugging (issue 0105): N > 0 logs the first N draws skipped because their pipeline was still being linked from shader parts (`[nvn] gpl_async`), with each target and how many presents ago it was last drawn (`never drawn`: a one-shot bake the skip loses). Lines `nvn.replay: defer_log:`. 0 (default): off.
 nvn	skip_light0			Debugging: skips the last light registration draw of each list pass.
 nvn	snapshot_instances			Default: true (XC1DE NS2: auto). Per-instance vertex streams are snapshotted per draw. `auto`: off while `mirror_capture` is on (the streams already read the captured copy). Read at start.
 nvn	sparse_bc7_quality			BC7 quality of sparse texture tiles.
