@@ -67,3 +67,11 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-17: filed from the upstream scan, triaged (confirm before implementing)
 - 2026-12-17: Issue review: do first among the upstream items: dev is 686 commits ahead of origin/main and 3 behind; upstream #16 (rung inside top 16:9 rung) overlaps 0017 / 0035, check on merge.
+- 2026-12-17 (main session): step 1 done on feature/upstream-merge (ab3a7b9): main fast-forwarded to origin/main d566fdf and merged;
+  conflicts: test_nvn_texgpu.cpp (comments, dev's kept), MODIFICATIONS.md (rows), prompts_live.h. PR #16 was already in dev (issue
+  0031; nvn_gpu_texture.cpp merged with no change). PR #17's name fallback (Pro Controller / Joy-Con typed Other -> Switch) is applied
+  where dev reads each pad's kind (`prompts::pad_kind_with_name`, features/input.cpp), so the icons and the confirm swap follow it;
+  its list-by-index fix does not apply (dev passes the active pad's kind). d566fdf's pipeline seed: tools/tests 6 passed.
+  Step 2: live_translate: no. Our only missing shaders are two run-time compute blocks the translator rejects (filed as 0104),
+  not blocks absent from the cache, so translating during play would not help. `pipe_skip` and 5da8a2a (small effect textures stay
+  1x) not evaluated tonight: they need xc3's commits read first; left open here.
