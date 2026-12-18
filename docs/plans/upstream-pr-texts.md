@@ -248,3 +248,70 @@ Not tested: the pool-exhausted fallback in a game run (unit test only); GPU cost
 ### Not offered
 B1 (`pr/setup-o2-native`: -O2 / native CPU measured nothing over upstream's `-O1 x86_64+cx16+fma`), E3 (frame generation forced off:
 held until upstream answers on C2), D1 debug mode, D4 keys.tsv generator, F1 dev panel and the probes (carried).
+
+---
+
+## F1 - Runtime: read uniform blocks from the pool at GPU time when mirror_capture is off (upstream #13)
+Branch `pr/snapshot-uniform-slack` 84857bb (base origin/main d566fdf; worktree `.claude/worktrees/pr-snap-uniforms`). Port of
+dev 16d31b8 (issue 0073 part A) without the probes (`trace_vb_clobber`, `snap_paths`) and without the leftover
+`VK_BUFFER_USAGE_TRANSFER_DST_BIT` of the removed snap_paths bit 16 experiment. 6 files, +66 / -15 plus the new header and test.
+**Not posted. Open before posting: a before/after on upstream's own code** (2026-12-17: not reproducible in the sandbox that day, see
+the issue's log; the reporter's log shows `mirror_capture: off`, 60 fps, 4K HDR10, DLSS).
+
+### PR description (draft)
+
+Fixes #13 for `[nvn] mirror_capture` off, which `auto` picks when the copies' budget is under 1536 MiB (the log attached to #13
+shows `nvn.pool: mirror_capture: off`).
+
+**Cause.** With the capture off, `resolve_read` serves CPU-written data from a copy of the pool's host bytes made while the
+submission is recorded (`[nvn] mirror_cpu_snapshot`). Uniform blocks are bound with 64 B of slack past their declared size
+(`kBlockSlack` in `build_set`), and the vertex shader of the hair in the reported cutscenes reads into those 64 B, which belong to
+the next allocation in the game's uniform ring. The game writes that allocation after the submission was recorded, so the snapshot
+holds the previous frame's bytes there while the pool holds the new ones: the hair is skinned with stale data and stretches across
+the screen.
+
+**Change.**
+1. `resolve_read` no longer snapshots uniform reads; a uniform block is read from the pool at GPU time, declared bytes and slack
+   alike. On my fork a probe compared each snapshot with the pool over 761,567 uniform reads in the Event Theater close-up and
+   287,928 in Colony 9: none had declared bytes the CPU changed while its submission was in flight (`acquire_wait` is on in this
+   mode), so the uniform snapshot protected nothing that was measured.
+2. No vertex / index snapshot over pages with a GPU write still in flight (`nvn_snap_rules.h`, `snapshot_servable`): besides
+   storage writes, the compute shadows' copies into the pool (`note_pool_gpu_copy`) and the copy-backs (`record_copies`) now stamp
+   `gpu_wr`; pages held newer in the copy (`gpu_new`) are not snapshotted either.
+3. A GPU write over pages this submission already served from a snapshot (`write_hits_snapshot`), a compute copy-back
+   (`compute_out_guard`) and a writing compute dispatch (`shadows_after_dispatch`) make the next draw resolve its bindings again, so
+   a binding made before the write does not keep pointing at the old bytes.
+
+The uniform branch of the snapshot block cache (`kSnapBlockUbo`, `g_snap_ubo_blk`) is now unreachable. I left it in to keep the diff
+small and can remove it here or in a follow-up. Nothing changes with `mirror_capture` on.
+
+**Tests.** `tests/gfx/test_nvn_snap_rules.cpp` plays the rules through a model of one snapshot block (CPU writes, a storage write
+in the same submission, later draws) and checks that each draw reads the bytes the GPU would. Note: `nxrt_gfx_tests` crashes at
+start on main (static initialisation order of the freeze-report registry in `watchdog.cpp`). With that fixed locally,
+`gfx_nvn_snap_rules`, `gfx_nvn_bind_plan`, `gfx_nvn_cmd_state` and `gfx_nvn_pool_import` pass.
+
+**Measured** (Ryzen 9 7900X3D, GeForce RTX 4090, driver 610.88, Windows 11; Event Theater, a scripted run through Dunban's close-up
+with `mirror_capture = 0`, a screenshot every 10 frames):
+- On my fork (same code path): before, 12 of 15 close-up shots broken; after, no spikes in two runs. Frame rate unchanged (a
+  scripted camera turn in Colony 9: 99.3 / 99.3 fps mean, 1% low 75.5 / 75.2). Played: clean in the Event Theater.
+- This branch (main + this commit): builds; a 300 s scripted run passes with no errors, the close-up is clean, the log shows
+  `ubo_blocks 0`, same frame rate as main.
+- <BEFORE/AFTER ON MAIN: to fill in, or state that main did not reproduce it on this machine.>
+
+Not tested: AMD and Intel GPUs, other drivers, a Steam Deck / Linux, HDR on (my runs were SDR).
+
+Related, only if `[nvn] barrier_keeps_pass` is turned on (default off here): it drops in-pass barriers and can miss a
+write-after-read on the bone palette, a second form of these spikes with the capture on. My fork pays the dropped barrier before
+the next writing draw; I can offer that separately.
+
+This change was written with an AI coding assistant (Claude) and reviewed and tested by me on the hardware above. The commit
+carries a `Co-Authored-By` trailer for it.
+
+### Comment on #13 (draft)
+
+I tracked this down on my fork. Your log shows `nvn.pool: mirror_capture: off`, the mode used when the pool copies' budget is under
+1536 MiB. In that mode the runtime binds uniform blocks from a copy of the CPU's bytes taken when the frame is recorded, but the
+hair's vertex shader reads 64 bytes past its block into data the game writes slightly later, so the copy is stale there and the hair
+vertices fly off. PR #<n> reads uniform blocks from the pool when the GPU runs the draw instead. Until it is merged,
+`mirror_cpu_snapshot = 0` under `[nvn]` in `nxrt.ini` should avoid it (it was clean that way in my tests; I have not measured its
+frame-rate cost).

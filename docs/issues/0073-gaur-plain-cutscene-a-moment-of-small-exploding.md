@@ -824,3 +824,12 @@ bars or blue strands from the hair for single frames. Also look once at the earl
 - 2026-12-17 ~15:50: evidence 29: no fps cost of the fix in the Event Theater (7 runs, 4K); the user session at 100-111 fps was game-thread-bound. Status stays verifying (part A check with mirror_capture 0 pending, user).
 - 2026-12-17 (xc1de-investigator, vertex-form-b, perf leg 2): evidence 30. Pre-fix rebuilt from 44e8635; fix vs pre-fix at `xc1de.fps=240, gfx.present_mode=immediate`, 2 runs each: 115.5-115.7 fps in both, still capped by controls.ini `fps_limit = 116` (no -Set override), so no cost and GPU headroom unmeasured. The user's session took the same path through the title (corrects evidence 29) with the same replay time; its render thread waited on the game. Status stays verifying.
 - 2026-12-17 ~17:00: user verified part A in play (dev @ c8c6679, nxrt.ini `mirror_capture = 0`, Event Theater Dunban close-up): no explosions. Frame rate was the lowest they have seen: expected from `mirror_capture = 0` itself (acquire_wait auto -> on, present_ahead auto -> 0, snapshot_instances auto -> on: the path auto takes on cards under ~16 GB, in upstream and here alike), not from the fix. Upstream #13 comment + PR now unblocked (draft shown to the user before posting). Status stays verifying (user soak; debug keys trace_vb_clobber / snap_paths / trace_program_rewrite to be removed at resolve).
+- 2026-12-17 ~17:30 (main session, upstream port): part A ported onto `pr/snapshot-uniform-slack` 84857bb (origin/main d566fdf, no
+  probes, no TRANSFER_DST leftover; worktree `.claude/worktrees/pr-snap-uniforms`). DLL builds; upstream's ctest needs A1 (registry
+  static-init crash) applied locally, then gfx_nvn_snap_rules / bind_plan / cmd_state / pool_import pass. Close-up script,
+  `-UserIni -Set hdr.mode=off,nvn.mirror_capture=0[,xc1de.fps=120]` (runs in `F:\Games\XB\work\sandbox\dev\runs\`): upstream main
+  165229 / 165833 / 170355 **clean** (54-55 fps, 16.7 ms median: the 4K monitor was not driving the desktop, a 1080p virtual display
+  was; upstream presents FIFO); the port 170944 clean, `ubo_blocks 0`, same fps; dev c8c6679 with `snap_paths=15` (the old behaviour,
+  12/15 broken on 2026-12-16) 171834 **clean** too (70.8 fps). So that display setup does not reproduce form A on either codebase;
+  the before/after on upstream code is still owed. The reporter's log (#13): `mirror_capture: off`, 60 fps, 4K HDR10, DLSS.
+  PR and comment drafts: `docs/plans/upstream-pr-texts.md` F1. Nothing pushed or posted.
