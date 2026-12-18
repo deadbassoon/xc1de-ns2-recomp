@@ -104,3 +104,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-15 18:13: new
 - 2026-12-18 01:20 (main session): fix on feature/dlss-dlaa-vp, review finding fixed (hysteresis), regression run passes; fix-ready.
 - 2026-12-18 06:26: status fix-ready -> verifying
+- 2026-12-18 15:00 (main session): verify step checked in the user's play log play-1797632952 (dev @ eb9897d, 14:29 on): every one of the 9 switches to `viewport 0 (upscale)` at a 1080p loading screen goes back to `viewport 2 (native input, DLAA)` 1.5-13 s later; no session-long Performance. Log check passes; resolving is the user's.

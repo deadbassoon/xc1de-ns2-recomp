@@ -129,3 +129,4 @@ which `agent-run.ps1 -Set` cannot carry).
 - 2026-12-18 morning: harness built (.NET 10 SDK installed); both translate; nothing dispatches them in 8 traced frames;
   fill dedupe, no .bak, review fixes; fix-ready.
 - 2026-12-18 09:49: status fix-ready -> verifying
+- 2026-12-18 15:00 (main session): verify step checked in the user's play log play-1797632952 (dev @ eb9897d, 22 min, several area loads): 0 `no translated shader` lines (neither block). Log check passes; resolving is the user's.
