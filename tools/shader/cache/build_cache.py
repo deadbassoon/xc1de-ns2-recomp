@@ -26,6 +26,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 EXIT_OK = 0
 EXIT_ARGS = 2
@@ -93,6 +94,29 @@ def read_manifest(path):
                 seen.add(p[i_hash])
                 rows.append({"hash": p[i_hash], "code": p[i_code], "ctrl": p[i_ctrl], "cols": p, "raw": raw})
     return header, rows, (i_code, i_ctrl), repeats
+
+
+def replace_results(tmp, results, append_rows=None):
+    """Rename tmp over results.tsv. On Windows the rename fails while another process holds results.tsv open without
+    share-delete (a virus scan, a game started meanwhile): retried for ~5 s, then, for a plain append, the rows are appended
+    in place instead, so the .spv files already moved into the cache never stay without their rows. The .tmp never stays."""
+    err = None
+    for _ in range(20):
+        try:
+            os.replace(tmp, results)
+            return
+        except PermissionError as e:
+            err = e
+            time.sleep(0.25)
+    try:
+        if append_rows is None:
+            raise err
+        with open(results, "a", encoding="utf-8", newline="\n") as f:
+            for line in append_rows:
+                f.write(line + "\n")
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 def run_stream(cmd, rep):
@@ -330,7 +354,7 @@ def main(argv):
                     f.write(head + "\n")
                     for line in merged:
                         f.write(line + "\n")
-                os.replace(tmp_results, results)
+                replace_results(tmp_results, results)
                 added = len(updated)
         else:
             if os.path.exists(results):
@@ -365,7 +389,7 @@ def main(argv):
                         out.write(head + "\n")
                     for line in add:
                         out.write(line + "\n")
-                os.replace(tmp_results, results)
+                replace_results(tmp_results, results, add if os.path.exists(results) else None)
                 added = len(add)
 
     packed = "left alone"

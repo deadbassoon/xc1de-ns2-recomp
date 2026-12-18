@@ -2,11 +2,11 @@
 id: 0104
 title: Two run-time compute shaders never translate (5f722ce1044057c7, be38679c314933f6): program not linked every session
 type: bug
-status: new
+status: fix-ready
 severity: S3
 area: gfx
 found_in: dev@c8c6679
-branch:
+branch: feature/sured
 plan:
 reports: []
 soak:
@@ -85,12 +85,19 @@ feature/sured:
   (append-only) with the fixed harness, and the install's `app\tools\spirv_harness` should be the fixed one so the after-exit
   fill handles SURED in future blocks.
 
+- Review (/code-review, 4 findings, all fixed): SURED's operation is 3 bits (87..89) and a set bit 90 is refused; an op outside
+  NAK's table (0 add .. 8 exchange) is refused instead of becoming an add (SUATOM too); SURED's 81..83 (0 in the game's blocks),
+  if a fault predicate, is written false instead of left stale; dump_missing reads the manifest's ids once instead of per block
+  (dump_all sends ~11.8k blocks); the fill's rename is retried ~5 s and, for an append, falls back to appending in place, so
+  a held results.tsv (scan, running game) cannot leave .spv files without rows (tested: file held open, 6.1 s, +2 rows, no .tmp).
+
 ## Regression check
 - Translation: `build_cache.py --blocks F:\Games\XB\work\missing --cache <scratch with a copy of results.tsv> --harness <fixed>`:
   before, 0 of the two compute blocks (fill-cache.log 2026-12-17: all rejected); after, `plan blocks=4 repeated_rows=208`, mode
   manifest, translated 4, installed 3, results rows +2 (11829 -> 11831), header unchanged, no `.bak` in the folder.
 - Manifest: two 60 s branch runs in one box (sured 20261218-090544, -090646, both PASS, 0 errors): one row per block after each.
-  Before (dev box, no fix): 32 rows of each block.
+  Before (dev box, no fix): 32 rows of each block. After the review fixes: run 20261218-091518 PASS, still 2 rows; translation
+  again 3 of 4, all pass spirv-val; unit tests 171/171; check.ps1 ok.
 - Not automated as a unit test: the inputs are game shader code, which is not committed.
 
 ## Diagnostics added
@@ -119,3 +126,5 @@ which `agent-run.ps1 -Set` cannot carry).
   - The fragment block's `0x600` (@0x800) is a FADD R1, R27, c[6][0xb0] whose low byte reads 0x00 instead of 0x21 (same fields and
     high word as the FADD at @0x7a0): one zeroed byte, most likely a torn dump of code the game was still writing (dumped once,
     2026-12-09, F:\Games\XB\work\missing). Not a translator gap; it would resolve itself if the game asks for the intact hash.
+- 2026-12-18 morning: harness built (.NET 10 SDK installed); both translate; nothing dispatches them in 8 traced frames;
+  fill dedupe, no .bak, review fixes; fix-ready.

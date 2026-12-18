@@ -1551,14 +1551,17 @@ void dump_missing_block(const std::string& hash, const uint8_t* code, const uint
     }
     const std::string manifest = dir + "/manifest.tsv";
     const bool fresh = !std::filesystem::exists(manifest, ec);
-    if (!fresh) {
-        // The folder outlives the session: a block dumped by an earlier run keeps its row (issue 0104: one block had 207 rows,
-        // one per session). The files above are rewritten, which also repairs a torn earlier dump.
+    // The folder outlives the session: a block dumped by an earlier run keeps its row (issue 0104: one block had 207 rows, one per
+    // session). The rows already there are read once, on the first dump; the files above are rewritten, which repairs a torn dump.
+    static std::unordered_set<std::string> listed;
+    static bool listed_read = false;
+    if (!listed_read) {
+        listed_read = true;
         std::ifstream in(manifest);
-        const std::string id = "run_" + hash + "\t";
         for (std::string line; std::getline(in, line);)
-            if (line.compare(0, id.size(), id) == 0) return;
+            if (line.compare(0, 4, "run_") == 0) listed.insert(line.substr(4, line.find('\t') - 4));
     }
+    if (!listed.insert(hash).second) return;
     std::ofstream m(manifest, std::ios::app);
     if (fresh) m << "id\tstage\tcode_off\tcode_size\tctrl_off\tctrl_size\tprogram_start\tprogram_bytes\tconst_off\tconst_size\tcode_sha1_16\tcode_file\tctrl_file\n";
     char row[512];
