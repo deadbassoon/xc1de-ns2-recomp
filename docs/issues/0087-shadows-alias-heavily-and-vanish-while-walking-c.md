@@ -2,7 +2,7 @@
 id: 0087
 title: Shadows alias heavily and vanish while walking (Colony 9, Armu)
 type: bug
-status: triaged
+status: wontfix
 severity: S2
 area: gfx
 found_in: dev@480e7f8
@@ -159,3 +159,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-17: Issue review: part of group GFX-SHADOW with 0046 (part 1, resolve pass, merged) and 0061 (forward shaders at shadow_scale 2/4, first suspect). Scan C1 (xc2 live CSM / per-cascade bias / depth bias scaled by map size) and C2 (NVIDIA depth bias) have no issue yet: treat as a checklist here once the shadow_scale = 1 split is answered.
 - 2026-12-18 (main session): first suspect 0061 cleared (wontfix): the one forward shader comparing against the cascades (fs 90c5f2462fd81f4f) has no map-size constants.
 - 2026-12-18 15:00 (main session): feature/shadow-alias (investigation only, docs) merged into dev. User (Fix step 1): (a), the vanishing shadow is only the Armu's; hard-angled shadows in general can alias hard depending on view angle and distance; "if nothing can be done here that's fine". The shadow_scale = 1 split was not tried in play (the sandbox runs 4/5 show the same blocks at s1 and s4). Proposed: wontfix for the vanishing (game-side caster selection, Root cause 1); the general sharpness at s4 is a taste option (Fix step 1), and ef5a5055 (Fix step 3) goes back to 0061. Status in-progress -> triaged, awaiting the user's yes on wontfix.
+- 2026-12-18 15:06: status triaged -> wontfix

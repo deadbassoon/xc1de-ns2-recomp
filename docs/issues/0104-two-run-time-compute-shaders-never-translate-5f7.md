@@ -2,7 +2,7 @@
 id: 0104
 title: Two run-time compute shaders never translate (5f722ce1044057c7, be38679c314933f6): program not linked every session
 type: bug
-status: verifying
+status: resolved
 severity: S3
 area: gfx
 found_in: dev@c8c6679
@@ -130,3 +130,4 @@ which `agent-run.ps1 -Set` cannot carry).
   fill dedupe, no .bak, review fixes; fix-ready.
 - 2026-12-18 09:49: status fix-ready -> verifying
 - 2026-12-18 15:00 (main session): verify step checked in the user's play log play-1797632952 (dev @ eb9897d, 22 min, several area loads): 0 `no translated shader` lines (neither block). Log check passes; resolving is the user's.
+- 2026-12-18 15:06: status verifying -> resolved
