@@ -2,7 +2,7 @@
 id: 0090
 title: @shot capture never taken: every later shot waits 1 s and no PNG is written (sandbox run 20261216-212351)
 type: bug
-status: fix-ready
+status: verifying
 severity: S3
 area: tooling
 found_in: dev@16d31b8
@@ -87,3 +87,4 @@ None in game (tooling). If a run logs the `@shot: the previous screenshot ...` w
 - 2026-12-17: Issue review: found during 0089; belongs with the agent-run / tt hardening bundle (0044, 0062, 0092, 0103).
 - 2026-12-17 21:25: fix on feature/shot-capture (main session). Script: @sleep 75000, 6x (@shot titleN, @sleep 700), 12x (@shot burstN, @sleep 100), @sleep 3000, @shot last.
 - 2026-12-17 21:22: status new -> fix-ready; branch  -> feature/shot-capture
+- 2026-12-17 21:51: status fix-ready -> verifying
