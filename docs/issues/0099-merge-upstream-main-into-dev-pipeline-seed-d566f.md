@@ -39,6 +39,21 @@ Next action (confirm, then fix):
 2. Confirm each xc3 item's benefit before porting: does our log ever show a missing translated shader (live_translate),
    and would 5da8a2a change anything at our render scale 3? File what is worth it as its own issue.
 
+**Round 2 (2026-12-18 afternoon): upstream moved again.** `main` fast-forwarded to origin/main `d23ee0c`; `dev..main` = 5 commits:
+- `4b9eea8` DLSS model K in Performance with native-size input (#19) = our `pr/dlss-native-input-preset` (87e1ab6) as merged upstream.
+- `172eb3d` uniform blocks read from the pool at GPU time when mirror_capture is off (#22) = our `pr/snapshot-uniform-slack` (84857bb),
+  issue 0073. dev already has this fix in its own (earlier, larger) form: keep dev's behaviour; take upstream's test
+  (`tests/gfx/test_nvn_snap_rules.cpp`, `nvn_snap_rules.h`) only if it builds and passes against dev's code, otherwise note why not.
+- `4f8ab45` (upstream's own) fall back to the built-in upscaler when no DLSS mode takes the render size (`temporal_dlss.cpp`, overlaps
+  dev's 0068 DLAA-viewport change: check that both behaviours survive).
+- `ac53797` (upstream's own, #9) keep the language named in nxrt.ini after Set up and outside the launcher: `tools/setup/xc1de_setup.py`,
+  `config/keys.tsv`, CONFIG.md and `xc1de/src/xc1de_boot.cpp`, which on dev is `xc1de/src/boot.cpp` + `features/`: port the hunk there.
+- `d23ee0c` docs/MODS.md (mods and re-translations), QUICKSTART line.
+
+Next action: on `feature/upstream-merge-2`, `git merge main` (method: docs/plans/upstream-realign.md, as round 1 / 27ffc52); resolve
+conflicts (MODIFICATIONS.md rows: keep both); build, check.ps1, RT unit tests, one agent-run smoke; note in 0073 that upstream
+merged #22 and in 0068 that #19 merged. Out of bounds: no push, no change to `main` or the `pr/*` branches, no behaviour change
+beyond what the five commits bring.
 ## Repro
 1.
 
@@ -90,3 +105,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
   good, among them a toon-ramp bake at boot; `[nvn] pipe_skip = recent` (default) compiles those at the draw. **5da8a2a not ported**:
   XC1's scene scale is 3.000 (`nvn.tex: render scale 3.000`), an integer, and the user has reported no lines on rock; xc3's lines came
   from 1.5x scaling of its 320x180 AO masks. Nothing of 0099 left but the user's install.
+- 2026-12-18 16:10 (main session): round 2: main fast-forwarded to d23ee0c (5 new upstream commits, two are our PRs #19 / #22 merged); next action in the Summary.
