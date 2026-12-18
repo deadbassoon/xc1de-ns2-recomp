@@ -69,3 +69,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-16 21:35: user: the shadow that is jagged and vanishes is the Armu's (matches the investigation: character-shadow map near the party, far Armu in the gap)
 - 2026-12-17: upstream design reference added (xc2 92f85e0, depth bias scaled with the shadow map size)
 - 2026-12-17: Issue review: part of group GFX-SHADOW with 0046 (part 1, resolve pass, merged) and 0061 (forward shaders at shadow_scale 2/4, first suspect). Scan C1 (xc2 live CSM / per-cascade bias / depth bias scaled by map size) and C2 (NVIDIA depth bias) have no issue yet: treat as a checklist here once the shadow_scale = 1 split is answered.
+- 2026-12-18 (main session): first suspect 0061 cleared (wontfix): the one forward shader comparing against the cascades (fs 90c5f2462fd81f4f) has no map-size constants.

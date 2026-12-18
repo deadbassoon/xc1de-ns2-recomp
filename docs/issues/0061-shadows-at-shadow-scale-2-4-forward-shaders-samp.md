@@ -2,7 +2,7 @@
 id: 0061
 title: Shadows at shadow_scale 2/4: forward shaders sampling the cascades with a compare sampler use console map sizes
 type: bug
-status: triaged
+status: wontfix
 severity: S4
 area: gfx
 found_in: dev@477f590
@@ -61,3 +61,13 @@ Per shader: the terracing metric of 0046 before/after at scale 4, unchanged at s
 - 2026-12-15 03:01: status new -> triaged
 
 - 2026-12-17: Issue review: first suspect for 0087 (user-visible aliasing at shadow_scale 4); keep as its sub-issue. Follow-up of 0046.
+- 2026-12-18 01:10 (main session): **nothing to fix.** Trace at the shadow-tree spot, shadow_scale 4 (`-DebugMode -UserIni -Save
+  colony9-shadow-tree`, a load-and-hold script, `nvn.trace_sec=150, trace_compact=2`; run dev 20261218-005949, 1316 draws; the run
+  itself FAILs as a freeze because the long trace outlasts the script, the trace is whole): **one** vs/fs pair samples the cascades with
+  a compare sampler, vs 1548f116839af263 fs **90c5f2462fd81f4f**, 32 draws into an R8 target, tcb_8 = t139 (1024) and tcb_A = t141
+  (2048). spirv-cross of its SPIR-V: one `texture(sampler2DShadow, vec3(uv, ref))` per cascade, uv and ref from the cascade matrices
+  `fp_c3[4..13]` (normalised coordinates): no texel offsets, no map-size constants, no gather. The hardware compare filter does the
+  bilinear weighting at the real map size, so a 4x map is sampled correctly. Its one integer fetch (`texelFetch(tcb_C, ...)`) is a
+  64x64 dither tile at `gl_FragCoord / support_buffer._m5[0]` (the render scale), not a shadow map. The resolve's manual PCF
+  (0046) was the only console-size dependence. 0087's aliasing does not come from this shader.
+- 2026-12-18 01:03: status triaged -> wontfix
