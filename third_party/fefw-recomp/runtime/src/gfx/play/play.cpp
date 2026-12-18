@@ -602,7 +602,17 @@ bool screenshot_provider(const char* path, void*) {
     // The caller is the game's thread at a frame boundary, and the capture happens at the render thread's next end of frame, which
     // needs the game's next frame: waiting here for the file held every shot for the 5 s timeout. Wait only for an earlier request to
     // be taken (one capture path at a time), then return; the file is written on a worker and the test runner waits for it at exit.
+    const gfx::RendererStats before = st.renderer->stats();
     for (int i = 0; i < 200 && st.renderer->capture_pending(); ++i) Sleep(5);
+    if (st.renderer->capture_pending()) {
+        // The earlier request was not taken in 1 s: no frame reached the renderer's end of frame, or it could not capture. Drop it so this
+        // and later shots are not each held for 1 s (issue 0090); the counters say whether frames ended meanwhile.
+        const gfx::RendererStats now = st.renderer->stats();
+        st.renderer->cancel_capture();
+        NXLOG_W(kTag, "@shot: the previous screenshot was not taken within 1 s and is dropped (renderer frames +%llu, presents +%llu, screenshots %llu)",
+                static_cast<unsigned long long>(now.frames - before.frames), static_cast<unsigned long long>(now.presents - before.presents),
+                static_cast<unsigned long long>(now.screenshots));
+    }
     st.renderer->request_screenshot(path);
     return true;
 }
