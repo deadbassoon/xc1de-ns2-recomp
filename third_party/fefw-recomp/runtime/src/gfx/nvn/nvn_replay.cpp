@@ -5416,6 +5416,40 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
                 g_key_inst_mask |= 1u << b;
         }
     }
+    // [nvn] defer_log = N (debug, issue 0105): names the targets of the first N draws skipped because their pipeline was still being
+    // linked from parts (gpl_async), with how many presents ago each target was last drawn ("never": a bake candidate, lost if the
+    // game does not draw it again). Every drawn target's present is kept while the key is on.
+    static const int64_t defer_log = nxrt::config_get_int("nvn", "defer_log", 0);
+    if (defer_log > 0) {
+        static auto& last_drawn = *new std::unordered_map<uint32_t, uint64_t>;   // texture id -> present it was last drawn to
+        static int64_t logged = 0;
+        const uint64_t now = counters().presents.load(std::memory_order_relaxed);
+        auto ago = [&](const Texture* t) -> std::string {
+            if (!t) return "";
+            auto it = last_drawn.find(t->id);
+            return it == last_drawn.end() ? " (never drawn)" : " (drawn " + std::to_string(now - it->second) + " presents ago)";
+        };
+        if (!g_pipe && graphics_pipeline_deferred() && logged < defer_log) {
+            ++logged;
+            std::string tg;
+            for (uint32_t i = 0; i < S.ncolor; ++i) {
+                char b[96];
+                const Target t = make_target(S.color_tex[i].get(), S.color_view[i], S.color_has_view[i]);
+                if (!t.tex) continue;
+                tg += " rt" + std::to_string(i) + " " + tex_desc(t.tex, b, sizeof b) + " layer " + std::to_string(t.layer) + "+" + std::to_string(t.layers) + ago(t.tex);
+            }
+            char b[96];
+            const std::string dd = S.depth_tex ? std::string(tex_desc(S.depth_tex.get(), b, sizeof b)) + ago(S.depth_tex.get()) : std::string("-");
+            NXLOG_I(kTag, "defer_log: present %llu: draw skipped while its pipeline links: vs %s fs %s,%s depth %s",
+                    static_cast<unsigned long long>(now), vs->hash.c_str(), S.stage[kFragment] ? S.stage[kFragment]->hash.c_str() : "-",
+                    tg.c_str(), dd.c_str());
+        }
+        if (g_pipe) {
+            for (uint32_t i = 0; i < S.ncolor; ++i)
+                if (const Texture* t = S.color_tex[i].get()) last_drawn[t->id] = now;
+            if (S.depth_tex) last_drawn[S.depth_tex->id] = now;
+        }
+    }
     if (!g_pipe) return false;
     // a draw inside a stream-out section that has no stream-out variant and nothing to render to has no effect
     if (g_xfb_active && !g_pipe_xfb && !P.ncolor && !S.depth_tex) return false;

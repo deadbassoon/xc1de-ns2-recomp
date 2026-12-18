@@ -1372,6 +1372,9 @@ VkPipeline build_graphics_pipeline(const GraphicsKey& key, const ProgLayout& lay
     return pipe;
 }
 
+namespace { thread_local bool t_pipe_deferred = false; }   // issue 0105: the last null graphics_pipeline() of this thread was a deferral
+bool graphics_pipeline_deferred() { return t_pipe_deferred; }
+
 VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout) {
     const uint64_t h = key.hash();
     GfxFastSlot& fs = g_gfx_fast[h & (kGfxFastSlots - 1)];
@@ -1383,6 +1386,7 @@ VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout) {
         return fs.pipe;
     }
     ensure_cache();
+    t_pipe_deferred = false;
     auto& bucket = g_gfx[h];
     for (auto& e : bucket)
         if (e.first == key) {
@@ -1398,6 +1402,7 @@ VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout) {
                 fs.pipe = e.second;
                 fs.key = key;
             }
+            if (!e.second && e.up && e.up->state.load(std::memory_order_acquire) == 0) t_pipe_deferred = true;
             return e.second;
         }
     prewarm_init();
@@ -1415,7 +1420,7 @@ VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout) {
     pipe = gpl_link(key, layout, later ? nullptr : &up, &pending); // linked from shader parts compiled ahead (null: not eligible or a part failed)
     if (later) up = later;
     prewarm_record(key);                         // every key a draw asked for: the next run builds it from boot
-    if (pending && !later) return VK_NULL_HANDLE;   // its parts are compiling in the background: the draw is skipped, the next one asks again
+    if (pending && !later) { t_pipe_deferred = true; return VK_NULL_HANDLE; }   // its parts are compiling in the background: the draw is skipped, the next one asks again
     g_gfx_keys.add(1);                           // every path below adds one entry to the bucket
     if (pipe) {
         ++g_pipeline_count;
@@ -1429,6 +1434,7 @@ VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout) {
     }
     if (pending) {                               // (rare) parts gone missing between the check and the link: skipped until the whole pipeline is in
         bucket.push_back({key, VK_NULL_HANDLE, VK_NULL_HANDLE, up});
+        t_pipe_deferred = true;
         return VK_NULL_HANDLE;
     }
     NXFT("pipe.create");

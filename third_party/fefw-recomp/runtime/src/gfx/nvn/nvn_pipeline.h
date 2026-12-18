@@ -119,6 +119,9 @@ struct GraphicsKey {
 
 // The pipeline for a key, created on first use (logged; counters). Null on failure (the draw is skipped).
 VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout);
+// Whether the last VK_NULL_HANDLE graphics_pipeline() returned on this thread was a deferral (its parts still compiling under
+// [nvn] gpl_async: the draw is skipped and asks again) rather than a failure. Issue 0105.
+bool graphics_pipeline_deferred();
 // The creation itself: no lookup, no bookkeeping; safe to call from any thread (the prewarm workers). Null on failure.
 VkPipeline build_graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout);
 

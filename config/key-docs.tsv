@@ -321,6 +321,7 @@ nvn	shadow_always			Debugging (HANDOVER 90.20.3): every depth comparison passes,
 nvn	shot_dir			Folder that `shot_frames` writes to, relative to the working directory.
 nvn	shot_frames			Presented frames to save as PNG, counted from 1: a comma list of numbers and `from:to:step` ranges (e.g. `300,1000:2000:50`). Files are `<shot_dir>/<number, 6 digits>.png`. Lets a run be compared frame by frame with a reference capture.
 nvn	skip_fs_file			Debugging: a file of fragment shader hashes whose draws are skipped (re-read during play).
+nvn	defer_log			Debugging (issue 0105): N > 0 logs the first N draws skipped because their pipeline was still being linked from shader parts (`[nvn] gpl_async`), with each target and how many presents ago it was last drawn (`never drawn`: a one-shot bake the skip loses). Lines `nvn.replay: defer_log:`. 0 (default): off.
 nvn	skip_light0			Debugging: skips the last light registration draw of each list pass.
 nvn	snapshot_instances			Default: true (XC1DE NS2: auto). Per-instance vertex streams are snapshotted per draw. `auto`: off while `mirror_capture` is on (the streams already read the captured copy). Read at start.
 nvn	sparse_bc7_quality			BC7 quality of sparse texture tiles.
