@@ -2,7 +2,7 @@
 id: 0096
 title: Texture/sampler pool snapshots: up to 4 LRU slots instead of one (xc3 dd560e1)
 type: feature
-status: triaged
+status: wontfix
 severity: S3
 area: fps
 found_in: dev@76f238b
@@ -63,3 +63,6 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-17: filed from the upstream scan, triaged (confirm before implementing)
+- 2026-12-17 (main session): **confirm step done.** Counters on branch feature/upstream-confirm (not merged: a probe for these confirm steps only; [nvn] replay_stats lines `pool snaps/frame` and `confirm 0093/0095`). Runs at 116 fps, DLL 85899a3 + counters: Colony 9 perf route (`-Save film-0027 -Script tests\\tt\\perf_rotate.tt -Seconds 260 -DebugMode -Set xc1de.fps=120,nvn.replay_stats=1160`, run F:\\Games\\XB\\work\\sandbox\\upstream-confirm\\runs\\20261217-212325, 17 ten-second lines incl. the area load and PERF_MEASURE) and the Gaur Plain cutscene (`-Save cutscene-glitch -Script tests\\tt\\cutscene_glitch_0073.tt -Seconds 190`, run 20261217-212645, 14 lines).
+  **Result: no pool switching in XC1DE.** Texture and sampler snapshots: one full copy at start (38 texture / 4 sampler entries), then 0.00 full resyncs and 0.00 pool switches per frame in every line of both runs; partial updates <= 1.5 per frame (<= 8 entries), <= 0.007 ms/frame. XC3's case (two texture pools alternating, ~21,500 entries per switch) does not occur. **wontfix.** Not covered: a battle (no battle script yet); reopen if a battle run shows pool switches.
+- 2026-12-17 21:29: status triaged -> wontfix

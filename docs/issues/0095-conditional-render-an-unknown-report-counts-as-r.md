@@ -2,7 +2,7 @@
 id: 0095
 title: Conditional render: an unknown report counts as "render"; the console counts it as 0 (check XC1DE use)
 type: bug
-status: triaged
+status: wontfix
 severity: S3
 area: gfx
 found_in: dev@76f238b
@@ -65,3 +65,6 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-17: filed from the upstream scan, triaged (confirm before implementing)
+- 2026-12-17 (main session): **confirm step done.** Counters on branch feature/upstream-confirm (not merged: a probe for these confirm steps only; [nvn] replay_stats lines `pool snaps/frame` and `confirm 0093/0095`). Runs at 116 fps, DLL 85899a3 + counters: Colony 9 perf route (`-Save film-0027 -Script tests\\tt\\perf_rotate.tt -Seconds 260 -DebugMode -Set xc1de.fps=120,nvn.replay_stats=1160`, run F:\\Games\\XB\\work\\sandbox\\upstream-confirm\\runs\\20261217-212325, 17 ten-second lines incl. the area load and PERF_MEASURE) and the Gaur Plain cutscene (`-Save cutscene-glitch -Script tests\\tt\\cutscene_glitch_0073.tt -Seconds 190`, run 20261217-212645, 14 lines).
+  **Result: XC1DE does not use it.** Conditional render (SetRenderEnable with a report pair) 0 and plain render enable 0 in every 10 s line of both runs, so the unknown-counter question cannot arise, and 0073's black flickers do not come from here. **wontfix.**
+- 2026-12-17 21:29: status triaged -> wontfix

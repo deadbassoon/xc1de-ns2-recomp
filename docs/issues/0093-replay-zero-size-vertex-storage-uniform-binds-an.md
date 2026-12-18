@@ -2,7 +2,7 @@
 id: 0093
 title: Replay: zero-size vertex/storage/uniform binds and 0-index draws resolve to the rest of the pool (xc2 port)
 type: bug
-status: triaged
+status: wontfix
 severity: S3
 area: gfx
 found_in: dev@76f238b
@@ -67,3 +67,6 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-17: filed from the upstream scan, triaged (confirm before implementing)
 - 2026-12-17: Issue review: upstream-scan confirm leg (0093-0098, 0100): one investigator writes an implement / wontfix verdict per item. Same subsystem as 0073.
+- 2026-12-17 (main session): **confirm step done.** Counters on branch feature/upstream-confirm (not merged: a probe for these confirm steps only; [nvn] replay_stats lines `pool snaps/frame` and `confirm 0093/0095`). Runs at 116 fps, DLL 85899a3 + counters: Colony 9 perf route (`-Save film-0027 -Script tests\\tt\\perf_rotate.tt -Seconds 260 -DebugMode -Set xc1de.fps=120,nvn.replay_stats=1160`, run F:\\Games\\XB\\work\\sandbox\\upstream-confirm\\runs\\20261217-212325, 17 ten-second lines incl. the area load and PERF_MEASURE) and the Gaur Plain cutscene (`-Save cutscene-glitch -Script tests\\tt\\cutscene_glitch_0073.tt -Seconds 190`, run 20261217-212645, 14 lines).
+  **Result: none.** Size-0 UBO / vertex / storage binds and 0-index draws: 0 in every 10 s line of both runs. XC1DE never takes the path that resolves to "the rest of the pool". **wontfix** (the escape cap stays as the guard).
+- 2026-12-17 21:29: status triaged -> wontfix
