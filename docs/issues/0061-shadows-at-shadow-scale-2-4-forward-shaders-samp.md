@@ -42,9 +42,22 @@ may show the same half-texel terracing.
 Console map sizes baked into the shaders' constants (as 0046 part 1).
 
 ## Fix
-xc1de-feature, after 0046 part 1 merges: identify the forward shaders (0046 run I trace), read their uniform layouts, add rules
-for them with the same mechanism; check each in game at shadow_scale 4 (mask / crop method of 0046) and scale 1 unchanged.
-
+**Brief (2026-12-18, after 0087):** one shader is left, `ef5a50554a300cb9`, a forward fragment shader (perspective `gl_FragCoord.w`,
+7 more samplers, bindings 129-135) with the resolve 477de85c's 4-tap sun-shadow code: cascade matrices `fp_c3[4..15]`, taps `[16..19]` /
+`[20..23]` / `[24..27]` for `fp_t_tcb_A` / `C` / `E` by `sampler2DShadow` (read in SPIR-V by 0087's investigation, docs/re/misc.md).
+1. Confirm the layout from its SPIR-V in `F:\Games\XB\shader_cache\spirv` (spirv-cross), in particular that its matrices carry the same
+   +0.5 console texel translation as the resolve's (the HalfTexel rule on rows 7 / 11 / 15 assumes it; measured for the resolve only).
+   If they do not, use a Div-only rule for the taps.
+2. Add `XC1_SHADOW_CASCADES(0xef5a50554a300cb9ull)` (or the adjusted rows) to `kShadowResolveRules`,
+   xc1de/src/features/gfx_ns2.cpp:2021, and update the comment list above it (:2012-2016, ":2016 forward shaders ... not listed").
+3. Find where it is drawn (it was not drawn at the shadow-tree spot nor the Armu spot): cheapest first, e.g. an existing per-shader
+   draw count / trace key over a few fixtures (`agent-run.ps1 -Save <fixture>`, fixtures in F:\Games\XB\work\fixtures). If no fixture
+   draws it within a reasonable search, say so: the rule is still right by construction, and the regression check becomes "the rule
+   applies (log) and scale 1 is unchanged".
+4. Regression check as 0046: the terracing metric at shadow_scale 4 before/after where it is drawn; scale 1 unchanged.
+The other 16 compare shaders (1-3 taps; 525769925600bbd5, 7db58a4d0cd5863d, 18c1fa553659bb56, 97609f8637aef66a, ...): out of scope
+unless step 3's trace shows one drawn with texel constants; note what you find.
+Out of bounds: the RT's TexScaleRule mechanism (gfx_tuning) and the 0046 rows for the other four shaders.
 ## Regression check
 Per shader: the terracing metric of 0046 before/after at scale 4, unchanged at scale 1.
 
