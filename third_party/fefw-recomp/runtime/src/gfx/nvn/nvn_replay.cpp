@@ -5423,6 +5423,10 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
     if (defer_log > 0) {
         static auto& last_drawn = *new std::unordered_map<uint32_t, uint64_t>;   // texture id -> present it was last drawn to
         static auto& skipped_new = *new std::unordered_map<uint32_t, uint64_t>;  // never-drawn target of a skipped draw -> that present
+        static auto& skipped_draws = *new std::unordered_map<std::string, uint64_t>;   // "vs fs first-target" of a skipped draw -> present
+        const Texture* first_t = S.ncolor && S.color_tex[0] ? S.color_tex[0].get() : S.depth_tex.get();
+        const std::string draw_id = vs->hash + " " + (S.stage[kFragment] ? S.stage[kFragment]->hash : std::string("-")) + " t" +
+                                    std::to_string(first_t ? first_t->id : 0u);
         static int64_t logged = 0;
         const uint64_t now = counters().presents.load(std::memory_order_relaxed);
         auto ago = [&](const Texture* t) -> std::string {
@@ -5433,6 +5437,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
         };
         if (!g_pipe && graphics_pipeline_deferred() && logged < defer_log) {
             ++logged;
+            skipped_draws.emplace(draw_id, now);
             std::string tg;
             for (uint32_t i = 0; i < S.ncolor; ++i) {
                 char b[96];
@@ -5456,6 +5461,12 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
                     skipped_new.erase(it);
                 }
             };
+            if (!skipped_draws.empty())
+                if (auto it = skipped_draws.find(draw_id); it != skipped_draws.end()) {
+                    NXLOG_I(kTag, "defer_log: present %llu: draw %s ran, %llu presents after it was skipped", static_cast<unsigned long long>(now),
+                            draw_id.c_str(), static_cast<unsigned long long>(now - it->second));
+                    skipped_draws.erase(it);
+                }
             for (uint32_t i = 0; i < S.ncolor; ++i)
                 if (const Texture* t = S.color_tex[i].get()) mark(t);
             if (S.depth_tex) mark(S.depth_tex.get());
