@@ -2692,7 +2692,12 @@ def step_done_package(r, repo, install):
         made = write_ini(install, repo)
         if made:
             r.log("  wrote nxrt.ini")
-        seeded = seed_pipeline_keys(install, repo)
+        # The seed is a head start only: a file the game holds open, a read-only folder or a full disk must not stop setup.
+        try:
+            seeded = seed_pipeline_keys(install, repo)
+        except OSError as e:
+            seeded = 0
+            r.log("  pipeline_keys.bin not seeded (%s); the game records its own as it plays" % e)
         if seeded:
             r.log("  seeded pipeline_keys.bin: %d pipelines added (the prewarm builds them at start-up)" % seeded)
         unshadowed = unshadow_ini(install)
@@ -2774,13 +2779,20 @@ def merge_pipeline_keys_into(dst, seed):
         return 0
     # Rewrite from the parsed records: a torn tail would otherwise sit between the player's keys and the new ones.
     tmp = Path(str(dst) + ".new")
-    with open(tmp, "wb") as f:
-        f.write(PIPELINE_KEYS_MAGIC + size_d.to_bytes(4, "little") + (0).to_bytes(4, "little"))
-        for r in have:
-            f.write(r)
-        for r in add:
-            f.write(r)
-    os.replace(tmp, dst)
+    try:
+        with open(tmp, "wb") as f:
+            f.write(PIPELINE_KEYS_MAGIC + size_d.to_bytes(4, "little") + (0).to_bytes(4, "little"))
+            for r in have:
+                f.write(r)
+            for r in add:
+                f.write(r)
+        os.replace(tmp, dst)
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
     return len(add)
 
 

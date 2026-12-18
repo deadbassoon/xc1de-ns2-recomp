@@ -51,6 +51,24 @@ class SeedMergeTest(unittest.TestCase):
         self.assertEqual(self.setup.seed_pipeline_keys(self.install, self.repo), 2)
         self.assertEqual(self.nums(self.install / "pipeline_keys.bin"), [3, 9, 1, 2, 4])
 
+    def test_a_failed_write_leaves_the_players_file_and_no_temp_file(self):
+        # The game holds pipeline_keys.bin open, or the disk is full: the merge raises, the player's file is unchanged and the
+        # .new temp file is gone (setup's done step catches the OSError and carries on).
+        keyfile(self.repo / "config" / "pipeline_keys.seed", [1, 2])
+        keyfile(self.install / "pipeline_keys.bin", [3])
+        before = (self.install / "pipeline_keys.bin").read_bytes()
+        real = self.setup.os.replace
+        def deny(*_a, **_k):
+            raise PermissionError("in use")
+        self.setup.os.replace = deny
+        try:
+            with self.assertRaises(OSError):
+                self.setup.seed_pipeline_keys(self.install, self.repo)
+        finally:
+            self.setup.os.replace = real
+        self.assertEqual((self.install / "pipeline_keys.bin").read_bytes(), before)
+        self.assertFalse((self.install / "pipeline_keys.bin.new").exists())
+
     def test_a_second_run_changes_nothing(self):
         keyfile(self.repo / "config" / "pipeline_keys.seed", [1, 2])
         keyfile(self.install / "pipeline_keys.bin", [2])
