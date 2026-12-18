@@ -48,7 +48,8 @@ exiting, InvalidOperationException once it has exited). Nothing caught it, so th
 
 ## Fix
 feature/agent-run-hardening: the Kill is wrapped in try/catch; if `$p.HasExited` afterwards it was the game's own exit
-(`exited_at_limit` in summary.json, a line in the output, not a FAIL), otherwise the exception is rethrown. Bundled with 0062 and
+(`exited_at_limit` in summary.json, a line in the output; a FAIL only if its exit code is not 0), otherwise the exception is
+rethrown. Before `HasExited` is read the catch waits up to 5 s: "Access is denied" comes while the process is still exiting (review). Bundled with 0062 and
 the obs64 guard of 0043 (all agent-run.ps1).
 
 ## Regression check

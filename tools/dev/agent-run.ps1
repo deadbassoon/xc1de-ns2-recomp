@@ -199,8 +199,16 @@ try {
     try { $headNow = (Get-GitInfo $infoRoot).Commit } catch { }
     $codeMoved = @()
     if ($headNow -and $info['commit'] -and $headNow -ne $info['commit']) {
-        # only commits that change more than docs\ make the DLL stale
+        # only commits that change more than docs\ make the DLL stale. A commit git cannot diff (rebased, amended away) is a warning,
+        # never the end of the run: common.ps1's EAP Stop would turn git's stderr into a terminating error.
+        $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
         $codeMoved = @(git -C $infoRoot diff --name-only $info['commit'] $headNow -- . ':(exclude)docs' 2>$null)
+        $diffExit = $LASTEXITCODE
+        $ErrorActionPreference = $eap
+        if ($diffExit -ne 0) {
+            $codeMoved = @()
+            Write-Warning ("the DLL was built at {0}, which {1} at {2} cannot compare with (rebased or amended?): rebuild if the run should test HEAD" -f $info['commit'], $infoRoot, $headNow)
+        }
     }
     if ($codeMoved.Count) {
         Write-Warning ("the DLL was built at {0}, {1} is now at {2} ({3} files changed outside docs\): rebuild if the run should test HEAD" -f $info['commit'], $infoRoot, $headNow, $codeMoved.Count)
@@ -323,7 +331,8 @@ try {
     if (-not $exited) {
         # A game that exits by itself at the limit makes Kill() throw (Access is denied, InvalidOperation): that is its own exit,
         # and the run goes on to the summary (issue 0092).
-        try { $p.Kill(); $stopped = $true } catch { if (-not $p.HasExited) { throw }; $exitedAtLimit = $true }
+        # "Access is denied" comes while the process is still exiting, before its handle is signalled: give it a moment first.
+        try { $p.Kill(); $stopped = $true } catch { $null = $p.WaitForExit(5000); if (-not $p.HasExited) { throw }; $exitedAtLimit = $true }
         $p.WaitForExit()
     }
     $code = $p.ExitCode
@@ -420,6 +429,7 @@ if ($Strip -gt 0 -and (Test-Path -LiteralPath $stripRaw)) {
 if ($reports.Count) { $verdict = 'FAIL'; $why += "reports: $($reports -join ', ')" }
 if ($frames -eq 0) { $verdict = 'FAIL'; $why += 'no presented frames (no hitch summary in the log)' }
 if (-not $stopped -and -not $exitedAtLimit -and -not $Script) { $verdict = 'FAIL'; $why += "the game exited by itself after less than $Seconds s (code $code)" }
+if ($exitedAtLimit -and $code -ne 0) { $verdict = 'FAIL'; $why += "the game exited by itself at the $Seconds s limit with code $code" }
 if ($test) {
     if ($test.verdict -ne 'pass') { $verdict = 'FAIL'; $why += "testtools verdict: $($test.verdict) (exit $($test.exit_code))" }
 } elseif ($Script) { $verdict = 'FAIL'; $why += 'no testtools result.json' }
