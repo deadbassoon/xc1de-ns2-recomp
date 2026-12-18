@@ -246,8 +246,11 @@ struct Renderer::Impl {
     std::function<void(const FrameInfo&)> overlay;
 
     // pending capture
-    // set by the thread that asks for a screenshot, read by end_frame and by capture_pending() (overlay, presenting thread)
+    // set by the thread that asks for a screenshot, read by end_frame and by capture_pending() (overlay, presenting thread). cap_mu guards the
+    // fields below and the flag's changes: end_frame takes the request (moves the fields out and clears the flag) under it, so a request or a
+    // cancel from another thread never meets a half-taken one (issue 0090).
     std::atomic<bool> cap_pending{false};
+    std::mutex cap_mu;
     std::string cap_path;
     std::vector<uint8_t>* cap_out = nullptr;
     uint32_t* cap_w = nullptr;
@@ -893,14 +896,38 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
     s.info.scene_depth_view = VK_NULL_HANDLE;
     s.info.scene_depth_layout = VK_IMAGE_LAYOUT_UNDEFINED;
 
-    const bool capturing = s.cap_pending.load(std::memory_order_acquire) && (s.headless || s.capture_supported);
+    // Take a pending capture request: this frame owns it from here, and a new request can be made for a later frame. A request that cannot
+    // be taken is dropped and logged, never left pending (a pending flag that nothing clears held every later @shot for 1 s, issue 0090).
+    bool capturing = false;
+    std::string cap_path;
+    std::vector<uint8_t>* cap_out = nullptr;
+    uint32_t* cap_w = nullptr;
+    uint32_t* cap_h = nullptr;
+    if (s.cap_pending.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> lk(s.cap_mu);
+        if (s.cap_pending.load(std::memory_order_relaxed)) {
+            cap_path = std::move(s.cap_path);
+            s.cap_path.clear();
+            cap_out = s.cap_out;
+            cap_w = s.cap_w;
+            cap_h = s.cap_h;
+            s.cap_out = nullptr;
+            s.cap_w = s.cap_h = nullptr;
+            s.cap_pending.store(false, std::memory_order_release);
+            capturing = s.headless || s.capture_supported;
+            if (!capturing) {
+                NXLOG_W(kTag, "screenshot dropped: the swapchain cannot be read back (no TRANSFER_SRC usage)");
+                if (!cap_path.empty()) g_png_writes.fetch_sub(1);
+            }
+        }
+    }
     Buffer cap;
     const uint32_t w = s.extent.width, h = s.extent.height;
     const uint32_t bpp = s.format == VK_FORMAT_R16G16B16A16_SFLOAT ? 8u : 4u;
     if (capturing) {
         if (s.dev->create_buffer(static_cast<VkDeviceSize>(w) * h * bpp, VK_BUFFER_USAGE_TRANSFER_DST_BIT, MemoryUse::Readback, &cap, "screenshot") != VK_SUCCESS) {
-            NXLOG_E(kTag, "screenshot buffer allocation failed");
-            if (!s.cap_path.empty()) g_png_writes.fetch_sub(1);
+            NXLOG_E(kTag, "screenshot buffer allocation failed: screenshot dropped");
+            if (!cap_path.empty()) g_png_writes.fetch_sub(1);
         }
     }
     if (cap) {
@@ -1170,8 +1197,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         }
         if (!cap_ok) {
             s.dev->destroy_buffer(cap);
-            if (!s.cap_path.empty()) g_png_writes.fetch_sub(1);
-            s.cap_pending.store(false, std::memory_order_relaxed);
+            if (!cap_path.empty()) g_png_writes.fetch_sub(1);
             return;
         }
         std::vector<uint8_t> raw(static_cast<size_t>(w) * h * bpp);
@@ -1189,8 +1215,8 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
             std::vector<uint8_t> map;
             extras::HdrCaptureStats cs;
             if (extras::decode_hdr_capture(cf, raw.data(), w, h, hs.paper_white_nits, &lin, &px, &map, &cs)) {
-                if (!s.cap_path.empty()) {
-                    std::string base = s.cap_path;
+                if (!cap_path.empty()) {
+                    std::string base = cap_path;
                     if (base.size() > 4 && base.compare(base.size() - 4, 4, ".png") == 0) base.resize(base.size() - 4);
                     save_png_rgba(base + ".hdrmap.png", map.data(), w, h);
                     extras::write_pfm(base + ".pfm", lin, w, h, hs.paper_white_nits / 100.0f);
@@ -1205,20 +1231,16 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
                 for (size_t i = 0; i < px.size(); i += 4) std::swap(px[i], px[i + 2]);
             for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
         }
-        if (!s.cap_path.empty()) {
+        if (!cap_path.empty()) {
             // the PNG encode takes seconds: write it on a worker so the frame is not held up (wait_screenshot_writes before exit)
-            std::thread([path = s.cap_path, data = s.cap_out ? px : std::move(px), w, h]() {
+            std::thread([path = cap_path, data = cap_out ? px : std::move(px), w, h]() {
                 if (save_png_rgba(path, data.data(), w, h)) NXLOG_I(kTag, "screenshot %ux%u written to %s", w, h, path.c_str());
                 g_png_writes.fetch_sub(1);
             }).detach();
         }
-        if (s.cap_out) *s.cap_out = std::move(px);
-        if (s.cap_w) *s.cap_w = w;
-        if (s.cap_h) *s.cap_h = h;
-        s.cap_pending.store(false, std::memory_order_relaxed);
-        s.cap_path.clear();
-        s.cap_out = nullptr;
-        s.cap_w = s.cap_h = nullptr;
+        if (cap_out) *cap_out = std::move(px);
+        if (cap_w) *cap_w = w;
+        if (cap_h) *cap_h = h;
         s.st.screenshots++;
     }
 }
@@ -1272,17 +1294,39 @@ uint32_t Renderer::image_count() const { return static_cast<uint32_t>(impl_->tar
 uint32_t Renderer::frames_in_flight() const { return impl_->desc.frames_in_flight; }
 bool Renderer::headless() const { return impl_->headless; }
 
+// A request still pending is replaced by a new one; its file was counted in g_png_writes and will not be written: uncount it, else
+// wait_screenshot_writes waits its full 60 s at exit.
+static void cap_uncount_locked(const std::atomic<bool>& pending, const std::string& path) {
+    if (pending.load(std::memory_order_relaxed) && !path.empty()) g_png_writes.fetch_sub(1);
+}
+
 void Renderer::request_screenshot(const std::string& png_path) {
+    std::lock_guard<std::mutex> lk(impl_->cap_mu);
+    cap_uncount_locked(impl_->cap_pending, impl_->cap_path);
     g_png_writes.fetch_add(1);   // until the worker has written the file (wait_screenshot_writes)
     impl_->cap_path = png_path;
     impl_->cap_pending.store(true, std::memory_order_release);   // after the path is set: end_frame reads the path once it sees the flag
 }
 
 void Renderer::capture_next_frame(std::vector<uint8_t>* rgba, uint32_t* width, uint32_t* height) {
+    std::lock_guard<std::mutex> lk(impl_->cap_mu);
+    cap_uncount_locked(impl_->cap_pending, impl_->cap_path);
+    impl_->cap_path.clear();
     impl_->cap_out = rgba;
     impl_->cap_w = width;
     impl_->cap_h = height;
     impl_->cap_pending.store(true, std::memory_order_release);
+}
+
+bool Renderer::cancel_capture() {
+    std::lock_guard<std::mutex> lk(impl_->cap_mu);
+    if (!impl_->cap_pending.load(std::memory_order_relaxed)) return false;
+    cap_uncount_locked(impl_->cap_pending, impl_->cap_path);
+    impl_->cap_path.clear();
+    impl_->cap_out = nullptr;
+    impl_->cap_w = impl_->cap_h = nullptr;
+    impl_->cap_pending.store(false, std::memory_order_release);
+    return true;
 }
 
 bool Renderer::capture_pending() const { return impl_->cap_pending.load(std::memory_order_relaxed); }

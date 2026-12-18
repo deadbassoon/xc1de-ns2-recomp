@@ -370,12 +370,15 @@ public:
     bool headless() const;
 
     // Screenshot: the image of the next frame that ends after this call is read back and written as a PNG (RGBA8, opaque).
-    // The frame waits for the copy, so the file exists when end_frame returns. capture_next_frame returns the pixels instead
+    // The PNG is written on a worker (wait_screenshot_writes waits for it); a request that cannot be taken is logged and dropped, and a
+    // new request replaces one still pending. capture_next_frame returns the pixels instead
     // (tightly packed RGBA8 rows) into *out, filled when end_frame of that frame returns.
     void request_screenshot(const std::string& png_path);
     void capture_next_frame(std::vector<uint8_t>* rgba, uint32_t* width, uint32_t* height);
     // True while a screenshot or a frame capture is requested and has not been taken yet (safe from any thread).
     bool capture_pending() const;
+    // Drops a request that has not been taken yet (its file is not written); false when none was pending. Safe from any thread.
+    bool cancel_capture();
 
     RendererStats stats() const;
     void wait_idle();
