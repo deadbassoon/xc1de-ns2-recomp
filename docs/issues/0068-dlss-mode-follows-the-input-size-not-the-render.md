@@ -2,7 +2,7 @@
 id: 0068
 title: DLSS mode follows the input size, not the render quality: stuck in Performance after Load Game
 type: bug
-status: fix-ready
+status: verifying
 severity: S3
 area: gfx
 found_in: HEAD@62b3b51
@@ -103,3 +103,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-15 18:13: new
 - 2026-12-18 01:20 (main session): fix on feature/dlss-dlaa-vp, review finding fixed (hysteresis), regression run passes; fix-ready.
+- 2026-12-18 06:26: status fix-ready -> verifying

@@ -2,7 +2,7 @@
 id: 0105
 title: Draws skipped while their pipeline compiles can lose a one-shot bake (xc3 pipe_skip)
 type: bug
-status: fix-ready
+status: verifying
 severity: S3
 area: gfx
 found_in: dev@3fb1287
@@ -99,3 +99,4 @@ The cold-cache run above with `nvn.defer_log=1000`, then the skipped draws witho
 ## History
 - 2026-12-18 00:18: new
 - 2026-12-18 00:50 (main session): probe, cold-cache runs, fix (`[nvn] pipe_skip = recent`), review fixed, fix-ready.
+- 2026-12-18 06:26: status fix-ready -> verifying
