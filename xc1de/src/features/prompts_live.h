@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <thread>
 #include <vector>
 
@@ -366,6 +367,15 @@ inline std::vector<uint8_t> render_cell(uint32_t cell, const Art &art, int look,
     }
     return rgba;
 }
+// A pad SDL could not type (Other) is still a Nintendo Switch pad when its name says so. Over Bluetooth Windows often
+// reports the Pro Controller / Joy-Con without the USB ids SDL matches by, and SDL then types it Standard; the name is
+// the fallback that keeps a Switch pad a Switch pad instead of falling back to the Xbox layout (upstream PR #17; dev applies
+// it where each pad's kind is read, features/input.cpp, so the confirm swap follows it too).
+inline bool is_switch_pad_name(const char *name) {
+    if (!name) return false;
+    return std::strstr(name, "Joy-Con") != nullptr || std::strstr(name, "Pro Controller") != nullptr;
+}
+
 // pad_kind: the nxrt::input::PadKind Auto follows, -1 for no pad.
 inline Style resolve_style(const nxrt::play::LivePadConfig &pcfg, int pad_kind) {
     switch (pcfg.prompt_style) {
