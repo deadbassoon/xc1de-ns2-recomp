@@ -56,8 +56,9 @@ golden compare), with both run results; or why it cannot be automated + its entr
   The fix removes the race whatever the timing; if `gfx_scene` fails again, this issue reopens with the failing subtest's output.
 - Found on the way (2026-12-17 evening, the user on a Thor remote session): `play_pad_live` failed 2 cases in every run, dev's build too
   (`info[0].name` not "virtual" :172, `gamepad_count() == 0` after unplugging :276). An outside Xbox 360 pad (045E:028E, the id a
-  remote-play host's emulated pad uses) passes the group's device filter. The group now counts the pads listed before it attaches its
-  virtual one: the wait and the unplug check use that count, the "player one is the virtual pad" case skips while one is there.
+  remote-play host's emulated pad uses) passes the group's device filter. The group now tells its virtual pad from others by instance id
+  at check time (review: a late-announced pad): the attach wait waits for the virtual pad itself, the unplug check asks that it is gone,
+  the "player one is the virtual pad" case skips while another pad is listed.
   After: `unit-tests.ps1` 171/171 with that pad attached, play_pad_live 9 passed, 1 skipped.
 - `gfx_present` and `gfx_pacing` each failed once in those 3 runs (the display had just changed to the remote session); not chased
   here: the 2026-12-16 handoff saw gfx_pacing flake with OBS sharing the GPU. Pacing tests on a changing display are environmental.

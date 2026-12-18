@@ -56,9 +56,22 @@ struct Pad {
     SDL_Joystick* joy = nullptr;
 };
 Pad g_pad;
-// Pads already listed before the virtual one is attached: an Xbox 360 pad passes the device filter below, and a remote-play host's
-// emulated pad is one (045E:028E). Cases that need the virtual pad alone skip while one is there (issue 0103).
-int g_foreign = 0;
+
+// Pads listed now other than the virtual one, told apart by instance id at the time of the check (one may be announced late): an
+// Xbox 360 pad passes the device filter below, and a remote-play host's emulated pad is one (045E:028E). *mine: the virtual pad is
+// listed. Cases that need the virtual pad alone skip while another is there (issue 0103).
+size_t outside_pads(bool* mine = nullptr) {
+    nxrt::input::GamepadInfo info[8];
+    const size_t n = nxrt::input::gamepad_list(info, 8);
+    size_t others = 0;
+    bool found = false;
+    for (size_t i = 0; i < n; ++i) {
+        if (g_pad.id && info[i].id == static_cast<uint32_t>(g_pad.id)) found = true;
+        else ++others;
+    }
+    if (mine) *mine = found;
+    return others;
+}
 
 bool setup() {
     static bool done = false, ok = false;
@@ -91,21 +104,18 @@ bool setup() {
     d.nsensors = 2;
     d.sensors = sensors;
     d.Rumble = rumble_cb;
-    for (int i = 0; i < 5; ++i) {       // let SDL announce the pads already attached first
-        platform::pump_events();
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    g_foreign = nxrt::input::gamepad_count();
     g_pad.id = SDL_AttachVirtualJoystick(&d);
     if (!g_pad.id) return false;
     g_pad.joy = SDL_OpenJoystick(g_pad.id);
     if (!g_pad.joy) return false;
-    for (int i = 0; i < 50; ++i) {      // SDL announces the pad on the next pump
+    bool mine = false;
+    for (int i = 0; i < 50; ++i) {      // SDL announces the pad on the next pump; wait for this pad, not any pad
         platform::pump_events();
-        if (nxrt::input::gamepad_count() > g_foreign) break;
+        outside_pads(&mine);
+        if (mine) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    ok = nxrt::input::gamepad_count() > g_foreign;
+    ok = mine;
     return ok;
 }
 
@@ -175,7 +185,7 @@ bool probe_kind(uint16_t vendor, uint16_t product, nxrt::input::PadKind* out) {
 
 NXTEST(virtual_pad_is_seen_and_player_one_is_connected) {
     CHECK(setup());
-    if (g_foreign) {
+    if (outside_pads() > 0) {
         nxtest::skip("another Xbox 360 pad is attached (a controller or a remote-play host's emulated pad): it may be listed first");
         return;
     }
@@ -285,7 +295,9 @@ NXTEST(unplugging_the_pad_clears_the_state) {
     g_pad.joy = nullptr;
     SDL_DetachVirtualJoystick(g_pad.id);
     for (int i = 0; i < 5; ++i) s = sample();
-    CHECK(nxrt::input::gamepad_count() == g_foreign);   // only the pads that were there before the virtual one
+    bool mine = true;
+    outside_pads(&mine);
+    CHECK(!mine);                                                // the virtual pad is gone (an outside pad may stay listed)
     CHECK((s.npad[0].buttons & hid::btn(hid::kBtnA)) == 0);      // nothing stays latched
     CHECK(s.npad[0].connected);                                  // the keyboard still plays as player one
 }
