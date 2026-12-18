@@ -319,12 +319,12 @@ Your log shows `nvn.pool: mirror_capture: off`, the mode used when the pool copi
 
 If you want to try something in the meantime: `mirror_cpu_snapshot = 0` under `[nvn]` in `nxrt.ini` was clean in one test on my fork. I have not measured its frame-rate cost, and that test predates another fix on my fork, so it may not be enough on its own.
 
-## C1 review answer on PR #18 (draft, 2026-12-18)
-Branch `pr/nvn-launch-defaults-r2` fee1cf7 (on aa2d1d3; not pushed yet). Tested on main d23ee0c + the two commits, the install's exe, the five
+## C1 review answer on PR #18 (posted 2026-12-18)
+Branch `pr/nvn-launch-defaults-r2` fee1cf7 (on aa2d1d3; pushed to mine 2026-12-18, comment 7853653678). Tested on main d23ee0c + the two commits, the install's exe, the five
 `[nvn]` keys dropped from the sandbox ini (= an upstream install), DLSS preset `default`; runs under `F:\Games\XB\work\sandbox\dev\runs`
 20261218-1105..1208 (shots deleted after the scan).
 
-### Comment (draft)
+### Comment (as posted)
 
 Thanks for testing, and for the numbers. I've pushed fee1cf7 with all three points:
 
