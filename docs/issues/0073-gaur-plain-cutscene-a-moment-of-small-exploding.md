@@ -833,3 +833,9 @@ bars or blue strands from the hair for single frames. Also look once at the earl
   12/15 broken on 2026-12-16) 171834 **clean** too (70.8 fps). So that display setup does not reproduce form A on either codebase;
   the before/after on upstream code is still owed. The reporter's log (#13): `mirror_capture: off`, 60 fps, 4K HDR10, DLSS.
   PR and comment drafts: `docs/plans/upstream-pr-texts.md` F1. Nothing pushed or posted.
+- 2026-12-17 ~18:30 (main session): the 4K monitor was the main display all along (user), so the 60 Hz guess above is wrong;
+  upstream's DLL simply runs ~55 fps here (dev ~71-83). Yesterday's broken dev runs (173916, 161200) and today's clean dev run
+  171834 have the same settings and frame counts (~25k): the difference is code, i.e. c8c6679 (form B, the dropped barriers of
+  `barrier_keeps_pass`, our default on) is in today's build. So the 2026-12-16 'before' of part A may have needed form B too.
+  Upstream main: 181535 clean (4 of 4), 182045 with `nvn.barrier_keeps_pass=1` clean (the key's effect not confirmed in the log).
+  F1 draft updated to say main did not reproduce here; the PR rests on the mechanism, the unit test and the report.

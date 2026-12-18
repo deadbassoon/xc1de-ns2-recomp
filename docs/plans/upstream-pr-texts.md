@@ -255,8 +255,8 @@ held until upstream answers on C2), D1 debug mode, D4 keys.tsv generator, F1 dev
 Branch `pr/snapshot-uniform-slack` 84857bb (base origin/main d566fdf; worktree `.claude/worktrees/pr-snap-uniforms`). Port of
 dev 16d31b8 (issue 0073 part A) without the probes (`trace_vb_clobber`, `snap_paths`) and without the leftover
 `VK_BUFFER_USAGE_TRANSFER_DST_BIT` of the removed snap_paths bit 16 experiment. 6 files, +66 / -15 plus the new header and test.
-**Not posted. Open before posting: a before/after on upstream's own code** (2026-12-17: not reproducible in the sandbox that day, see
-the issue's log; the reporter's log shows `mirror_capture: off`, 60 fps, 4K HDR10, DLSS).
+**Not posted.** No before/after on upstream's own code: main did not reproduce in 5 sandbox runs on 2026-12-17 (issue 0073 log);
+the PR text says so. The reporter's log shows `mirror_capture: off`, 60 fps, 4K HDR10, DLSS.
 
 ### PR description (draft)
 
@@ -296,7 +296,11 @@ with `mirror_capture = 0`, a screenshot every 10 frames):
   scripted camera turn in Colony 9: 99.3 / 99.3 fps mean, 1% low 75.5 / 75.2). Played: clean in the Event Theater.
 - This branch (main + this commit): builds; a 300 s scripted run passes with no errors, the close-up is clean, the log shows
   `ubo_blocks 0`, same frame rate as main.
-- <BEFORE/AFTER ON MAIN: to fill in, or state that main did not reproduce it on this machine.>
+- On main I could not reproduce it on this machine: 5 runs of the same script with the capture off (one of them with
+  `barrier_keeps_pass = 1`) were clean, at ~55 fps. My fork's old behaviour is clean here too since a separate barrier fix went
+  in, so the "before" above (measured before that fix) may have needed both. The report itself (RTX 5080, 60 fps, HDR10, DLSS,
+  the barrier option at its default) shows it on main. The change rests on the mechanism (the shader reads 64 B past its block,
+  and a record-time snapshot holds older bytes there than the pool at GPU time) and on the unit test.
 
 Not tested: AMD and Intel GPUs, other drivers, a Steam Deck / Linux, HDR on (my runs were SDR).
 
