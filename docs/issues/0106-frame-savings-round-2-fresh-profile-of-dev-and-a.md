@@ -2,11 +2,11 @@
 id: 0106
 title: Frame savings round 2: fresh profile of dev and a ranked list of hot game functions for host replacement
 type: chore
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@eb9897d
-branch:
+branch: feature/perf-round2
 plan:
 reports: []
 soak:
@@ -79,3 +79,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-18 15:43: new
 - 2026-12-18 15:43: status new -> triaged
+- 2026-12-18 15:43: status triaged -> in-progress; branch  -> feature/perf-round2
