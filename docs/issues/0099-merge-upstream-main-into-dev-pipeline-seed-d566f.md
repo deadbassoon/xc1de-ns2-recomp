@@ -2,11 +2,11 @@
 id: 0099
 title: Merge upstream main into dev: pipeline seed (d566fdf) and the two merged upstream PRs
 type: chore
-status: triaged
+status: in-progress
 severity: S4
 area: setup
 found_in: dev@76f238b
-branch:
+branch: feature/upstream-merge-2
 plan: docs/plans/upstream-scan-2026-12-17.md
 reports: []
 soak:
@@ -106,3 +106,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
   XC1's scene scale is 3.000 (`nvn.tex: render scale 3.000`), an integer, and the user has reported no lines on rock; xc3's lines came
   from 1.5x scaling of its 320x180 AO masks. Nothing of 0099 left but the user's install.
 - 2026-12-18 16:10 (main session): round 2: main fast-forwarded to d23ee0c (5 new upstream commits, two are our PRs #19 / #22 merged); next action in the Summary.
+- 2026-12-18 15:18: status triaged -> in-progress; branch  -> feature/upstream-merge-2

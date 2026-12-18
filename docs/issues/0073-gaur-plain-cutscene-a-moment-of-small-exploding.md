@@ -842,3 +842,4 @@ bars or blue strands from the hair for single frames. Also look once at the earl
 - 2026-12-17 ~18:40 (main session, user's go): `pr/snapshot-uniform-slack` pushed to `mine`; upstream PR #22 opened ("Aims to fix #13",
   states main did not reproduce here); softened comment posted on #13 asking the reporter to test.
 - 2026-12-17 (main session): its sandbox runs were deleted for disk space (F: was filling up); the numbers quoted here are what remains.
+- 2026-12-18 (issue 0099 round 2): upstream merged this fix as #22 (172eb3d). Dev keeps its own (larger) form; upstream's nvn_snap_rules.h and test_nvn_snap_rules.cpp are identical to dev's apart from comments, so nothing to take.
