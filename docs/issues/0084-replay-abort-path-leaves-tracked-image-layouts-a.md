@@ -61,3 +61,16 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-16 10:01: new
 - 2026-12-17: Issue review: tail of the MT replay group (0051); only matters in thread mode and after a throw.
+- 2026-12-18 01:20 (main session, read only): design for whoever takes it.
+  - Every tracked layout change goes through `move_layout` (nvn_gpu_texture.cpp:998, `g.layout = to`) on the front, at record time.
+    **Synced end** (nvn_gpu.cpp ~1095, the `catch` around `record(f)`): a per-submission journal fixes it. `move_layout` appends
+    (TexGpu*, VkImage, old layout) on a TexGpu's first change in the submission (a flag per TexGpu stamped with the submission serial);
+    `replay_begin_submit` clears it; the catch restores each entry whose `g.img.image` is still the journaled image (a rescale or
+    remake mid-submission set its own layout). Lifetime: TexGpu objects are retired by serial (defer_destroy), not freed during a
+    recording, so the pointers hold until the restore; check that before relying on it.
+  - **Async end** (thread mode, `g_async_fault`, nvn_gpu.cpp ~1035): the fault is seen when the front starts a later submission, so the
+    submissions recorded in between already contain barriers from the dropped layouts; no restore can fix those. Options: (a) keep the
+    journals of the submissions still in flight and, on a fault, set every journaled texture's tracked layout to UNDEFINED (a barrier
+    from UNDEFINED is always valid; the content is lost, on a path where a submission was already lost), or (b) make the back end's
+    record not throw (catch per record and skip only that command). (b) also keeps the content.
+  - Not done tonight: S4, reached only through a throw (bad_alloc; `[nvn] test_throw_every` in tests).
