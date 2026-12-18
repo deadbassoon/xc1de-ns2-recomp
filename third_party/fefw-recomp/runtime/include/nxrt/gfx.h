@@ -391,6 +391,8 @@ bool save_png_rgba(const std::string& path, const uint8_t* rgba, uint32_t w, uin
 // A PNG written on a worker thread: bracket it so wait_screenshot_writes (test runner exit, runtime shutdown) waits for it.
 void png_job_begin();
 void png_job_end();
+// Waits (at most 60 s) until every screenshot and PNG job above is on disk; run_scene's screenshot is written on such a worker.
+void wait_screenshot_writes();
 bool load_png_rgba(const std::string& path, std::vector<uint8_t>* rgba, uint32_t* w, uint32_t* h);
 struct ImageDiff {
     uint32_t width = 0, height = 0;

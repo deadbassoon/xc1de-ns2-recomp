@@ -50,7 +50,11 @@ inline bool capture_scene(SceneRunDesc d, std::vector<uint8_t>* px, uint32_t* w,
     d.screenshot_frame = 60;
     d.screenshot_path = tmp;
     d.frames = 61;
+    // The renderer writes the PNG on a worker thread: read it only once that write is done, and never the previous capture's
+    // file under the same name (issue 0103: random subtests failed, or compared stale pictures).
+    std::remove(tmp.c_str());
     const SceneRunResult r = run_scene(d);
+    wait_screenshot_writes();
     if (out) *out = r;
     if (!r.ok) {
         std::printf("    run failed: %s\n", r.error.c_str());

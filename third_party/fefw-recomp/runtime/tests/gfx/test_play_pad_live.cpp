@@ -56,6 +56,9 @@ struct Pad {
     SDL_Joystick* joy = nullptr;
 };
 Pad g_pad;
+// Pads already listed before the virtual one is attached: an Xbox 360 pad passes the device filter below, and a remote-play host's
+// emulated pad is one (045E:028E). Cases that need the virtual pad alone skip while one is there (issue 0103).
+int g_foreign = 0;
 
 bool setup() {
     static bool done = false, ok = false;
@@ -88,16 +91,21 @@ bool setup() {
     d.nsensors = 2;
     d.sensors = sensors;
     d.Rumble = rumble_cb;
+    for (int i = 0; i < 5; ++i) {       // let SDL announce the pads already attached first
+        platform::pump_events();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    g_foreign = nxrt::input::gamepad_count();
     g_pad.id = SDL_AttachVirtualJoystick(&d);
     if (!g_pad.id) return false;
     g_pad.joy = SDL_OpenJoystick(g_pad.id);
     if (!g_pad.joy) return false;
     for (int i = 0; i < 50; ++i) {      // SDL announces the pad on the next pump
         platform::pump_events();
-        if (nxrt::input::gamepad_count() > 0) break;
+        if (nxrt::input::gamepad_count() > g_foreign) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    ok = nxrt::input::gamepad_count() > 0;
+    ok = nxrt::input::gamepad_count() > g_foreign;
     return ok;
 }
 
@@ -167,6 +175,10 @@ bool probe_kind(uint16_t vendor, uint16_t product, nxrt::input::PadKind* out) {
 
 NXTEST(virtual_pad_is_seen_and_player_one_is_connected) {
     CHECK(setup());
+    if (g_foreign) {
+        nxtest::skip("another Xbox 360 pad is attached (a controller or a remote-play host's emulated pad): it may be listed first");
+        return;
+    }
     nxrt::input::GamepadInfo info[4];
     CHECK(nxrt::input::gamepad_list(info, 4) >= 1);
     CHECK(std::strstr(info[0].name, "virtual") != nullptr);
@@ -273,7 +285,7 @@ NXTEST(unplugging_the_pad_clears_the_state) {
     g_pad.joy = nullptr;
     SDL_DetachVirtualJoystick(g_pad.id);
     for (int i = 0; i < 5; ++i) s = sample();
-    CHECK(nxrt::input::gamepad_count() == 0);
+    CHECK(nxrt::input::gamepad_count() == g_foreign);   // only the pads that were there before the virtual one
     CHECK((s.npad[0].buttons & hid::btn(hid::kBtnA)) == 0);      // nothing stays latched
     CHECK(s.npad[0].connected);                                  // the keyboard still plays as player one
 }
