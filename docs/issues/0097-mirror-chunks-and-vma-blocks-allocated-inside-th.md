@@ -71,6 +71,6 @@ golden compare), with both run results; or why it cannot be automated + its entr
   models), never chunk growth alone. XC3's pattern (a cutscene frame of 121-216 ms whose only cost was `mirror_chunk ->
   vkAllocateMemory`) does not show in XC1DE. Top hitch causes here: texture uploads (142), pipeline creation (91), pool imports (74).
   A reserve could shave part of a few loading hitches at most; not worth the port on this evidence. **wontfix** (reopen if a hitch
-  line shows `pool_mirror_chunks_mb` alone, or the 4K A/B of a cutscene says otherwise). The 64 MiB `vma_block_mb` question goes with
-  it: no hitch shows VMA block creation.
+  line shows `pool_mirror_chunks_mb` alone, or the 4K A/B of a cutscene says otherwise). The 64 MiB `vma_block_mb` question is open:
+  the hitch lines have no VMA-block counter, so block creation is not visible there (it would show in the 4K A/B's worst frames).
 - 2026-12-17 21:16: status triaged -> wontfix
