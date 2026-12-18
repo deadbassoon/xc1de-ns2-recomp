@@ -5199,6 +5199,23 @@ const ShaderInfo* passthrough_tcs_for(const ShaderInfo* vs, const ShaderInfo* te
     cache.emplace(key, std::move(si));
     return out;
 }
+// [nvn] pipe_skip (issue 0105, after xc3-ns2-recomp 3363b3e): may this draw be skipped while its pipeline is linked from parts that
+// the background threads still compile ([nvn] gpl_async)? `recent` (default): only when every target was drawn in the last 2 presents,
+// so the next frame's draw stands in for it; a draw into a target the game draws once or rarely (XC1DE: the 512x256 toon ramps at boot,
+// 640x360 RGBA16F bakes) compiles here instead of being lost. `all`: skip whatever the target (the old behaviour). `never`: never skip.
+bool pipe_may_defer() {
+    static const int mode = [] {
+        const std::string v = nxrt::config_get_str("nvn", "pipe_skip", "recent");
+        return v == "all" ? 1 : v == "never" ? 2 : 0;
+    }();
+    if (mode != 0) return mode == 1;
+    const uint64_t now = counters().presents.load(std::memory_order_relaxed) + 1;
+    auto recent = [now](const Texture* t) { return !t || (t->drawn_present != 0 && now - t->drawn_present <= 2); };
+    for (uint32_t i = 0; i < S.ncolor; ++i)
+        if (!recent(S.color_tex[i].get())) return false;
+    return recent(S.depth_tex.get());
+}
+
 const ShaderInfo* tcs_now() { return S.stage[kTessCtl] ? S.stage[kTessCtl] : g_gen_tcs; }
 
 bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* topo_out) {
@@ -5401,7 +5418,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
         ++g_rs.keys;
         GraphicsKey key;
         { RsScope rs(kRsKey); build_key(key, topo); }
-        { RsScope rs(kRsLookup); g_pipe = graphics_pipeline(key, *pl); }
+        { RsScope rs(kRsLookup); g_pipe = graphics_pipeline(key, *pl, pipe_may_defer()); }
         g_pipe_key = key;             // [nvn] earlyz: the depth pre-pass runs this key with the colour writes masked off
         g_pipe_key_valid = true;
         g_pipe_xfb = key.xfb != 0;
@@ -5473,6 +5490,12 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
         }
     }
     if (!g_pipe) return false;
+    {   // [nvn] pipe_skip: the present each target was last drawn
+        const uint64_t drawn = counters().presents.load(std::memory_order_relaxed) + 1;
+        for (uint32_t i = 0; i < S.ncolor; ++i)
+            if (Texture* t = S.color_tex[i].get()) t->drawn_present = drawn;
+        if (S.depth_tex) S.depth_tex->drawn_present = drawn;
+    }
     // a draw inside a stream-out section that has no stream-out variant and nothing to render to has no effect
     if (g_xfb_active && !g_pipe_xfb && !P.ncolor && !S.depth_tex) return false;
     if (g_trace) {

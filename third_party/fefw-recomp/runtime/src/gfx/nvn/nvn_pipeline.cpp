@@ -1375,7 +1375,7 @@ VkPipeline build_graphics_pipeline(const GraphicsKey& key, const ProgLayout& lay
 namespace { thread_local bool t_pipe_deferred = false; }   // issue 0105: the last null graphics_pipeline() of this thread was a deferral
 bool graphics_pipeline_deferred() { return t_pipe_deferred; }
 
-VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout) {
+VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout, bool may_defer) {
     const uint64_t h = key.hash();
     GfxFastSlot& fs = g_gfx_fast[h & (kGfxFastSlots - 1)];
     if (fs.gen == g_gfx_fast_gen && fs.hash == h && fs.key == key) {
@@ -1417,7 +1417,7 @@ VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout) {
     }
     std::shared_ptr<PipeUpgrade> up;
     bool pending = false;
-    pipe = gpl_link(key, layout, later ? nullptr : &up, &pending); // linked from shader parts compiled ahead (null: not eligible or a part failed)
+    pipe = gpl_link(key, layout, later ? nullptr : &up, may_defer ? &pending : nullptr); // linked from shader parts compiled ahead (null: not eligible or a part failed)
     if (later) up = later;
     prewarm_record(key);                         // every key a draw asked for: the next run builds it from boot
     if (pending && !later) { t_pipe_deferred = true; return VK_NULL_HANDLE; }   // its parts are compiling in the background: the draw is skipped, the next one asks again

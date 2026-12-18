@@ -118,7 +118,9 @@ struct GraphicsKey {
 };
 
 // The pipeline for a key, created on first use (logged; counters). Null on failure (the draw is skipped).
-VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout);
+// may_defer false: a pipeline linked from shader parts is never left to the background threads ([nvn] gpl_async); a part that is
+// not compiled is compiled here, so the draw always runs (issue 0105: a draw into a target the game draws once, a bake).
+VkPipeline graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout, bool may_defer = true);
 // Whether the last VK_NULL_HANDLE graphics_pipeline() returned on this thread was a deferral (its parts still compiling under
 // [nvn] gpl_async: the draw is skipped and asks again) rather than a failure. Issue 0105.
 bool graphics_pipeline_deferred();
