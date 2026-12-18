@@ -71,7 +71,7 @@ feature); if not, it needs its own issue.
 - The user had not seen it before because their settings have `preset = K`.
 
 ## Root cause
-<!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+The DLSS mode was inferred from the input size alone: a menu rendered at 1920x1080 (Load Game) picked Performance, whose range reaches 1:1, and the native input stayed in it for the session (model M then drew black lines). See Fix for the viewport split (`temporal_dlss.cpp`, `evaluate`).
 
 ## Fix
 feature/dlss-dlaa-vp (57f1ce7, review fix 5d25618), temporal_dlss.cpp `Dlss::evaluate`: the alternative of the Summary, without part 1.
@@ -106,3 +106,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-18 06:26: status fix-ready -> verifying
 - 2026-12-18 15:00 (main session): verify step checked in the user's play log play-1797632952 (dev @ eb9897d, 14:29 on): every one of the 9 switches to `viewport 0 (upscale)` at a 1080p loading screen goes back to `viewport 2 (native input, DLAA)` 1.5-13 s later; no session-long Performance. Log check passes; resolving is the user's.
 - 2026-12-18 15:06: status verifying -> resolved
+- 2026-12-18 (issue 0099 round 2): upstream merged #19 (4b9eea8, K in Performance with native-size input). Not taken on dev: this fix draws a native input with DLAA on its own viewport and `dlss_mode::lm_allowed` keeps L/M off ~1:1 ranges, so #19 has nothing to do. Upstream 4f8ab45 (built-in upscaler when no mode takes the size) is ported onto this logic.

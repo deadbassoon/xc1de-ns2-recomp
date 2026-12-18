@@ -168,6 +168,10 @@ public:
     bool evaluate(VkCommandBuffer cb, const TemporalFrame& f) override {
         Sl& s = sl_state();
         if (failed_) return false;
+        // A size no mode takes (upstream 4f8ab45): the built-in upscaler keeps running until the game's render size is back in range.
+        if (unsupported_ && f.render.width == unsupported_in_.width && f.render.height == unsupported_in_.height && f.out.width == unsupported_out_.width &&
+            f.out.height == unsupported_out_.height)
+            return false;
         // DLSS-G consumes viewport 0 at present; keep SR tags/constants separate.
         const uint32_t base_vp = framegen_dlss() ? 1u : 0u;
         sl::FrameToken* frame = static_cast<sl::FrameToken*>(sl_frame_token());
@@ -248,6 +252,17 @@ public:
                 const bool known = !upscale || pick >= 0;
                 dlss_mode::remember(unheld_, known, f.out.width, f.out.height, f.render.width, f.render.height, static_cast<int>(m), rg);
             }
+            // No mode's range holds an upscaled input (the game's dynamic resolution went below DLSS's smallest size): NGX answers 0 x 0 and fails
+            // every frame with 0xbad00005, and the picture freezes. Leave the frame to the built-in upscaler instead (upstream 4f8ab45).
+            if (!dlaa_ && f.render.width < f.out.width && !in_range(rg, f.render)) {
+                if (!unsupported_)
+                    NXLOG_W(kTag, "%s: input %ux%u is outside every mode's range for %ux%u (nearest %s: %ux%u .. %ux%u): the built-in upscaler runs until it is back in range", name(),
+                            f.render.width, f.render.height, f.out.width, f.out.height, mode_name(m), rg.min_w, rg.min_h, rg.max_w, rg.max_h);
+                unsupported_ = true;
+                unsupported_in_ = f.render;
+                unsupported_out_ = f.out;
+                return false;
+            }
             if (!in_range(rg, f.render) && warn_.should(f.out.width, f.out.height, dlaa_))
                 NXLOG_W(kTag, "%s: input %ux%u is outside the range of mode %s for %ux%u (logged once per output size)", name(), f.render.width,
                         f.render.height, mode_name(m), f.out.width, f.out.height);
@@ -260,6 +275,7 @@ public:
             range_ = rg;   // the mode's real range: lm_ok and the keep test never see a range stretched over the input
         }
         }   // !native_in
+        unsupported_ = false;
         sl::Constants c;
         c.cameraViewToClip = mat(f.view_to_clip);
         c.clipToCameraView = mat(f.clip_to_view);
@@ -348,6 +364,8 @@ private:
     sl::DLSSMode last_mode_ = sl::DLSSMode::eCount;
     uint32_t preset_epoch_ = 0;
     VkExtent2D last_out_ = {};
+    bool unsupported_ = false;   // the last input size was outside every mode's range (see evaluate)
+    VkExtent2D unsupported_in_ = {}, unsupported_out_ = {};
     VkExtent2D native_out_ = {};       // issue 0068: the output size the native-input DLAA viewport is set up for (0: not yet)
     uint32_t native_epoch_ = 0;        // ... and the [dlss] preset epoch it was set with
     uint32_t last_vp_ = UINT32_MAX;    // the viewport the last frame used
