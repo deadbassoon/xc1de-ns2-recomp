@@ -157,6 +157,7 @@ void present_on_render_thread(Window* w, int index, bool again) {
         }
     }
     const uint64_t frame_start = FrameLimiter::now_ns();
+    nxrt::soak_note_presented(frame_wait);   // the presented cadence (after the limiter), for the hitch summary's presented 1% low
     if (!again) {
         const int64_t n = static_cast<int64_t>(counters().presents.load());
         if (shot_wanted(n)) {

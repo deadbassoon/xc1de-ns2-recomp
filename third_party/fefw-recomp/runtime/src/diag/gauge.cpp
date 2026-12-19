@@ -35,6 +35,9 @@ Registry& reg() {
 constexpr size_t kRing = 1 << 16;           // frames kept between two samples (enough for 6,500 fps at a 10 s window)
 std::atomic<uint64_t> g_ring_n{0};
 std::atomic<uint64_t> g_film_end{0};   // QPC ticks of the last film end, 0 before the first: the summaries tag themselves with its age
+std::atomic<uint64_t> g_pring_n{0};         // the same for the presented ring (stamped after the frame limiter), with the limiter's wait of each frame
+std::atomic<uint64_t> g_pring[kRing];
+std::atomic<uint32_t> g_pwait_us[kRing];
 std::atomic<uint64_t> g_ring[kRing];        // QueryPerformanceCounter ticks of each presented frame
 
 uint64_t qpc() {
@@ -213,6 +216,7 @@ void monitor_run(double summary_s) {
     auto next_summary = Clock::now() + period;
     auto last_line = Clock::now() - std::chrono::seconds(10);
     uint64_t last_n = g_ring_n.load(std::memory_order_acquire);
+    uint64_t pcur = g_pring_n.load(std::memory_order_acquire);
     bool seen_frames = last_n > 0;
     for (;;) {
         {
@@ -256,8 +260,14 @@ void monitor_run(double summary_s) {
                     const double age = static_cast<double>(hitch_ticks() - fe) / static_cast<double>(qpc_freq());
                     if (age >= 0.0 && age <= 120.0) snprintf(film, sizeof film, "  [film ended %.1f s before this window]", age);
                 }
-                NXLOG_I("hitch", "%llu frames in %.1f s: mean %.1f fps, 1%% low %.1f fps, worst %.1f ms, %zu over 2x the median (%.1f ms)%s",
+                NXLOG_I("hitch", "%llu frames in %.1f s: mean %.1f fps, arrival 1%% low %.1f fps, worst %.1f ms, %zu over 2x the median (%.1f ms)%s",
                         (unsigned long long)window_frames, st.span_s, st.mean_fps, st.low1_fps, st.worst_ms, st.over2x, st.median_ms, film);
+                {
+                    const PresentedStats ps = presented_stats_since(pcur);
+                    if (ps.frames)
+                        NXLOG_I("hitch", "presented: 1%% low %.1f fps, worst %.1f ms; headroom: limiter wait p1 %.2f ms, min %.2f ms (%llu frames)",
+                                ps.low1_fps, ps.worst_ms, ps.wait_p1_ms, ps.wait_min_ms, (unsigned long long)ps.frames);
+                }
                 // Where the average frame of the window went. The slow-frame lines above describe the tail; this is what an
                 // ordinary frame costs, which is what a steady 30 fps is made of.
                 if (window_frames) {
@@ -399,6 +409,40 @@ void soak_note_frame() {
     g_ring[n % kRing].store(t, std::memory_order_relaxed);
     g_ring_n.store(n + 1, std::memory_order_release);
     hitch_on_frame(t, prev_t, n + 1);
+}
+
+void soak_note_presented_at(uint64_t ticks, uint64_t wait_ns) {
+    const uint64_t n = g_pring_n.load(std::memory_order_relaxed);
+    g_pring[n % kRing].store(ticks, std::memory_order_relaxed);
+    g_pwait_us[n % kRing].store(static_cast<uint32_t>(std::min<uint64_t>(wait_ns / 1000, 0xFFFFFFFFu)), std::memory_order_relaxed);
+    g_pring_n.store(n + 1, std::memory_order_release);
+}
+void soak_note_presented(uint64_t wait_ns) { soak_note_presented_at(qpc(), wait_ns); }
+
+PresentedStats presented_stats_since(uint64_t& cursor, double ticks_per_s) {
+    PresentedStats ps;
+    if (ticks_per_s <= 0) ticks_per_s = qpc_freq();
+    const uint64_t n = g_pring_n.load(std::memory_order_acquire);
+    const uint64_t first = (n > cursor + kRing - 1) ? n - (kRing - 1) : cursor;
+    std::vector<double> dt, wt;
+    uint64_t prev = first > 0 ? g_pring[(first - 1) % kRing].load(std::memory_order_relaxed) : 0;
+    for (uint64_t i = first; i < n; i++) {
+        const uint64_t t = g_pring[i % kRing].load(std::memory_order_relaxed);
+        if (prev) dt.push_back(static_cast<double>(t - prev) * 1000.0 / ticks_per_s);
+        wt.push_back(g_pwait_us[i % kRing].load(std::memory_order_relaxed) / 1000.0);
+        prev = t;
+    }
+    cursor = n;
+    if (dt.empty()) return ps;
+    std::sort(dt.begin(), dt.end());
+    std::sort(wt.begin(), wt.end());
+    const double p99 = dt[std::min(dt.size() - 1, static_cast<size_t>(static_cast<double>(dt.size()) * 0.99))];
+    ps.frames = dt.size();
+    ps.low1_fps = p99 > 0 ? 1000.0 / p99 : 0;
+    ps.worst_ms = dt.back();
+    ps.wait_p1_ms = wt[static_cast<size_t>(static_cast<double>(wt.size()) * 0.01)];
+    ps.wait_min_ms = wt.front();
+    return ps;
 }
 
 size_t frame_times_recent(float* ms, size_t n) {

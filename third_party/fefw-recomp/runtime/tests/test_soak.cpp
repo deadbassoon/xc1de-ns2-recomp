@@ -248,3 +248,20 @@ NXTEST(diag_threads_dup_handles_survive_unregister) {
     CHECK(recs.empty());
     t.join();
 }
+
+// Issue 0107: the presented ring follows the limiter-regular stamps, not the arrival jitter fed to the arrival ring.
+NXTEST(presented_cadence_ignores_arrival_jitter) {
+    uint64_t cur = 0;
+    nxrt::presented_stats_since(cur, 1e6);   // drain whatever earlier tests left
+    uint64_t t = 1000000;
+    for (int i = 0; i < 200; i++) {
+        t += 8000;                                              // 8 ms at 1e6 ticks/s: a regular cadence
+        nxrt::soak_note_presented_at(t, i % 50 == 0 ? 500 : 3000000);   // the limiter waited 3 ms, 0.5 us on a few frames
+    }
+    const nxrt::PresentedStats ps = nxrt::presented_stats_since(cur, 1e6);
+    CHECK(ps.frames == 199 || ps.frames == 200);
+    CHECK(ps.low1_fps > 124.0 && ps.low1_fps < 126.0);
+    CHECK(ps.worst_ms < 8.01);
+    CHECK(ps.wait_min_ms < 0.01);
+    CHECK(ps.wait_p1_ms < 0.01);
+}

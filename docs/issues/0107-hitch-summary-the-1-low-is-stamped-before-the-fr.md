@@ -2,11 +2,11 @@
 id: 0107
 title: hitch summary: the 1% low is stamped before the frame limiter; add the presented cadence and the chains' headroom
 type: bug
-status: triaged
+status: fix-ready
 severity: S3
 area: tooling
 found_in: dev@eb9897d
-branch:
+branch: feature/hitch-cadence
 plan:
 reports: []
 soak:
@@ -56,6 +56,7 @@ p99.9 8.83, max 8.90; present-call return intervals p99 8.72, max 9.72; limiter 
 The ring stamp sits at the entry of the present path (`nvn_present.cpp:137`), before `lim->begin_frame_nohook()` (`:152`). [read in code]
 
 ## Fix
+Done (proposal kept below). Second ring `g_pring` + limiter wait ring in `gauge.cpp`, stamped by `soak_note_presented(frame_wait)` right after `frame_start` in `nvn_present.cpp`. The 10 s summary now prints `arrival 1% low` (old figure, renamed) and a second line `presented: 1% low X fps, worst Y ms; headroom: limiter wait p1 A ms, min B`. agent-run prints it and writes `last_presented` to summary.json; TESTING.md says to quote the presented number. The present-wait p1 of nvn.gprof was not added. F10 counter (`overlay.cpp:2240`): its clock is `steady_clock` at overlay record time, which runs after the limiter and frame acquire, so it is not biased the way the arrival ring is (small jitter from acquire/transition only).
 Proposed (for `xc1de-feature`; small, runtime only, MODIFICATIONS.md entry):
 1. Keep the arrival ring (the freeze watchdog and the slow-frame lines use it), add a second ring stamped right after the
    limiter (where `frame_start` is taken, `nvn_present.cpp:158`; the frame trace's `frame` mark is the same moment).
@@ -69,17 +70,22 @@ Proposed (for `xc1de-feature`; small, runtime only, MODIFICATIONS.md entry):
 Out of bounds: no change to the limiter or pacing.
 
 ## Regression check
+Unit test `soak.presented_cadence_ignores_arrival_jitter` (`RT/tests/test_soak.cpp`): before the fix it does not exist/compile (no presented ring); after: `nxrt_tests soak` 10 passed. Game: `F:\Games\XB\work\sandbox\hitch-cadence\runs\20261218-180808` (60 s, reference ini): arrival 1% low 107.9, presented 1% low 115.3, wait p1 6.56 ms. The csv comparison within 0.5 fps (0106 R3 command) was not rerun; verify it when the next perf_rotate film is taken.
+Original plan:
 A unit test over the gauge (`RT/tests`) feeding both rings (arrival times with jitter, limiter-regular presents) checks that the
 presented 1% low follows the second ring. In game: rerun 0106's R3 command; the `presented` 1% low matches the frame csv's within
 0.5 fps.
 
 ## Diagnostics added
+None left: the `presented:` hitch line is a promoted always-on log line (documented in `gauge.h`, TESTING.md).
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Play 30 s at 120 fps, open `nxrt.log` in the work folder: each 10 s `hitch:` block has a `presented: 1% low` line that is higher than the `arrival 1% low` and near the cap.
 
 ## History
 - 2026-12-18 16:02: new
 - 2026-12-18 16:14: status new -> triaged
+- 2026-12-18 17:48: status triaged -> in-progress; branch  -> feature/hitch-cadence
+- 2026-12-18 18:09: status in-progress -> fix-ready

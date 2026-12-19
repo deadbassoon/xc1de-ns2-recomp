@@ -21,6 +21,7 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 
 Adapted selected GPL-3.0-or-later sibling changes; no whole-tree merge:
 
+- `runtime/src/diag/gauge.cpp`, `runtime/include/nxrt/gauge.h`, `runtime/src/gfx/nvn/nvn_present.cpp`: second frame ring stamped after the frame limiter with the limiter wait; the 10 s hitch summary adds `presented: 1% low` and `headroom: limiter wait p1/min`, the old figure is labelled `arrival 1% low` (issue 0107). No change to pacing.
 - `runtime/src/diag/sampler.cpp`, `runtime/src/core/dispatch.cpp`: mapless guest-frame names based on exact registered function starts, informed by Duck912 `fa18784` (D4).
 - `runtime/src/gfx/nvn/nvn_gpu_texture.cpp`: opt-in four-pixel alignment for known locked scene rungs, adapting the sizing idea from jmars125 `3e83b5e` (J8, MIT); keep one scalar and exact half sizes.
 - `runtime/src/gfx/vk_device.cpp`, `runtime/src/gfx/nvn/nvn_gpu_pool.cpp`: optional VMA block sizing (M1, metrist38 `9a02cd1`, `ff5d0b1`) and compatible host memory selection (M9, `0ac03d1`). Keep heap accounting, chunking, and the streaming texture pool unchanged.

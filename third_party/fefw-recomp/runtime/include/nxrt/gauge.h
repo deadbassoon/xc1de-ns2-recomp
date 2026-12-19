@@ -50,6 +50,19 @@ void soak_stop();
 // Called by diag_frame_tick(): records the time of a presented frame for the window statistics. Cheap (two relaxed stores).
 void soak_note_frame();
 
+// The presented cadence: stamped by the present path right after the frame limiter, with the limiter's wait of that frame (ns). The soak ring
+// above is stamped on arrival at present, before the limiter, so it measures the replay's finishing jitter; this ring is what the player sees.
+// The 10 s hitch summary reads it for `presented: 1% low ...; headroom: limiter wait p1/min` (wait p1 = the 1% smallest wait: how close the
+// worst frames came to missing the cap). `_at` takes the time in ticks (tests).
+void soak_note_presented(uint64_t wait_ns);
+void soak_note_presented_at(uint64_t ticks, uint64_t wait_ns);
+struct PresentedStats {
+    uint64_t frames = 0;
+    double low1_fps = 0, worst_ms = 0, wait_p1_ms = 0, wait_min_ms = 0;
+};
+// Statistics of the presented frames since `cursor` (advanced). ticks_per_s <= 0: the performance counter's.
+PresentedStats presented_stats_since(uint64_t& cursor, double ticks_per_s = 0);
+
 // ---- the hitch log (always on) ---------------------------------------------------------------------------------------------
 // Every presented frame's time goes into the same ring as the soak sampler's. A monitor thread logs, every `[diag] hitch_summary_s` (default 10,
 // 0 = off): frames, mean fps, 1% low fps, worst frame ms and the frames over twice the median. A frame longer than `[diag] hitch_ms` (default 50;

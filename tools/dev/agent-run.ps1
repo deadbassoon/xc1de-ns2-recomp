@@ -350,12 +350,13 @@ foreach ($f in Get-ChildItem -LiteralPath $box -Filter 'xc1de_boot_*.txt') {
     Move-Item -LiteralPath $f.FullName -Destination (Join-Path $run $f.Name) -Force
     $reports += $f.Name
 }
-$errors = @(); $warnCount = 0; $hitch = @(); $stampLine = ''
+$errors = @(); $warnCount = 0; $hitch = @(); $presented = @(); $stampLine = ''
 if (Test-Path -LiteralPath $log) {
     foreach ($l in Get-Content -LiteralPath $log) {
         if ($l -match '^\[\s*[\d.]+ E ') { $errors += $l }
         elseif ($l -match '^\[\s*[\d.]+ W ') { $warnCount++ }
-        if ($l -match '\] hitch: (\d+) frames in ') { $hitch += [string]$l }   # [string]: no PSPath note properties in summary.json
+        if ($l -match '\] hitch: (\d+) frames in ') { $hitch += [string]$l }
+        if ($l -match '\] hitch: presented: ') { $presented += [string]$l }   # the cadence after the frame limiter (issue 0107): quote this 1% low   # [string]: no PSPath note properties in summary.json
         if (-not $stampLine -and $l -match 'build stamp: ') { $stampLine = $l }
     }
 }
@@ -438,7 +439,7 @@ $summary = [ordered]@{
     verdict = $verdict; why = $why; branch = $info['branch']; commit = $info['commit']; dirty = $info['dirty']
     head = $headNow; seconds = $Seconds; stopped_by_script = $stopped; exited_at_limit = $exitedAtLimit; exit_code = $code; frames = $frames
     external_capture = @($extCap)
-    last_hitch = @($hitch | Select-Object -Last 2); errors = $errors.Count; warnings = $warnCount
+    last_hitch = @($hitch | Select-Object -Last 2); last_presented = @($presented | Select-Object -Last 2); errors = $errors.Count; warnings = $warnCount
     top_errors = @($distinctErr | ForEach-Object { "$($_.Count)x $($_.Name)" }); missing_shader_files = $missing
     ini = $iniMode; output = $output; strip = $stripScan; strip_singles = $stripSingles; strip_peaks = $stripPeaks; strip_scan_exit = $stripExit; settings = $settings; ini_keys = $iniKeys; reports = $reports; run_dir = $run; log = $log; sets = $sets
 }
@@ -450,6 +451,6 @@ if ($extCap.Count) { Write-Warning ("outside capture running during the run (" +
 if ($exitedAtLimit) { Write-Host "  the game exited by itself at the $Seconds s limit (code $code)" }
 foreach ($w in $why) { Write-Host "  - $w" }
 Write-Host ("  frames {0}, errors {1}, warnings {2}, missing-shader files {3}" -f $frames, $errors.Count, $warnCount, $missing)
-foreach ($h in ($hitch | Select-Object -Last 1)) { Write-Host ("  " + ($h -replace '^\[[^\]]*\]\s*', '')) }
+foreach ($h in (@($hitch | Select-Object -Last 1) + @($presented | Select-Object -Last 1))) { Write-Host ("  " + ($h -replace '^\[[^\]]*\]\s*', '')) }
 foreach ($e in $summary.top_errors) { Write-Host "  E $e" }
 if ($verdict -ne 'PASS') { exit 1 }
