@@ -194,3 +194,13 @@ The texture-upload frame (22-28 ms at 143.35 s) is not grass: file it as its own
   head/tail, which crashed one A/B run, and a real 1-ulp difference: `0x99ab00` scales by 1/(2^32-1), not 2^-32). Cut frame
   59.4 -> 33.7 ms. Needs Set up after install (sites). Fix 3 left.
 - 2026-12-18 19:44: status in-progress -> fix-ready
+- 2026-12-18 (main session): /code-review medium on feature/grass-place-host, two findings to fix before merge:
+  1. grass_place.cpp:806: with `native_grass_place = 0` and `grass_place_ab = 1`, `install` arms every hook and the A/B paths hand
+     the game the native result (`ab_tri` sets `c->x[0] = r`, `ab_loop` keeps the native writes): the kill switch does nothing while
+     the A/B runs. Fix: when native is off, the A/B gives the game the lifted result in both paths (keep ref / w0, skip scatter), or
+     refuses to arm with native off. Key docs say "with 0, the game's own code runs".
+  2. grass_place.cpp:541: at the no-ground site `run_loop` starts `acc` at 0 and writes `c->x[23] = acc` (and x22); `ab_loop`
+     restores `*c = before` and compares memory only, never registers or the loop's frame [sp, x29) that the post-loop code reads.
+     Fix: in `ab_loop` save x22 / x23 (and the frame between sp and x29) after the lifted stop and compare them with the native run's;
+     at kAtNoHit start `acc` from the incoming x23 unless the lift proves it is 0 there (say which, with the lift line).
+  Then rerun the A/B (cutscene_perf.tt, reference ini, grass_place_ab = 1) and one perf run, and update Regression check.
