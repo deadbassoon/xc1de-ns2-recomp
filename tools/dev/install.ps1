@@ -78,8 +78,9 @@ if (-not $SkipManifest) {
     $fwdInstall = $Install -replace '\\', '/'
     $out = & $py -I $engine --check-manifest --repo $fwdApp --install $fwdInstall --cpu 'x86_64+cx16+fma' --package 2>&1
     $out | Select-Object -Last 5 | ForEach-Object { Write-Host "  manifest: $_" }
-    if (-not ($out -match '"?ok"?\s*:\s*true')) { throw 'install: the manifest check did not report ok: true (see above)' }
+    # A stale lift/link is expected after a site-table or stub change (Set up fixes it): only another failure stops the install (0112).
     $relift = [bool]((($out | Out-String) -replace '\s+', ' ') -match 'stale_steps\W+[^\]]*lift')
+    if (-not $relift -and -not ($out -match '"?ok"?\s*:\s*true')) { throw 'install: the manifest check did not report ok: true (see above)' }
     if ($relift) { Write-Host 'install: RE-LIFT NEEDED: the hook tables or exe stub changed; run Set up in the launcher (stale_steps above).' }
 }
 
