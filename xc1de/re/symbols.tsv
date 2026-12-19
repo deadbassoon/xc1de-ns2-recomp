@@ -15,6 +15,7 @@
 0x7100047be0	main	fn	app::MakeComponentH	component 0 (H) factory	0064
 0x7100160ad0	main	fn	heap::CreateDefaultHeaps	default heaps incl. the 1024 MiB type 1	0066
 0x71006367e0	main	fn	film::CopyPicture	copies the player's newest picture into a ring slot	0027
+0x7100652b00	main	fn	rng::MtRefill	regenerates the 624 words of the game-wide Mersenne twister at 0xc245e8 (x0 = state)	0110
 0x7100653b20	main	fn	render::HandleDtor	renderer handle destructor	0064
 0x7100653d50	main	fn	render::MakeRendererJob	job that makes the renderer	0064
 0x7100659f90	main	fn	cull::SphereInPlanes5	sphere vs 5 planes, 1 = inside; shared by ~15 cullers	0106
@@ -41,6 +42,10 @@
 0x71006a0cc0	main	fn	grass::GridCellRelease	walks every cell list: fade state step, release + pool free inline; called once per pass (10 passes at a camera cut)	0106,0110
 0x71006a1030	main	fn	grass::PoolSplit	cell pool node split	0037
 0x71006a11c0	main	fn	grass::GroundTriTest	one ground sample vs one terrain triangle (placement inner loop); hot at camera cuts	0110
+0x71006a2260	main	fn	grass::InstanceBvhWalk	walks a terrain mesh instance BVH for one ground sample, tests each instance model (recursive)	0110
+0x71006a2460	main	fn	grass::InstanceModelTest	called by 0x6a2260 per instance with the sample moved into its space; calls 0x6a1790	0110
+0x71006a2c40	main	fn	grass::CellPrepass	per cell before its samples (0x6a3f94); w0 bit 0 clear skips the cell	0110
+0x71006a2d40	main	fn	grass::HeightBin	puts one placed instance into one of 5 height bins; a full bin is flushed into a cell pool node	0110
 0x71006a2fc0	main	fn	grass::CellWalkKind2	cell placement for kind-2 groups	0037
 0x71006a3ba0	main	fn	grass::CellWalkKind3	cell placement for kind-3 groups (dense ring: radius forced to 50 at 0x6a3c6c)	0037
 0x71006a46e0	main	fn	grass::CellGridBitmap	grid inside the 0x2000 cell bitmap	0037
@@ -94,6 +99,9 @@
 0x7100982c40	main	fn	map::ChunkInflate	chunk decompressor, zlib (entry hook site)	0032
 0x7100982de0	main	fn	map::ChunkZstd	chunk decompressor, other codec (entry hook site)	0032
 0x710098ba00	main	fn	timing::PeriodVirtual	returns 1/60 (device vtable slot +0xc8)	0053
+0x710099a8e0	main	fn	rng::U31	next tempered twister word >> 1	0110
+0x710099a9c0	main	fn	rng::Mod	next 31-bit word % w0 (w0 = 0: 0)	0110
+0x710099ab00	main	fn	rng::Float01	next tempered twister word * (1/(2^32-1)) in double, to float: [0, 1]	0110
 0x710099ce50	main	fn	app::MakeOwner	owner O factory	0064
 0x71009a6c40	main	fn	heap::AllocFailHook	allocation failure hook: an empty ret in this build	0066
 0x71009a8c30	main	fn	app::ParentInitSlot	parent process init slot (data 0xbccca8): makes the framework (call at 0x9a8c48, ctor 0x9a7040)	0064
@@ -171,6 +179,7 @@
 0x7100c10360	main	global	film::UiWriteIndex	s32 UI write index, advances on the 30 Hz tick	0027
 0x7100c1b6b8	main	global	sdk::MallocMappedCount	count kept beside the mapped bytes	0066
 0x7100c1b6c0	main	global	sdk::MallocMappedBytes	BYTES the SDK malloc mapped at boot (the probe reads it as mapped N MiB)	0066
+0x7100c245e8	main	global	rng::MtState	the game-wide Mersenne twister: 624 words, then count +0x9c0, pointer +0x9c8	0110
 0x7100c260b0	main	global	heap::RootConfig	root heap config copy made by 0x9b69a0	0066
 0x7100c26d70	main	global	heap::MparamsMagic	dlmalloc mparams (magic 0x520e9848)	0066
 0x7100c28798	main	global	heap::Table	pointer to the heap table (512 entries x 0x560)	0066

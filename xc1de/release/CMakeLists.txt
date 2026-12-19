@@ -70,6 +70,7 @@ add_library(xc1de_rt SHARED
     "${XC1DE_ROOT}/xc1de/src/features/mem_partitions.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/gfx_ns2.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/grass_draw.cpp"
+    "${XC1DE_ROOT}/xc1de/src/features/grass_place.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/input.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/pose_blend.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/prompts.cpp"
