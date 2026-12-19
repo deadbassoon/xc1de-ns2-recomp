@@ -17,6 +17,7 @@
 0x71006367e0	main	fn	film::CopyPicture	copies the player's newest picture into a ring slot	0027
 0x7100653b20	main	fn	render::HandleDtor	renderer handle destructor	0064
 0x7100653d50	main	fn	render::MakeRendererJob	job that makes the renderer	0064
+0x7100659f90	main	fn	cull::SphereInPlanes5	sphere vs 5 planes, 1 = inside; shared by ~15 cullers	0106
 0x710065c280	main	fn	dynres::ControllerCtor	dynamic-resolution controller D constructor	0035
 0x710065c2d0	main	fn	dynres::Apply	applies rung to scale	0035
 0x710065c520	main	fn	dynres::Update	dynamic-resolution update, once a frame	0035
@@ -37,11 +38,16 @@
 0x710069fc60	main	fn	grass::GridWalkGroups	walks one group per frame, reads group radius	0037
 0x71006a00c0	main	fn	grass::FrameBuilder	frame builder: calls the grass draws per group	0057
 0x71006a0970	main	fn	grass::PoolFree	cell pool free: merge physical neighbours, append at tail	0037
+0x71006a0cc0	main	fn	grass::GridCellRelease	under GridWalkGroups; pool free inline; hot at camera cuts (name a guess)	0106
 0x71006a1030	main	fn	grass::PoolSplit	cell pool node split	0037
 0x71006a2fc0	main	fn	grass::CellWalkKind2	cell placement for kind-2 groups	0037
 0x71006a3ba0	main	fn	grass::CellWalkKind3	cell placement for kind-3 groups (dense ring: radius forced to 50 at 0x6a3c6c)	0037
 0x71006a46e0	main	fn	grass::CellGridBitmap	grid inside the 0x2000 cell bitmap	0037
+0x71006a6700	main	fn	grass::NodeListCull	node list cull + u16 index append, tail-called from GridWalkGroups	0106
 0x71006a6d80	main	fn	grass::LayerBvhCull	layer BVH cull vs (r+dist)^2	0037
+0x71006a6ec0	main	fn	grass::LayerCull	per layer BvhNodeCull, called from LayerVisit at 0x742e98	0106
+0x71006a6f60	main	fn	grass::BvhNodeCull	recursive node test, leaves tail-call BvhLeafAppend	0106
+0x71006a73c0	main	fn	grass::BvhLeafAppend	per-item sphere test + index append	0106
 0x71006a79a0	main	fn	grass::DrawLists	per-frame list builder under the frame builder	0037
 0x71006a87e0	main	fn	grass::DrawList	billboard/effect list draw (crash site of 0026)	0026
 0x71006a9240	main	fn	grass::DrawListB	grass draw sibling	0057
