@@ -34,3 +34,9 @@ entryhook 71006a11c0   # ground triangle test (x0 = grid, x1 = triangle; w0 = hi
 midhook 71006a3fcc     # sample loop, after a sample with ground (x22 = sample, x23 = bins' failure bits)
 midhook 71006a4394     # sample loop, after a sample without ground
 midhook 71006a43a4     # sample loop's exit (A/B check only)
+
+# Grass culls (xc1de/src/features/grass_cull.cpp, issue 0108): the per-frame node list cull (tail-called from grass::GridWalkGroups)
+# and the layer BVH cull (called from grass::LayerVisit), both reached by direct calls only: entry hooks run them in host code when
+# [xc1de] native_grass_cull is on. Without these sites the game's own code runs.
+entryhook 71006a6700   # grass::NodeListCull (x0 = grid, x1 = camera, x2 = layer records' owner)
+entryhook 71006a6ec0   # grass::LayerCull (x0 = O, x1 = camera, x2 = P, x3 = BVH)

@@ -51,6 +51,7 @@
 #include "features/framerate.h"
 #include "features/fx_arena.h"
 #include "features/mem_partitions.h"
+#include "features/grass_cull.h"
 #include "features/grass_draw.h"
 #include "features/grass_place.h"
 #include "features/pose_blend.h"
@@ -502,6 +503,7 @@ int main(int argc, char **argv) {
     xc1de_gfx::install(main_base);
     xc1de_grass_draw::install(main_base);  // the dense grass group's per-frame draw in host code (issue 0060; needs its entry hook site)
     xc1de_grass_place::install(main_base);  // grass placement (triangle test, cell sample loop) in host code (issue 0110; needs its hook sites)
+    xc1de_grass_cull::install(main_base);   // the grass's per-frame culls in host code ([xc1de] native_grass_cull, default off; issue 0108; needs its hook sites)
     xc1de_pose_blend::install(main_base);  // the pose blend in host code ([xc1de] native_blend, default off; issue 0075)
     xc1de_framerate::install(main_base);   // XC1 DE NS2's own addresses, checked against the binary before anything is armed
     xc1de_main_spin::install(main_base);   // the main thread's job polling and limiter spin as real waits (issue 0053; off by default)
