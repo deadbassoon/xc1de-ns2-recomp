@@ -2,11 +2,11 @@
 id: 0110
 title: Camera cuts stall the frame builder 23-57 ms in the grass grid rebuild at grass distance 4 (cutscene presented 1% low 85 fps)
 type: bug
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@eb9897d
-branch: feature/cut-stall
+branch: feature/grass-place-host
 plan:
 reports: []
 soak:
@@ -144,3 +144,4 @@ over the measured span within 5 fps of the `grass_distance 1` run.
 - 2026-12-18 18:06: status in-progress -> triaged
 - 2026-12-18 (main session): investigation merged into dev; the profile script is now tests/tt/cutscene_perf.tt. Next: the user picks among Fix 1-4 (1+2 host replacements, bit-exact; 4 is visible). The texture-upload frame at 143.35 s moved to its own issue (0111).
 - 2026-12-18 (main session): user's decision: do Fix 1 (host 0x6a11c0) and Fix 2 (host sample loop of 0x6a3ba0), bit-exact, no visible change; Fix 4 (visible fade-in) not chosen; Fix 3 only if proven from the lift. Next: xc1de-feature.
+- 2026-12-18 18:27: status triaged -> in-progress; branch feature/cut-stall -> feature/grass-place-host
