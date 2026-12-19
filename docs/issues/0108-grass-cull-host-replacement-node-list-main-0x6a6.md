@@ -157,7 +157,8 @@ draw lists get, so a flicker would be a difference).
 2. Set `[xc1de] native_grass_cull = 1` (default 0), start the game: the log shows `grass cull: first node list cull ...` and
    `grass cull: first layer cull ...` once you are in a map with grass.
 3. Walk and turn in Gaur Plain (grass distance 4): grass looks the same as with 0 (same tufts, same fade-in at the ring, no
-   flicker or holes); the F10 HUD's frame builder time is ~0.8 ms lower in the field.
+   flicker or holes). The gain (~0.8 ms of the frame builder) is not visible at 120 fps on this PC; it shows in the log's
+   `nvn.gprof` guest_other with `[nvn] replay_stats = 600`.
 
 ## History
 - 2026-12-18 16:02: new
