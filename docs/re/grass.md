@@ -81,6 +81,35 @@ Pool and stream memory: [renderer-fx-arena.md](renderer-fx-arena.md). Open: Gaur
   ~57 ms, `0x6a0cc0` passes ~15-40 %, pool split/free and jitter < 5 %. Dense ring radius 125 = 132k samples, 75 = 50k (cut 29.8 ms,
   run 20261218-175931), console 50 = 21.6k (15.2 ms at distance 1): ~0.36 us per sample lifted. [measured] (0110)
 
+## Ground placement, read for the host versions (0110, `grass_place.cpp`)
+
+- `0x6a11c0` outputs [read] (0110): after the mask test (`[T+0x20] & [G+0x70]`, else w0 = 0) the three edge cross products of the
+  sample against the triangle's xz (vertices `[[G+0x58]+0x18] + 8*[T+0/4/8]`); any product pair < 0 (or unordered): w0 = 0, nothing
+  written. Inside: height `[G+0xd4]` from the plane `[[G+0x58]+0x20] + 12*[T+0x18]` (`p0*(A.x-x) + p2`, then `+ p1*(A.z-z)`, fused),
+  normal `[G+0xe0..0xe8]` = (-n0, n1, -n2) of `[[G+0x58]+0x28] + 12*[T+0x1c]`, both written before the colour test. Colour: vertex
+  RGBA bytes at `[[G+0x58]+0x30] + 4*[T+0xc/0x10/0x14]`; interpolated along the two edges whose x straddles the sample (|product| >
+  0.001; the crossings go to stack slots `x29-8` alpha, `x29-48` RGB vectors, `x29-56` z with x29 = sp - 64), then between the
+  crossings by z; near a vertex (product within 0.001) only that edge is used, exactly on it the vertex colour. Kept when the
+  interpolated alpha >= 250, else when `rand % 250` (`0x99a9c0`) <= alpha: RGB to `[G+0xdc..0xde]`, w0 = 1; else w0 = 0. (0110)
+- Mesh `M` (`[G+0x58]`, the list `[G+0x60]` count `[G+0x68]`) [read] (0110): box max x/z at +0/+4, min x/z at +8/+0xc; triangles
+  `[M+0x10]` (0x24 bytes: 3 vertex indices, 3 colour indices, plane index +0x18, normal index +0x1c, mask +0x20); grid BVH root
+  `[M+0x38]` (12-byte nodes: u32 table offset +0, u16 origin / inverse-size indices +6 / +4 into the 8-byte pairs at `[M+0x50]`,
+  u16 mask +8, u8 cells x / z +0xa / +0xb); cell table `[M+0x48]` (u32: 0 empty, bit 31 = leaf: index into `[M+0x40]` = {count,
+  triangle indices}, else a child node index); instances `[M+0x58]` (0xc0 bytes; none: skipped), their BVH nodes `[M+0x60]` (32
+  bytes, walked from the first by `0x6a2260`) and index list `[M+0x68]`: the sample is moved into each instance it falls in and
+  its model tested by `0x6a2460` (which calls `0x6a1790`), `[G+0xd0..0xd8]` put back after.
+- Sample loop of `0x6a3ba0` (`0x6a3fe4..0x6a43a4`) [read] (0110): sample i of side^2 (`[x29-88]`, side `[x29-76]`): x = (i % side) *
+  step + x0 - step * rand01, z = (i / side) * step + z0 - step * rand01 (`0x99ab00` twice; step v13, x0 `[x29-80]`, z0 v11) to
+  `[G+0xd0]` / `[G+0xd8]`; heights found go to the list `[G+0xf0]` (8 bytes: f32 height, RGBA), count `[G+0xf8]` <= 10, a height
+  within 2.0 (v10) of a listed one replaces it only if higher; then per height: colour variation if u8 `[[G+0x48]+2]` = v != 0
+  (each channel + 4 * (rand31 % 2v) - 4v, clamped 0..511, halved; `0x99a8e0` x3), `0x6a2d40` bins it (5 height bins `[G+0x130]`,
+  buffers `[G+0x108..0x128]`, a bin of 5 is flushed into a pool node), w0 bit 0 = no node left (ends the cell). Between samples
+  the loop passes `0x6a3fcc` (after one with ground) or `0x6a4394` (after one without); x23 holds the bins' result only at the
+  first. Registers live at the exit `0x6a43a4`: x19, x29, sp, d8, d10, d14, d15 (all else reloaded). (0110)
+- Random numbers [read] (0110): one MT19937 at main+0xc245e8 (624 words), count `+0xc24fa8` (decremented; refill `0x652b00` when it
+  was <= 1), pointer `+0xc24fb0`; `0x99ab00` = tempered word * 2^-32 as float, `0x99a8e0` = tempered >> 1 (31 bits), `0x99a9c0(n)` =
+  that % n. Shared by the whole game, so grass jitter differs run to run.
+
 ## Distance options, what the port does (gfx_ns2.cpp section 3)
 
 - [xc1de] grass_distance scales (sparse groups' radii and layer fade distances at most x4 `kGrassSparseMax`, material fade ends at the full factor up to x8, grid radii capped 300 < bitmap 570). The dense group is converted at chunk load when d = min(f, grass_dense_max) > 1:
