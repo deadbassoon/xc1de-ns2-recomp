@@ -16,11 +16,10 @@
 // The guest functions it calls (the member-function callbacks, the fade tracker, sqrtf) run lifted, with the arguments, return
 // addresses and frame records the game's code gives them.
 //
-// `[xc1de] grass_cull_ab` (debug) proves it: each call runs lifted and in host code from the same memory, every region the
-// function can write is compared (the nodes, the layer records and their histograms, the fade tracker), the callee-saved registers,
-// and the member calls (target, x0..x3, s0) in order. For that the lifted run's member-function pointers are pointed at a recorder
-// for the duration (one run records without calling, the other calls for real). With the key on the game gets the host result, or
-// with native_grass_cull = 0 the lifted one.
+// `[xc1de] grass_cull_ab` (debug) proves it: each call runs lifted and in host code from the same memory, and every region the
+// function and its member calls can write is compared (the nodes, the layer records and their histograms, the fade tracker, the
+// list blocks and arenas the member calls append to: a different call, order or alpha shows there), and the callee-saved registers.
+// With the key on the game gets the host result, or with native_grass_cull = 0 the lifted one.
 #include "features/grass_cull.h"
 
 #include <algorithm>
@@ -31,7 +30,6 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
-#include <mutex>
 #include <vector>
 
 #include "nxrt/abi.h"
@@ -69,7 +67,7 @@ constexpr uint64_t kRetNL = 0x6a67d8, kRetA = 0x6a7488, kRetB = 0x6a759c, kRetSn
 constexpr uint64_t kRetGet1 = 0x6a75b4, kRetGet0 = 0x6a7634, kRetSqrt = 0x6a76b4, kRetRoot = 0x6a6f30, kRetChild = 0x6a7084;
 
 nxrt::GuestFn g_nl_orig = nullptr, g_lc_orig = nullptr, g_fade_get = nullptr, g_fade_snap = nullptr, g_sqrtf = nullptr;
-uint64_t g_main = 0, g_thunk = 0;
+uint64_t g_main = 0;
 bool g_ab = false, g_native = false;   // g_native: the game gets the host result (else, with the A/B, the lifted one)
 std::atomic<int> g_first_nl{0}, g_first_lc{0};
 thread_local int t_in = 0;   // inside our own run of the lifted code: the hooks pass
@@ -151,10 +149,8 @@ struct Call {
     uint32_t w3, s0;
 };
 struct Rec {
-    std::vector<Call> calls;
-    bool forward = false;   // the recorder (the lifted run's) also runs the callback
+    std::vector<Call> calls;   // the host run's member calls (A/B: the targets seen, the count)
 };
-thread_local Rec *t_rec = nullptr;   // this thread's A/B recorder
 
 // A member-function pointer {fn, adj} at obj + off, called on `base` as the game's code does (adj >> 1 moves this; adj bit 0 =
 // virtual: fn is an offset into this's vtable).
@@ -168,10 +164,9 @@ inline Member member(uint64_t base, uint64_t obj, uint64_t off) {
     if (adj & 1) fn = rd64(rd64(self) + fn);
     return {fn, self};
 }
-// The call: x0 = this, x1 = obj, x2, w3, s0 already in c->v[0]. rec: record it; real: run it.
-inline void member_call(::Ctx *c, const Member &m, uint64_t obj, uint64_t x2, uint32_t w3, uint64_t ret, Rec *rec, bool real) {
+// The call: x0 = this, x1 = obj, x2, w3, s0 already in c->v[0]. rec (A/B): also recorded.
+inline void member_call(::Ctx *c, const Member &m, uint64_t obj, uint64_t x2, uint32_t w3, uint64_t ret, Rec *rec) {
     if (rec) rec->calls.push_back({m.fn, m.self, obj, x2, w3, c->v[0].w[0]});
-    if (!real) return;
     c->x[0] = m.self;
     c->x[1] = obj;
     c->x[2] = x2;
@@ -186,8 +181,8 @@ struct Stats {
 };
 
 // ---- 1. grass::NodeListCull main+0x6a6700 --------------------------------------------------------------------------------------------
-// x0 = grid G, x1 = camera, x2 = the layer records' owner R. rec / real: see member_call.
-void nl_run(::Ctx *c, Rec *rec, bool real, Stats &k) {
+// x0 = grid G, x1 = camera, x2 = the layer records' owner R. rec: see member_call.
+void nl_run(::Ctx *c, Rec *rec, Stats &k) {
     const uint64_t G = c->x[0], cam = c->x[1], R = c->x[2];
     const uint64_t sp0 = c->x[31], fp0 = c->x[29], lr0 = c->x[30];
     // The frame of the game's function (sp - 128, record at sp + 32): the callbacks run below it, stack walks see the caller.
@@ -252,7 +247,7 @@ void nl_run(::Ctx *c, Rec *rec, bool real, Stats &k) {
                 c->x[31] = sp;
                 c->x[29] = sp + 32;
                 ++k.calls;
-                member_call(c, m, obj, node, layer, kRetNL, rec, real);
+                member_call(c, m, obj, node, layer, kRetNL, rec);
             }
         }
     }
@@ -265,7 +260,6 @@ void nl_run(::Ctx *c, Rec *rec, bool real, Stats &k) {
 struct Lc {
     uint64_t O, cam;
     Rec *rec;
-    bool real;
     Stats *k;
 };
 
@@ -358,7 +352,7 @@ void leaf(::Ctx *c, const Lc &s, uint32_t k, uint64_t list, uint32_t count, uint
         c->x[31] = sp;
         c->x[29] = sp + 80;
         ++s.k->calls;
-        member_call(c, m, obj, item, k, type == 1 ? kRetA : kRetB, s.rec, s.real);
+        member_call(c, m, obj, item, k, type == 1 ? kRetA : kRetB, s.rec);
     }
 }
 
@@ -385,7 +379,7 @@ void bvh(::Ctx *c, const Lc &s, uint64_t N, float dist, uint64_t sp_e, uint64_t 
 }
 
 // x0 = O, x1 = camera, x2 = P (stored at O+8), x3 = T (stored at O+16: roots [T+8], count [T+24]).
-void lc_run(::Ctx *c, Rec *rec, bool real, Stats &k) {
+void lc_run(::Ctx *c, Rec *rec, Stats &k) {
     const uint64_t O = c->x[0], cam = c->x[1], P = c->x[2], T = c->x[3];
     const uint64_t sp0 = c->x[31], fp0 = c->x[29], lr0 = c->x[30];
     if (!rd32(T + 24)) return;
@@ -394,7 +388,7 @@ void lc_run(::Ctx *c, Rec *rec, bool real, Stats &k) {
     wr<uint64_t>(sp + 8, lr0);
     wr<uint64_t>(O + 8, P);
     wr<uint64_t>(O + 16, T);
-    const Lc s{O, cam, rec, real, &k};
+    const Lc s{O, cam, rec, &k};
     if (static_cast<int32_t>(rd32(T + 24)) >= 1) {
         for (int64_t i = 0;;) {
             const uint64_t root = rd64(rd64(O + 16) + 8) + 32 * static_cast<uint64_t>(i);
@@ -434,68 +428,48 @@ void scatter(const std::vector<Region> &rs, const std::vector<uint8_t> &from) {
     }
 }
 
-// A member-function pointer of a layer record pointed at the recorder for the lifted run.
-struct Swap {
-    uint64_t obj, off, fn, adj;
-};
-std::mutex g_swap_mu;
-std::vector<Swap> g_swaps;   // while a lifted A/B run is on
-
-// The recorder thunk: resolves the callback the game's pointer named, records it (A/B thread), runs it unless the recorder says not.
-void rec_thunk(::Ctx *c) {
-    Swap s{};
-    bool found = false;
-    {
-        std::lock_guard<std::mutex> l(g_swap_mu);
-        for (const Swap &w : g_swaps)
-            if (w.obj == c->x[1]) {
-                s = w;
-                found = true;
-                break;
-            }
-    }
-    if (!found) nxrt::trap("grass cull ab: callback object without a saved member pointer", c->x[1]);
-    uint64_t fn = s.fn;
-    if (s.adj & 1) fn = rd64(rd64(c->x[0]) + fn);
-    Rec *r = t_rec;
-    if (r) r->calls.push_back({fn, c->x[0], c->x[1], c->x[2], static_cast<uint32_t>(c->x[3]), c->v[0].w[0]});
-    if (!r || r->forward) {
-        c->x[8] = fn;
-        call_indirect(c, fn);
-    }
-}
-
 struct Plan {
     std::vector<Region> rs;
-    std::vector<Swap> swaps;
+    std::vector<uint64_t> cursors;   // the list arenas' cursors ([owner+48] + 0x7160), to check the window held
 };
 bool mapped(uint64_t a, uint64_t n) { return a && n < (64ull << 20) && nxrt::mem::is_mapped(a, n); }
-// A layer record Q (64 bytes) and what the cull writes through it: the count +32, the histograms [Q+0] / [Q+16] (16 u16); its
-// member pointers {[Q+48]+24} (leaf type A) and {[Q+56]+32} (node list, leaf type B).
-bool add_q(Plan &p, uint64_t Q, bool leaf) {
+constexpr uint64_t kBlock = 0x800;     // a list block of the member calls (552 bytes for the 8-byte lists) and what follows, generously
+constexpr uint64_t kWindow = 0x40000;  // the list arena beyond its cursor that one call may fill
+// The member calls are list builders (0x6a86a0 / 0x6ad940 / 0x6ad970 for the node list, 0x6a8700 / 0x6ad6f0 / 0x6ad720 and
+// 0x6a8760 / 0x6ad850 / 0x6ad8a0 for the leaves; docs/re/grass.md): each appends its argument to the block its object is (count +0,
+// entries, member pointer +24 = the next state), takes a new block from the arena of [owner+48] (base +0x7150, u32 cursor +0x7160)
+// when full and stores it in [Q+48] / [Q+56]. So both runs call them for real: with the cursor, the current blocks and the window
+// past the cursor restored, the second run rewrites the same slots, and a different call (order, argument, alpha) shows in the bytes.
+bool add_arena(Plan &p, uint64_t owner) {
+    const uint64_t ar = rd64(owner + 48);
+    if (!mapped(ar + 0x7150, 0x18)) return false;
+    for (uint64_t cu : p.cursors)
+        if (cu == ar + 0x7160) return true;
+    const uint64_t base = rd64(ar + 0x7150);
+    const int32_t cur = rd<int32_t>(ar + 0x7160);
+    if (!base || cur < 0 || !mapped(base + cur, kWindow)) return false;
+    p.cursors.push_back(ar + 0x7160);
+    p.rs.push_back({ar + 0x7160, 4});
+    p.rs.push_back({base + static_cast<uint64_t>(cur), kWindow});
+    return true;
+}
+// A layer record Q (64 bytes) and what the cull writes through it: the count +32, the histograms [Q+16] (and [Q+0] for leaves), the
+// list blocks [Q+56] (and [Q+48]) and their arena.
+bool add_q(Plan &p, uint64_t Q, uint64_t owner, bool leaf) {
     for (const Region &r : p.rs)
         if (r.a == Q) return true;
     if (!mapped(Q, 64)) return false;
     p.rs.push_back({Q, 64});
-    const uint64_t h16 = rd64(Q + 16);
-    if (!mapped(h16, 32)) return false;
-    p.rs.push_back({h16, 32});
-    std::vector<std::pair<uint64_t, uint64_t>> objs = {{rd64(Q + 56), 32}};
-    if (leaf) {
-        const uint64_t h0 = rd64(Q);
-        if (!mapped(h0, 32)) return false;
-        p.rs.push_back({h0, 32});
-        objs.push_back({rd64(Q + 48), 24});
+    for (int h = leaf ? 0 : 1; h < 2; ++h) {
+        const uint64_t a = rd64(Q + 16 * h);
+        if (!mapped(a, 32)) return false;
+        p.rs.push_back({a, 32});
     }
-    for (const auto &o : objs) {
-        if (!mapped(o.first + o.second, 16)) return false;
-        bool dup = false;
-        for (const Swap &w : p.swaps) {
-            if (w.obj != o.first) continue;
-            if (w.off != o.second) return false;   // one object holding both pointers: not compared
-            dup = true;
-        }
-        if (!dup) p.swaps.push_back({o.first, o.second, rd64(o.first + o.second), rd64(o.first + o.second + 8)});
+    for (int o = leaf ? 0 : 1; o < 2; ++o) {
+        const uint64_t obj = rd64(Q + 48 + 8 * o);
+        if (!mapped(obj, kBlock)) return false;
+        p.rs.push_back({obj, kBlock});
+        if (!add_arena(p, member(owner, obj, o ? 32 : 24).self)) return false;
     }
     return true;
 }
@@ -506,7 +480,7 @@ bool plan_nl(::Ctx *c, Plan &p) {
     for (uint64_t g = 0; static_cast<int32_t>(groups) >= 1 && g != groups; ++g) {
         uint64_t node = rd64(rd64(G + 344) + 8 * g);
         if (!node) continue;
-        if (!add_q(p, rd64(R + 32) + (static_cast<uint64_t>(rd<uint8_t>(rd64(G + 8) + 12 * g + 4)) << 6), false)) return false;
+        if (!add_q(p, rd64(R + 32) + (static_cast<uint64_t>(rd<uint8_t>(rd64(G + 8) + 12 * g + 4)) << 6), R, false)) return false;
         for (; node; node = rd64(node + 40)) {
             if (++nodes > 200000 || !mapped(node, 48)) return false;
             p.rs.push_back({node, 48});
@@ -538,7 +512,7 @@ bool plan_lc(::Ctx *c, Plan &p) {
         todo.pop_back();
         if (++seen > 500000 || !mapped(N, 32)) return false;
         if (rd16(N + 24)) {
-            if (!add_q(p, rd64(P + 32) + (static_cast<uint64_t>(rd16(N + 28)) << 6), true)) return false;
+            if (!add_q(p, rd64(P + 32) + (static_cast<uint64_t>(rd16(N + 28)) << 6), P, true)) return false;
             continue;
         }
         const uint64_t list = rd64(T + 16) + rd32(N + 20);
@@ -550,7 +524,7 @@ bool plan_lc(::Ctx *c, Plan &p) {
 struct Ab {
     std::vector<uint8_t> pre, ref, stack;
     // since start, per function (0 node list, 1 layer cull)
-    uint64_t compared[2] = {}, skipped[2] = {}, bad_mem[2] = {}, bad_calls[2] = {}, bad_regs[2] = {}, calls[2] = {};
+    uint64_t compared[2] = {}, skipped[2] = {}, bad_mem[2] = {}, bad_regs[2] = {}, calls[2] = {};
     // this second
     uint64_t w_calls[2] = {};
     int64_t w_lifted_ns[2] = {}, w_native_ns[2] = {};
@@ -580,28 +554,18 @@ void ab_tick(Ab &a, int64_t now) {
     NXLOG_I(kTag, "grass cull ab: last second node list %llu calls (%llu nodes, %llu visible, %llu instances) lifted %.2f ms, native "
             "%.2f ms; layer cull %llu calls (%llu BVH nodes, %llu items, %llu appended) lifted %.2f ms, native %.2f ms; %llu member calls; "
             "since start node list %llu compared (%llu skipped), layer cull %llu compared (%llu skipped), %llu member calls; differ: "
-            "memory %llu/%llu bytes, calls %llu/%llu, registers %llu/%llu",
+            "memory %llu/%llu bytes, registers %llu/%llu",
             (unsigned long long)a.w_calls[0], (unsigned long long)w.nodes, (unsigned long long)w.visible, (unsigned long long)w.inst,
             a.w_lifted_ns[0] / 1e6, a.w_native_ns[0] / 1e6, (unsigned long long)a.w_calls[1], (unsigned long long)w.bvh,
             (unsigned long long)w.items, (unsigned long long)w.appended, a.w_lifted_ns[1] / 1e6, a.w_native_ns[1] / 1e6,
             (unsigned long long)w.calls, (unsigned long long)a.compared[0], (unsigned long long)a.skipped[0],
             (unsigned long long)a.compared[1], (unsigned long long)a.skipped[1], (unsigned long long)(a.calls[0] + a.calls[1]),
-            (unsigned long long)a.bad_mem[0], (unsigned long long)a.bad_mem[1], (unsigned long long)a.bad_calls[0],
-            (unsigned long long)a.bad_calls[1], (unsigned long long)a.bad_regs[0], (unsigned long long)a.bad_regs[1]);
+            (unsigned long long)a.bad_mem[0], (unsigned long long)a.bad_mem[1],
+            (unsigned long long)a.bad_regs[0], (unsigned long long)a.bad_regs[1]);
     a.w_start = now;
     a.w = Stats{};
     a.w_calls[0] = a.w_calls[1] = 0;
     a.w_lifted_ns[0] = a.w_lifted_ns[1] = a.w_native_ns[0] = a.w_native_ns[1] = 0;
-}
-
-void swaps_on(const Plan &p, bool on) {
-    std::lock_guard<std::mutex> l(g_swap_mu);
-    if (on) g_swaps = p.swaps;
-    for (const Swap &w : p.swaps) {
-        wr<uint64_t>(w.obj + w.off, on ? g_thunk : w.fn);
-        wr<uint64_t>(w.obj + w.off + 8, on ? (w.adj & ~1ull) : w.adj);
-    }
-    if (!on) g_swaps.clear();
 }
 
 // Bytes of the regions that differ from `ref` (logged as lifted / native by `lifted_is_ref`).
@@ -642,7 +606,7 @@ int ab_run(::Ctx *c, int kind) {
             (kind ? g_lc_orig : g_nl_orig)(c);
             --t_in;
         } else {
-            (kind ? lc_run : nl_run)(c, nullptr, true, k);
+            (kind ? lc_run : nl_run)(c, nullptr, k);
         }
         return 1;
     }
@@ -650,55 +614,46 @@ int ab_run(::Ctx *c, int kind) {
     const std::vector<Region> stack = {{c->x[31] - 0x4000, 0x4000}};
     gather(stack, a.stack);
     const ::Ctx before = *c;
-    Rec lifted_rec, native_rec;
+    Rec rec;
+    std::vector<int32_t> cur0;
+    for (uint64_t cu : p.cursors) cur0.push_back(rd<int32_t>(cu));
     int64_t tl = 0, tn = 0;
-    const auto run_lifted = [&](bool forward) {
-        lifted_rec.forward = forward;
-        swaps_on(p, true);
-        t_rec = &lifted_rec;
+    const auto run_lifted = [&] {
         ++t_in;
         const int64_t t0 = now_ns();
         (kind ? g_lc_orig : g_nl_orig)(c);
         tl = now_ns() - t0;
         --t_in;
-        t_rec = nullptr;
-        swaps_on(p, false);
     };
-    const auto run_native = [&](bool real) {
+    const auto run_native = [&] {
         const int64_t t0 = now_ns();
-        (kind ? lc_run : nl_run)(c, &native_rec, real, k);
+        (kind ? lc_run : nl_run)(c, &rec, k);
         tn = now_ns() - t0;
     };
-    ::Ctx first;
-    if (g_native) {   // reference: the lifted code, its member calls recorded only; then the host code for real
-        run_lifted(false);
-    } else {          // reference: the host code, member calls recorded only; then the game's code for real
-        run_native(false);
-    }
-    first = *c;
+    // The reference first, the version the game keeps second: with native_grass_cull the host code, else the game's code.
+    if (g_native) run_lifted();
+    else run_native();
+    const ::Ctx first = *c;
     gather(p.rs, a.ref);
+    uint64_t used = 0;   // the arenas filled within the window?
+    for (size_t i = 0; i < p.cursors.size(); ++i)
+        used = std::max<uint64_t>(used, static_cast<uint64_t>(static_cast<int64_t>(rd<int32_t>(p.cursors[i])) - cur0[i]));
     scatter(p.rs, a.pre);
     scatter(stack, a.stack);
     *c = before;
-    if (g_native) run_native(true);
-    else run_lifted(true);
-    const uint64_t n = ++a.compared[kind];
+    if (g_native) run_native();
+    else run_lifted();
+    for (size_t i = 0; i < p.cursors.size(); ++i)
+        used = std::max<uint64_t>(used, static_cast<uint64_t>(static_cast<int64_t>(rd<int32_t>(p.cursors[i])) - cur0[i]));
     const char *what = kind ? "layer cull" : "node list";
-    const uint64_t bad = compare(p.rs, a.ref, g_native, a, what, n);
-    // member calls, in order
-    const Rec &L = lifted_rec, &N = native_rec;
-    uint64_t bad_calls = L.calls.size() != N.calls.size();
-    if (bad_calls) note(a, "%s %llu: %zu member calls lifted, %zu native", what, (unsigned long long)n, L.calls.size(), N.calls.size());
-    for (size_t i = 0; i < L.calls.size() && i < N.calls.size(); ++i) {
-        const Call &l = L.calls[i], &v = N.calls[i];
-        if (std::memcmp(&l, &v, sizeof l) == 0) continue;
-        ++bad_calls;
-        note(a, "%s %llu: member call %zu: lifted fn 0x%llx x0 0x%llx x1 0x%llx x2 0x%llx w3 %u s0 %08x; native fn 0x%llx x0 0x%llx x1 "
-             "0x%llx x2 0x%llx w3 %u s0 %08x", what, (unsigned long long)n, i, (unsigned long long)l.fn, (unsigned long long)l.x0,
-             (unsigned long long)l.x1, (unsigned long long)l.x2, l.w3, l.s0, (unsigned long long)v.fn, (unsigned long long)v.x0,
-             (unsigned long long)v.x1, (unsigned long long)v.x2, v.w3, v.s0);
+    if (used + kBlock > kWindow) {
+        ++a.skipped[kind];
+        note(a, "%s: the member calls used 0x%llx bytes of their arena, more than the window: not compared", what, (unsigned long long)used);
+        return 1;
     }
-    for (const Call &l : N.calls) {
+    const uint64_t n = ++a.compared[kind];
+    const uint64_t bad = compare(p.rs, a.ref, g_native, a, what, n);
+    for (const Call &l : rec.calls) {
         if (a.targets.size() >= 8) break;
         bool seen = false;
         for (uint64_t t : a.targets) seen |= t == l.fn;
@@ -723,9 +678,8 @@ int ab_run(::Ctx *c, int kind) {
                  (unsigned long long)c->v[r].d[0]);
         }
     a.bad_mem[kind] += bad;
-    a.bad_calls[kind] += bad_calls;
     a.bad_regs[kind] += bad_regs;
-    a.calls[kind] += N.calls.size();
+    a.calls[kind] += rec.calls.size();
     ++a.w_calls[kind];
     a.w_lifted_ns[kind] += tl;
     a.w_native_ns[kind] += tn;
@@ -748,7 +702,7 @@ int nl_hook(::Ctx *c, uint64_t, void *) {
                 static_cast<unsigned long long>(kNL), g_ab ? " ([xc1de] grass_cull_ab: also lifted, compared)" : "");
     if (g_ab) return ab_run(c, 0);
     Stats k;
-    nl_run(c, nullptr, true, k);
+    nl_run(c, nullptr, k);
     return 1;
 }
 int lc_hook(::Ctx *c, uint64_t, void *) {
@@ -758,7 +712,7 @@ int lc_hook(::Ctx *c, uint64_t, void *) {
                 static_cast<unsigned long long>(kLC), g_ab ? " ([xc1de] grass_cull_ab: also lifted, compared)" : "");
     if (g_ab) return ab_run(c, 1);
     Stats k;
-    lc_run(c, nullptr, true, k);
+    lc_run(c, nullptr, k);
     return 1;
 }
 
@@ -802,7 +756,6 @@ void install(uint64_t main_base) {
         NXLOG_W(kTag, "grass cull: the culls or their callees are not lifted functions of this build: not armed");
         return;
     }
-    if (g_ab) g_thunk = nxrt::hle_register("xc1de_grass_cull_ab_callback", rec_thunk);
     nxrt::hook_add_entry(main_base + kNL, nl_hook);
     nxrt::hook_add_entry(main_base + kLC, lc_hook);
     NXLOG_I(kTag, "grass cull: host code for the node list cull main+0x%llx and the layer cull main+0x%llx (needs the sites entryhook "

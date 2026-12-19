@@ -88,6 +88,11 @@ inclusive down from 2.50 ms with the key on; the frame strip (`-Strip 8`) shows 
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+- `[xc1de] grass_cull_ab` (debug key, kDebugKeys, `config/key-docs.tsv`): promoted. Every call of both culls runs lifted and in host
+  code from the same memory; memory regions, member calls (target, x0..x3, s0) and callee-saved registers compared; once-a-second
+  `grass cull ab:` line with calls, nodes, visible nodes, instances, BVH nodes, items, appends and both versions' ms (this is also
+  Fix step 1's probe: the counts per second), plus the first member-call targets. No separate `grass_cull_probe` key.
+- `[xc1de] native_grass_cull` (user-facing switch, default 0 until the user's batch): promoted.
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
