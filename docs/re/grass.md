@@ -1,6 +1,6 @@
 # Grass and foliage
 
-Built from: issues 0032, 0037 (both rounds), 0039, 0057 (c83c5b2), 0060, 0064, headers of `xc1de/src/features/{gfx_ns2,grass_draw,fx_arena}.cpp`. Conventions: [README.md](README.md).
+Built from: issues 0032, 0037 (both rounds), 0039, 0057 (c83c5b2), 0060, 0064, 0106, headers of `xc1de/src/features/{gfx_ns2,grass_draw,fx_arena}.cpp`. Conventions: [README.md](README.md).
 Pool and stream memory: [renderer-fx-arena.md](renderer-fx-arena.md). Open: Gaur Plain's grid of the largest radii was measured only for instance counts (0064); a list split to pass the u16 count is not built.
 
 ## Map data: the foliage chunk (xc3_lib layouts, checked on every map with `work/gfx/maps_survey.py`)
@@ -42,6 +42,24 @@ Pool and stream memory: [renderer-fx-arena.md](renderer-fx-arena.md). Open: Gaur
 - Four loops (list 1, list 2, each unsplit or split). In practice every call is split and **all instances are in list 2** (8395 of 8395 calls in Colony 9): list 2 is every visible cell, not only fading ones (0060 corrects 0057's wording). List 2's loop is the fade state machine: fade in while the camera distance is inside the cell radius, out otherwise; a fully faded-in instance of an opaque cell goes to the front of its bucket, a fading one to the back with alpha in the tag. Step = `[G+0x38f4]` x 0.1 with G = renderer; u8 `[G+0x3b1c]` is a switch. Records' 12 floats at `0x6abd30..0x6ac2e0` (copy `0x6abddc..0x6ac4dc`); pass 1 `0x6abc38..0x6abdd8`, head `0x6aa564..0x6aa7ac`, pass 2 `0x6abb58..0x6ac4f8`.
 - Imports it calls: `sinf` `0x9d1360`, `cosf` `0x9d1370` (import stubs). Cost lifted: 0.77-1.06 ms for 5100-6900 instances at the console ring, ~150 ns an instance (float ops through the guest register file, guest sinf/cosf). Cost follows the grass in view: 0.06 ms in town, 1.0 ms in a grass field (0060 step 1).
 - Siblings: `0x6a87e0`, `0x6a9240`, `0x6ac5c0` (other grass draws) and `0x6a88c8 / 0x6aa620` (the u16 count stores).
+
+## Per-frame cull, its cost at grass distance 4, and camera cuts (0106)
+
+- `0x659f90` (`cull::SphereInPlanes5`): x0 = 5 planes (xyz at +16+32i, w at +32+32i), x1 = centre, s0 = bound; per plane
+  d = dot(xyz, centre) + w, `fcmp d, s0`, next plane on `le` (unordered: return 0), else return 0; 1 after the fifth. Shared by
+  ~15 cullers (0x688d14, 0x69501c, 0x6b5c64, 0x72b9c4, ...). [read] (0106)
+- `0x6a6700` (`grass::NodeListCull`, tail-called from `0x69fc60`): calls `0x657f50` and `0x675bb0` x2, walks a node list (`next` +40,
+  u16 flags +0: bit 8 skip, bit 7 / bits 5-6 select a fade write at +32 / one of three sphere tests), appends each visible node's
+  u16 instance indices (unrolled by 8) to the list at `[x19+32]`. [read] (0106)
+- `0x742de0` calls `0x6a6ec0` (`grass::LayerCull`) directly at `0x742e98`: per layer (`[x3+24]`) `0x6a6f60` (`grass::BvhNodeCull`,
+  recursive, node test `0x657f50` / `0x659f90`), whose leaves (u16 counts +24 / +26) tail-call `0x6a73c0` (`grass::BvhLeafAppend`:
+  per item `0x659f90`, index appends, calls `0x72b660` / `0x72b740`). Seen in the sampler as 0x742de0 -> 0x6a6ec0 (0037's
+  chain names `0x6a6d80` between them; both may hold). [read + measured] (0106)
+- Cost, Gaur Plain `ma0301`, perf_rotate turns, the user's ini (grass distance 4, dense max 2.5), 120 fps, dev c2a45aa: `0x742de0`
+  2.50 ms/frame on the builder (45 % of it) = `0x6aa520` 0.76 (host: `emit` 0.51) + `0x6a6700` 0.67 + `0x6a6ec0` 0.46 + `0x6a87e0` 0.32
+  (half in the guest's `sinf`/`cosf`) + `0x69fc60` 0.22; `0x659f90` alone 0.55. Colony 9 `ma0101`: 0.29 ms. [measured] (0106 R1/R2)
+- Camera cut in the Gaur Plain cutscene: the builder spends ~52 ms in one frame in `0x69fc60` -> `0x6a0cc0` (cell release with the
+  pool free inline) / `0x6a3ba0` at grass distance 4; the same cut is a 15 ms frame at distance 1. [measured] (0106 R5/R6, issue 0110)
 
 ## Distance options, what the port does (gfx_ns2.cpp section 3)
 
