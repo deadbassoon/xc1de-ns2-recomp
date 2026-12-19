@@ -2,11 +2,11 @@
 id: 0109
 title: Native grass draw emit: SIMD across instances (grass_draw.cpp emit, 0.5 ms of the builder in Gaur Plain)
 type: chore
-status: triaged
+status: fix-ready
 severity: S4
 area: fps
 found_in: dev@eb9897d
-branch:
+branch: feature/grass-emit-simd
 plan:
 reports: []
 soak:
@@ -46,6 +46,8 @@ guest-83, leaves `emit` 590 samples, `run_native` 252, the lifted function 39 (2
 ## Root cause
 Scalar per-instance code with per-instance guest reads of per-call data. [read in code]
 
+(Fixed as below.)
+
 ## Fix
 For `xc1de-feature`, in `grass_draw.cpp`:
 1. Read the push-point grid once per call (base, count, pointer) into `Env` instead of per instance (only if the lifted function
@@ -61,17 +63,43 @@ Gain estimate [guess]: 0.25-0.35 ms off the builder in Gaur Plain at grass dista
 1-2 days. Risk low (the A/B check exists). Not a presented-1%-low item on this machine (0106 Evidence 4); it is for the builder chain on
 weaker CPUs and higher grass distances.
 
+## Fix (done)
+`grass_draw.cpp`: pass 2 now collects (instance, record) jobs and `emit_all` runs them 8 at a time through `emit8` (AVX2+FMA, same
+operations per lane, branches as blends, push-point loop per lane with first-hit mask, sin/cos by gather from the 256 table);
+tail and CPUs without AVX2 use the scalar `emit`. The push-point grid is read once per call into `Env`.
+
 ## Regression check
+Result: `grass_draw_ab` on fixture gaur-plain, perf_rotate, 200 s, `-UserIni -DebugMode -Set xc1de.fps=120,xc1de.grass_draw_ab=1`
+(run `F:\Games\XB\work\sandbox\grass-emit-simd\runs\20261218-175418`): 7610 calls, 231M instances, 0 calls differ (0 bytes);
+`tests/tt/grass_draw_0060_check.py` PASS. Timing in the same run: lifted ~460 ms/s vs native ~31 ms/s (93 calls/s, A/B overhead
+included); no scalar-before number was taken on this scene (0106 R2: 0.73 ms/frame for emit + run_native). Colony 9 not run.
+(Original text:)
 `grass_draw_ab` over perf_rotate in both scenes: 0 mismatches; the 0106 R2 sampler command: `emit` + `run_native` under 0x6aa520
 down from 0.73 ms/frame.
 
+## Before / after (review request, same scene and command)
+Command both: `agent-run.ps1 -Wait 900 -Save gaur-plain -Script tests\tt\perf_rotate.tt -Seconds 200 -UserIni -DebugMode -Set xc1de.fps=120,xc1de.grass_draw_ab=1`; obs / GameSentenceMiner / game closed.
+Averages of the A/B timer lines with >= 50 calls in the second (the native timer wraps only the host call):
+- Scalar baseline (ead16b7~1 file, run `runs\20261218-180433`): 81.6 calls/s, native **0.462 ms/call** (37.7 ms/s), lifted 5.5 ms/call.
+- SIMD (ead16b7, run `runs\20261218-175418`): 89.5 calls/s, native **0.356 ms/call** (31.9 ms/s), lifted 5.2 ms/call.
+- About one call per presented frame (81-85 fps), so per frame 0.46 -> 0.36 ms: -0.11 ms (-23 %), less than the 0.25-0.35 guessed.
+  The rest is pass 1 (fade classify, guest reads), the job vector and the 8x12 scalar copy-out, and memory; emit8 itself is no longer the
+  dominant part. Not run: grass_draw_ab=0 with the sampler (the timers do not include the A/B copies). Scenes differ slightly in time
+  (calls/s 81.6 vs 89.5), so +-0.03 ms of the difference is scene noise. Further gain would need pass 1 vectorised (new issue if wanted).
+Push grid not written by the call: the call's writes are exactly the pieces `run_ab` snapshots (L and its arrays, the writer, the call's
+stream region, list-2 instances' fade at +0x1c); the A/B compares all of them with 0 differences over 231M instances, and the grid
+(`[[self+0x30]+...+0x7190..]`, owned by the fx arena, docs/re/renderer-fx-arena.md) is none of them. Not re-read in the lift.
+
 ## Diagnostics added
+None (grass_draw_ab is the existing 0060 debug key).
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Play in Gaur Plain at grass distance 4: grass looks unchanged (no flicker, no missing blades, pushed down where you walk).
 
 ## History
 - 2026-12-18 16:02: new
 - 2026-12-18 16:14: status new -> triaged
+- 2026-12-18 17:48: status triaged -> in-progress; branch  -> feature/grass-emit-simd
+- 2026-12-18 18:03: status in-progress -> fix-ready
