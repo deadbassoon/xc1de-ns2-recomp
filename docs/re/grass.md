@@ -146,6 +146,14 @@ Pool and stream memory: [renderer-fx-arena.md](renderer-fx-arena.md). Open: Gaur
   flags bit 0 = used, f32 alpha +4, item +8), count u32 +16; active list `[+8]` of entry pointers, count u32 +20}. Both find the
   item's entry in the active list or take a free one (appending it); Get returns its alpha in s0 (1.0 with no free entry) and marks
   it fading in or out (flags bits 1-2), Snap sets alpha to 1.0 / 0.0 at once. [read] (0108)
+- The member calls of both culls are list builders [read] (0108; seen as targets in run 20261218-204812): the object at `[Q+48]`
+  (leaf type A) / `[Q+56]` (node list, leaf type B) is the current block of a per-layer list {u32 count +0, entries pointer +8, next
+  block +16, member pointer +24 = the list's next state}; this = the layer records' owner, whose `[+48]` holds the list arena (base
+  `+0x7150`, u32 cursor `+0x7160`). Type A: `0x6a8700` (first block: 512 bytes from the arena, entries 8 bytes, state -> `0x6ad6f0`),
+  `0x6ad6f0` (append the item pointer; at 64 entries state -> `0x6ad720`), `0x6ad720` (new 552-byte block, linked at `[old+16]`, stored
+  at `[Q+48]`); arena exhausted: `[Q+32]` - 1 and count 0. Type B (`0x6a8760` / `0x6ad850` / `0x6ad8a0`) and the node list's
+  (`0x6a86a0` / `0x6ad940` / `0x6ad970`) are the same machine; type B also stores s0 (the fade alpha). So a call writes its own member
+  pointer: a recorder patched into it is overwritten, and an A/B has to run them for real and restore the arena cursor. [read]
 - Callers after both culls read no scratch register: `0x742de0` (after `0x742e98` and `0x742ec0`) and `0x69f89c` set x0..x18 and the
   flags before use and read no v register; the callee-saved d8-d15 are kept in their low 64 bits only (AAPCS64; the game's `ldp d`
   zeroes the upper halves). [read] (0108)
