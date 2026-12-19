@@ -1,0 +1,21 @@
+# 0106: Gaur Plain real-time cutscene for the profile (from tests/tt/cutscene_glitch_0073.tt without the shot burst).
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 40000
+@shot loaded
+@log PERF_WALK
+stick left 0 1
+wait 400
+@log PERF_MEASURE
+wait 2400
+@log PERF_END
+@shot end
+@sleep 2000
+@pass
