@@ -101,7 +101,7 @@
 0x710098ba00	main	fn	timing::PeriodVirtual	returns 1/60 (device vtable slot +0xc8)	0053
 0x710099a8e0	main	fn	rng::U31	next tempered twister word >> 1	0110
 0x710099a9c0	main	fn	rng::Mod	next 31-bit word % w0 (w0 = 0: 0)	0110
-0x710099ab00	main	fn	rng::Float01	next tempered twister word * 2^-32 as float	0110
+0x710099ab00	main	fn	rng::Float01	next tempered twister word * (1/(2^32-1)) in double, to float: [0, 1]	0110
 0x710099ce50	main	fn	app::MakeOwner	owner O factory	0064
 0x71009a6c40	main	fn	heap::AllocFailHook	allocation failure hook: an empty ret in this build	0066
 0x71009a8c30	main	fn	app::ParentInitSlot	parent process init slot (data 0xbccca8): makes the framework (call at 0x9a8c48, ctor 0x9a7040)	0064

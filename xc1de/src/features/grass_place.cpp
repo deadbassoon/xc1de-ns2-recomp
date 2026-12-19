@@ -23,8 +23,8 @@
 // `[xc1de] grass_place_ab` (debug) proves it: each triangle test from lifted code runs lifted and native on the same input (outputs,
 // stack scratch, random state, result compared); each cell's sample loop runs lifted to its end (a third mid-function hook at
 // 0x6a43a4 stops the lifted continuation there), its writes are kept, the input restored, then the host loop runs and every
-// region the loop can write is compared (the grid, the height list, the five height bins, the random state, the pool header and
-// the whole cell pool). Timed both ways.
+// region the loop can write is compared (the grid, the height list, the five height bins, the random state, the pool header,
+// the whole cell pool and the cell's node list head and tail). Timed both ways.
 #include "features/grass_place.h"
 
 #include <immintrin.h>
@@ -152,11 +152,15 @@ uint32_t rng_word(::Ctx *c, uint64_t sp, uint64_t fpv, uint64_t frame, uint64_t 
     y ^= (y << 15) & 0xefc60000u;
     return y;
 }
-// 0x99ab00: a float in [0, 1].
+// 0x99ab00: a float in [0, 1]: y * (1 / (2^32 - 1)) in double (MT19937's genrand_real1; the constant is the double 0x3df0000000100000,
+// not 2^-32: with 2^-32 a tie between two floats rounds to even where the game rounds up), then to float.
 inline float rng_float(::Ctx *c, uint64_t sp, uint64_t fpv, uint64_t caller_ret) {
     uint32_t y = rng_word(c, sp, fpv, 16, 0x99ab2c, caller_ret);
     y ^= y >> 18;
-    return static_cast<float>(static_cast<double>(y) * 0x1p-32);
+    constexpr uint64_t kRealBits = 0x3df0000000100000ull;
+    double k;
+    std::memcpy(&k, &kRealBits, 8);
+    return static_cast<float>(static_cast<double>(y) * k);
 }
 // 0x99a8e0: 31 bits.
 inline uint32_t rng_u31(::Ctx *c, uint64_t sp, uint64_t fpv, uint64_t caller_ret) {
@@ -584,8 +588,19 @@ uint64_t compare(const std::vector<Region> &rs, const std::vector<uint8_t> &ref,
                     uint32_t lv, nv;
                     std::memcpy(&lv, ref.data() + at + w, 4);
                     std::memcpy(&nv, p + w, 4);
-                    NXLOG_W(kTag, "grass place ab: %s %llu differs: region %zu (%s) offset 0x%zx: lifted %08x, native %08x", what,
-                            static_cast<unsigned long long>(call), i, names, j, lv, nv);
+                    // the lifted 32-byte block around it (address & ~31), to tell the field
+                    const uint64_t blk = (r.a + w) & ~static_cast<uint64_t>(31);
+                    uint32_t b[8];
+                    for (int q = 0; q < 8; ++q) {
+                        const uint64_t ga = blk + 4 * q;
+                        if (ga >= r.a && ga + 4 <= r.a + r.n) std::memcpy(&b[q], ref.data() + at + (ga - r.a), 4);
+                        else b[q] = 0;
+                    }
+                    NXLOG_W(kTag, "grass place ab: %s %llu differs: region %zu (%s) offset 0x%zx (address 0x%llx): lifted %08x, native "
+                            "%08x; lifted block 0x%llx: %08x %08x %08x %08x %08x %08x %08x %08x", what,
+                            static_cast<unsigned long long>(call), i, names, j, static_cast<unsigned long long>(r.a + w), lv, nv,
+                            static_cast<unsigned long long>(blk), b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
+                    j = w + 3;   // one line per word
                 }
                 ++bad;
             }
@@ -595,9 +610,11 @@ uint64_t compare(const std::vector<Region> &rs, const std::vector<uint8_t> &ref,
     return bad;
 }
 
+constexpr uint64_t kAbStack = 0x2000;   // guest stack bytes below the loop's sp that ab_loop restores
+
 struct Ab {
     std::vector<Region> rs;
-    std::vector<uint8_t> pre, ref;
+    std::vector<uint8_t> pre, ref, stack;
     // since start
     uint64_t cells = 0, cells_bad = 0, cells_skipped = 0, bytes_bad = 0, tri_calls = 0, tri_bad = 0, samples = 0, tris = 0, hits = 0;
     // this second
@@ -652,8 +669,17 @@ NGP_FMA int ab_loop(::Ctx *c, uint64_t addr) {
     a.rs.push_back({g_main + kRngTable, kRngBlock});
     a.rs.push_back({X + 0x100, 0x80});
     a.rs.push_back({pool, kPoolBytes});
-    static const char *kNames = "0 grid, 1 heights, 2-6 bins, 7 random state, 8 pool header, 9 pool";
+    // The cell's node list (head [G+344][i], tail [G+352][i], i = [G+124]): 0x6a1030 appends each flushed bin node to it.
+    const int64_t cell = rd<int32_t>(G + 124);
+    a.rs.push_back({rd<uint64_t>(G + 344) + 8 * cell, 8});
+    a.rs.push_back({rd<uint64_t>(G + 352) + 8 * cell, 8});
+    static const char *kNames = "0 grid, 1 heights, 2-6 bins, 7 random state, 8 pool header, 9 pool, 10 list head, 11 list tail";
     gather(a.rs, a.pre);
+    // The guest stack below the loop's frame (callee frames, the triangle test's edge-crossing slots, which a degenerate triangle
+    // reads from an earlier call): restored for the host run so it starts from what the lifted run saw, not compared (the host code
+    // skips frame records and register saves the lifted callees write there).
+    const std::vector<Region> stack = {{c->x[31] - kAbStack, kAbStack}};
+    gather(stack, a.stack);
     const ::Ctx before = *c;
     t_stopped = false;
     ++t_in;
@@ -667,6 +693,7 @@ NGP_FMA int ab_loop(::Ctx *c, uint64_t addr) {
     }
     gather(a.rs, a.ref);
     scatter(a.rs, a.pre);
+    scatter(stack, a.stack);
     *c = before;
     Counts k;
     const int64_t t2 = now_ns();

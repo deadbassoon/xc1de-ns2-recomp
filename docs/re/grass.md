@@ -107,7 +107,7 @@ Pool and stream memory: [renderer-fx-arena.md](renderer-fx-arena.md). Open: Gaur
   the loop passes `0x6a3fcc` (after one with ground) or `0x6a4394` (after one without); x23 holds the bins' result only at the
   first. Registers live at the exit `0x6a43a4`: x19, x29, sp, d8, d10, d14, d15 (all else reloaded). (0110)
 - Random numbers [read] (0110): one MT19937 at main+0xc245e8 (624 words), count `+0xc24fa8` (decremented; refill `0x652b00` when it
-  was <= 1), pointer `+0xc24fb0`; `0x99ab00` = tempered word * 2^-32 as float, `0x99a8e0` = tempered >> 1 (31 bits), `0x99a9c0(n)` =
+  was <= 1), pointer `+0xc24fb0`; `0x99ab00` = tempered word * (1 / (2^32 - 1)) in double (the constant 0x3df0000000100000, genrand_real1; not 2^-32, which rounds ties differently: 0110 AB runs), then to float, `0x99a8e0` = tempered >> 1 (31 bits), `0x99a9c0(n)` =
   that % n. Shared by the whole game, so grass jitter differs run to run.
 
 ## Distance options, what the port does (gfx_ns2.cpp section 3)
