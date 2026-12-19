@@ -387,7 +387,12 @@ void init_once() {
 // storage is not final when the texture is initialized.
 bool eligible(const Texture* t) {
     if (!t || t->destroyed.load() || !t->fmt || t->is_display || (!t->mem && !t->vpool)) return false;
-    if (!(t->fmt->astc || t->fmt->bc)) return false;
+    if (!(t->fmt->astc || t->fmt->bc)) {
+        // Issue 0111: uncompressed colour assets (RGBA8 1024x1024 L11 and the like) are prepared here too. A mip chain marks an asset; render
+        // targets and video planes carry the flags below or have one level. Passthrough: the job untiles the levels, take checks the hash.
+        if (t->fmt->compressed || !t->fmt->bytes || t->b.levels < 2) return false;
+        if (t->b.flags & (NVN_TEXTURE_FLAGS_COMPRESSIBLE | NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_VIDEO_DECODE | NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_SPARSE)) return false;
+    }
     if (t->b.samples > 1 || t->fmt->aspect != kAspectColor) return false;
     if (t->storage_size < S().min_bytes || t->storage_size > (256ull << 20)) return false;
     return true;

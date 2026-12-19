@@ -2275,12 +2275,14 @@ void tex_ensure_current(Texture* t, Frame& f) {
     {   // what the copy was given, for the texdump history line
         // Counted over the prepared data in host memory, never over the staging buffer: that one is write-combined, and reading
         // it back costs tens of ms per MB (a render thread upload of 9 MB took 1.7 s that way).
-        const uint64_t n = std::min<uint64_t>(prep.data.size(), 1u << 20);
+        // Only counted when [nvn] tex_prep_log is on (issue 0111): the loop costs ~0.28 ms per MiB on the render thread and its only
+        // reader is the texdump history line, which says "not counted" (~0) otherwise.
+        const uint64_t n = g_tex_prep_log ? std::min<uint64_t>(prep.data.size(), 1u << 20) : 0;
         uint64_t nz = 0;
         for (uint64_t i = 0; i < n; ++i) nz += prep.data[static_cast<size_t>(i)] != 0;
         g->h_uploads++;
         g->h_last_bytes = bytes;
-        g->h_last_nonzero = prep.data.empty() ? ~0ull : nz;   // ~0: the data came with the staging buffer (background job), not counted
+        g->h_last_nonzero = (prep.data.empty() || !g_tex_prep_log) ? ~0ull : nz;   // ~0: the data came with the staging buffer (background job), not counted
         g->h_last_layers = g->layers;
         g->h_last_regions = static_cast<uint32_t>(regions.size());
     }
