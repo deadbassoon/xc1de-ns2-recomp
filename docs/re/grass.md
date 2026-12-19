@@ -110,6 +110,46 @@ Pool and stream memory: [renderer-fx-arena.md](renderer-fx-arena.md). Open: Gaur
   was <= 1), pointer `+0xc24fb0`; `0x99ab00` = tempered word * (1 / (2^32 - 1)) in double (the constant 0x3df0000000100000, genrand_real1; not 2^-32, which rounds ties differently: 0110 AB runs), then to float, `0x99a8e0` = tempered >> 1 (31 bits), `0x99a9c0(n)` =
   that % n. Shared by the whole game, so grass jitter differs run to run.
 
+## The per-frame culls, read for the host versions (0108, `grass_cull.cpp`)
+
+- `0x659f90` unordered [read] (0108): `fcmp d, s0` then `b.le` to the next plane: an unordered compare sets NZCV = 0011, which is
+  `le`, so a NaN distance **passes** the plane (the 0106 line above says "unordered: return 0"; the lift's `cond(13)` says pass).
+  Products and sums: d = w + ((x*px + y*py) + z*pz) (fmul .4s, faddp, ext, fadd, fadd), no fused ops. (0108)
+- `0x657f50(camera, w1)` with w1 & 0xffff = 0 returns camera + 1168 (the camera position, 16 bytes) and writes nothing; `0x6a6700`,
+  `0x6a6f60` and `0x6a6d80` call it with 0 only for that. [read] (0108)
+- `0x6a6700` (`grass::NodeListCull`) [read] (0108): x0 = grid G, x1 = camera, x2 = R (layer records `[R+32]`, 64 bytes per layer).
+  Step = `[[main+0xc0fd10]+0x38f4]` x 1/15 (`0x3d888889`). For each group g < `[[G]+0]` (signed >= 1) and each node of its list
+  `[[G+344]+8g]` (next +40), layer = u8 `[[G+8] + 12g + 4]`: skip count u16 +0 = 0 or flags u16 +2 bit 8. Bit 7 (fading): bits 2-3 = 1
+  -> fade out (alpha f32 +32 -= step, 0 when <= 0; 0 at once when the camera's cut byte `[camera+0xae2]` bit 0), else fade in (alpha
+  = step + alpha; at >= 1.0 or the cut byte: alpha = 1.0, bit 7 cleared, flags written). Sphere test (planes camera + 1392, centre
+  node + 4) with bound by flags: bit 6 56.57, bit 5 28.28, bit 9 14.14, else 7.07 (cell half-diagonals). Visible: `[Q+32]` u16 +=
+  count (Q = `[R+32]` + 64 x layer), the histogram u16[16] at `[Q+16]` gets +1 per instance (instance i at node + 88 + 32i, bucket =
+  ((a >> 8) + (a >> 16) + (a >> 24)) & 15 of its address: the 16 split stream regions of the draw `0x6aa520`), then one call through
+  the member-function pointer `{[[Q+56]+32], adj [[Q+56]+40]}` (this = R + adj >> 1; adj bit 0 = virtual) with x1 = `[Q+56]`, x2 =
+  node, w3 = layer. The two copies of the unrolled histogram loop (flags bit 7 set / clear) are the same code. [read] (0108)
+- `0x6a6ec0` (`grass::LayerCull`) [read] (0108): x0 = O, x1 = camera, x2 = P, x3 = T; returns at once when u32 `[T+24]` = 0, else
+  writes `[O+8]` = P, `[O+16]` = T, then for each root i < `[T+24]` (node array `[T+8]`, 32 bytes a node) calls `0x6a6f60(O, root,
+  camera, s0 = f32 [[O+0] + 24 x u16 [root+28] + 12])` (the layer's fade distance; the root itself is not sphere-tested).
+- `0x6a6f60` (`grass::BvhNodeCull`) [read] (0108): node N = {centre xyz, radius +12, u32 leaf list offset +16, u32 child list offset +20,
+  u16 leaf count +24, u16 child count +26, u16 layer +28}; on when (radius + s0)^2 >= |N - camera position|^2 (`b.ge`, unordered
+  out). Leaf count != 0: tail call `0x6a73c0(O, layer, [[O+16]+16] + [N+16], count, camera)` (children not visited); else each child
+  (u16 indices at `[[O+16]+16] + [N+20]`, node `[[O+16]+8] + 32 x index`) that passes the sphere test with its own radius recurses.
+  `0x6a6d80` is the same function with `0x6a70a0` as its leaf. [read] (0108)
+- `0x6a73c0` (`grass::BvhLeafAppend`) [read] (0108): layer record rec = `[O+0] + 24k` (f32 +8 = r8, +12 = r12); per item (u32 index
+  into the 16-byte items `[[O+16]+0]`, distance squared to `[[O+8]+80]`): skip unless r12^2 >= d2; sphere test with bound r8; then
+  bands of d2 against (3.3 r8)^2, (2.5 r8)^2, (1.7 r8)^2 and (0.95 r12)^2 decide between: append type A (count `[Q+32]`, histogram
+  `[Q+0]`, member `{[[Q+48]+24], +32}`), append type B (count, histogram `[Q+16]`, member `{[[Q+56]+32], +40}` with s0 = the fade
+  alpha: 1 - (sqrt(d2) - 0.95 r12) / (0.05 r12), or `0x72b660`'s), or no append; Q = `[[O+8]+32]` + 64k, bucket = u8 [item+15] & 15.
+  The fade tracker `[[O+8]+40]` (`0x72b660` / `0x72b740`, item in x1, w2 = in / out; `[camera+0xae8]` != 0 snaps it) and sqrtf
+  (`0x9d1380`, only for a NaN root) are the only other callees. [read] (0108)
+- `0x72b660` (`grass::FadeTrackGet`) / `0x72b740` (`grass::FadeTrackSnap`) [read] (0108): a tracker {entries 16 bytes `[+0]` (u32
+  flags bit 0 = used, f32 alpha +4, item +8), count u32 +16; active list `[+8]` of entry pointers, count u32 +20}. Both find the
+  item's entry in the active list or take a free one (appending it); Get returns its alpha in s0 (1.0 with no free entry) and marks
+  it fading in or out (flags bits 1-2), Snap sets alpha to 1.0 / 0.0 at once. [read] (0108)
+- Callers after both culls read no scratch register: `0x742de0` (after `0x742e98` and `0x742ec0`) and `0x69f89c` set x0..x18 and the
+  flags before use and read no v register; the callee-saved d8-d15 are kept in their low 64 bits only (AAPCS64; the game's `ldp d`
+  zeroes the upper halves). [read] (0108)
+
 ## Distance options, what the port does (gfx_ns2.cpp section 3)
 
 - [xc1de] grass_distance scales (sparse groups' radii and layer fade distances at most x4 `kGrassSparseMax`, material fade ends at the full factor up to x8, grid radii capped 300 < bitmap 570). The dense group is converted at chunk load when d = min(f, grass_dense_max) > 1:

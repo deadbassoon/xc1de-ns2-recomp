@@ -18,6 +18,7 @@
 0x7100652b00	main	fn	rng::MtRefill	regenerates the 624 words of the game-wide Mersenne twister at 0xc245e8 (x0 = state)	0110
 0x7100653b20	main	fn	render::HandleDtor	renderer handle destructor	0064
 0x7100653d50	main	fn	render::MakeRendererJob	job that makes the renderer	0064
+0x7100657f50	main	fn	camera::Position	w1 = 0: camera + 1168 (the camera position)	0108
 0x7100659f90	main	fn	cull::SphereInPlanes5	sphere vs 5 planes, 1 = inside; shared by ~15 cullers	0106
 0x710065c280	main	fn	dynres::ControllerCtor	dynamic-resolution controller D constructor	0035
 0x710065c2d0	main	fn	dynres::Apply	applies rung to scale	0035
@@ -75,6 +76,8 @@
 0x71006dda00	main	fn	render::FreeS	frees S and W	0064
 0x710070ae20	main	fn	dynres::ModeChanged	rewrites D.auto on a render-mode change	0035
 0x710070b040	main	fn	dynres::Consumer	per-view consumer of the dynamic-resolution scale	0035
+0x710072b660	main	fn	grass::FadeTrackGet	per-item fade tracker: find or take the item's entry, s0 = its alpha, mark fading in/out	0108
+0x710072b740	main	fn	grass::FadeTrackSnap	per-item fade tracker: find or take the item's entry, alpha 1.0/0.0 at once	0108
 0x710072fb40	main	fn	map::StreamPoolFree	frees a block into M's stream pool	0032
 0x7100742660	main	fn	grass::FoliageInit	foliage model grass setup, stores chunk buffer at [F+0x30]	0032
 0x7100742a40	main	fn	grass::FoliageTeardown	counterpart of FoliageInit	0032
