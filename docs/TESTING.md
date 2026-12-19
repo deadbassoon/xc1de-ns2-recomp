@@ -19,7 +19,7 @@ failed before it ([ISSUES.md](ISSUES.md), definition of done 2).
 data, stops it after `-Seconds`, and prints a verdict:
 - **FAIL**: a crash / freeze / fatal / device-lost report; no presented frames; the game exited early; a testtools
   verdict other than pass.
-- **PASS** otherwise, with frames, the last hitch summary (mean fps, 1% low), error and warning counts, the most
+- **PASS** otherwise, with frames, the last hitch summary (mean fps, arrival 1% low) and the `presented:` line (1% low after the limiter, limiter headroom; `last_presented`), error and warning counts, the most
   frequent error lines and the number of missing-shader dumps. Errors are reported, not judged: compare with a run of
   dev (`summary.json` in each run folder).
 - **Settings**: the sandbox's ini is `tests/ini/reference.ini` (the test machine's setup: 4K, DLSS, 120 fps, Japanese), not the user's, so runs and perf baselines stay comparable; `-UserIni` runs on the install's ini. Keys of the ini, `-Set` and `-Unset` must exist in `config/keys.tsv` (unknown: the run is refused; with `-UserIni` a warning). `summary.json` has `settings`: every key that differs from its built-in default with its source (ini / -Set / launch.env / agent-run) and `ini` (reference / user). A report quotes `settings`.
@@ -110,6 +110,6 @@ at unknown settings. So this tier **never decides correctness**; it ranks candid
 
 ## Objective checks for what already exists
 
-- 90/120 fps: present timestamps against the target (hitch summary: mean fps, 1% low).
+- 90/120 fps: present timestamps against the target (hitch summary: mean fps, `presented: 1% low`; the `arrival 1% low` is the replay's finishing jitter before the limiter and reads lower than what is shown, issue 0107). Quote the presented number, and `headroom: limiter wait p1` (near 0 = the chains barely make the cap).
 - UI interpolation: `tools/dev/uicap/uicap.py cadence` on a clip (share of 30 Hz steps with `ui_lerp` on vs off).
 - Load guard: a scripted save load at 120 fps without a crash (tier 3 scenario).
