@@ -2,11 +2,11 @@
 id: 0111
 title: Texture-upload frames: 55-72 MB in one frame costs the render thread 14-21 ms (Gaur Plain cut at 143 s, area entries)
 type: bug
-status: triaged
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@eb9897d
-branch: feature/upload-burst
+branch: feature/texprep-color
 plan:
 reports: []
 soak:
@@ -152,22 +152,34 @@ Proposed for `xc1de-feature` (runtime, `third_party/fefw-recomp/runtime`; log th
 Expected with 1+2: render-thread uploads at the cut 14.8 -> ~4-5 ms, the 143.4 s frame ~25 -> ~15 ms; the area-entry bursts
 (312 textures, 72 MB) gain in proportion to their non-staged and RGBA8 share (not measured here: A's area entry was only 12 MB).
 
+Implemented on feature/texprep-color (fixes 1 and 2; fix 4 not done; fix 3 measured only, default unchanged):
+- 1: `nvn_gpu_texture.cpp` (the "what the copy was given" block): the nz loop runs only with `[nvn] tex_prep_log`; otherwise `h_last_nonzero` = ~0 ("not counted").
+- 2: `nvn_texprep.cpp` `eligible`: a format that is not ASTC/BC is admitted when it is uncompressed colour, `levels >= 2` and `b.flags` has none of COMPRESSIBLE / DISPLAY / VIDEO_DECODE / IMAGE / SPARSE (the job takes the Passthrough path; take's generation + content-hash check stays the guard). Logged in `MODIFICATIONS.md`.
+- 3 (measured, not changed): `tex_prep_stage_kb` 64 on top of 1+2 gives uploads 3.8 / 2.9 ms against 3.6 / 3.1 ms with the default: no gain once the nz loop is gone and the big RGBA8 come staged. Not worth a default flip.
+
 ## Regression check
-<!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
-golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
-Proposed: `tests/tt/cutscene_perf.tt` on fixture `cutscene-glitch` with `diag.hitch_ms=14`: the hitch line of the burst at log
-~148 s (`texture_upload_kb` > 40000) has render thread `uploads` <= 7 ms (before: 13.9-14.9 ms in R5, R6, R8, A; 10.1 in B), and
-with `nvn.tex_prep_log=1` no `RGBA8 ... L11 ... render thread` upload line. Plus the extended unit test for fix 2.
-
+Unit test `gfx_nvn_texgpu.texprep_background_upload`, new case 7 (RGBA8 256x256 L9 and 1024x1024 L11 prepared in the background and read back bit exact; RGBA8 one level and RGBA8 COMPRESSIBLE stay on the render thread; `hits` +2). Built by hand (clang-cl against `build\rt` libs, sources of the branch):
+- before (`nvn_gpu_texture.cpp` / `nvn_texprep.cpp` of dev 03caebc): FAILED `tp::stats().hits - s7b.hits == 2ull left 0`, 36 passed 1 failed.
+- after: `gfx_nvn_texgpu`: 37 passed, 0 failed.
+Game: `tests/tt/cutscene_perf.tt`, `-Save cutscene-glitch -UserIni -DebugMode -Seconds 210`, `-Set diag.hitch_ms=14,nvn.frame_csv=...` (no sampler, no OBS / GSM running; settings off defaults: xc1de.fps 120, debug.enabled 1, diag.hitch_ms 14, nvn.frame_csv, the install ini). Runs in `F:\Games\XB\work\sandbox\texprep-color\runs`:
+| run | DLL | big burst frame (kb, hitch line) | uploads | replay | frame | burst 2 |
+|---|---|---|---|---|---|---|
+| 20261218-184935 | dev eb9897d (before) | 16371, 59842 KB | **13.6 ms** | 21.6 | 27.7 | 15551: 44494 KB, uploads 10.9, frame 29.5 |
+| 20261218-185227 | 81af467 (fix 1+2) | 16434, 48322 KB | **3.6 ms** | 11.1 | 16.8 | 15611: 33475 KB, uploads 3.1, frame 20.3 |
+| 20261218-185538 | fix + `tex_prep_stage_kb=64` | 16470, 58221 KB | 3.8 ms | 11.2 | 17.0 | 15647: 38094 KB, uploads 2.9, frame 20.5 |
+| 20261218-185849 | fix + `tex_prep_log=1` | 16458, 65047 KB | 7.9 ms (log + nz loop on) | 15.4 | 21.1 | 15636: 43810 KB, uploads 5.8 |
+Window 140.8-150.8 s (the cut): before `1% low 80.8 fps, worst 29.5 ms` (the arrival line; run predates the 0107 `presented:` line); fix `presented: 1% low 115.1 fps, worst 15.6 ms` (arrival 1% low 98.0, worst 20.3); stage64 `presented: 1% low 115.7 fps, worst 11.4 ms`. Window 130.8-140.8: fix `presented: 1% low 115.6, worst 18.6 ms`. Place: all runs loaded the cutscene (same hitch frames at 140.7 / 147.8 s). With `tex_prep_log` (run 185849): 5847 uploads with L9-L11 say `background`, 2 render-thread ones, both BPTC (not RGBA8); no RGBA8 L11 on the render thread. The 1 MiB-scale 148 s frame no longer exceeds the 7 ms bound (3.6 ms).
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
-
+None added (the existing `[nvn] tex_prep_log` is now also what turns the nonzero count on).
 ## Verify steps
-<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
-
+1. Play to the Gaur Plain cutscene (the cut to Juju at ~2:25 into the scene, or enter a new area) with the new build: the cut and the area entry should no longer hitch (before: 25-30 ms frames at the cut).
+2. F11 texture dump history lines now say "nonzero 18446744073709551615" (not counted) unless `[nvn] tex_prep_log = 1`: expected.
+3. Textures with mip chains (grass, rocks, UI-free assets) must look as before: no black or garbled textures after area changes.
 ## History
 - 2026-12-18 18:06: new
 - 2026-12-18 18:06: status new -> triaged
 - 2026-12-18 18:27: status triaged -> in-progress; branch  -> feature/upload-burst
 - 2026-12-18 18:45: investigated (runs dev\runs\20261218-183151 A, -183657 B): cause found (RGBA8 mipmapped textures prepared on the render thread; always-on nz-count loop; ring memcpy + re-hash); fixes 1-4 proposed for xc1de-feature
+- 2026-12-18 18:41: status triaged -> in-progress; branch feature/upload-burst -> feature/texprep-color
+- 2026-12-18 19:05: fixes 1 and 2 implemented on feature/texprep-color; unit test + runs recorded; status in-progress -> fix-ready
+- 2026-12-18 19:04: status in-progress -> fix-ready

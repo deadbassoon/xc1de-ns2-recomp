@@ -1432,6 +1432,28 @@ NXTEST(texprep_background_upload) {
         tp::wait_idle_for_test();
         upload_and_compare(big, "big texture, upload buffer filled by the job");
         CHECK_EQ(tp::stats().hits - s6.hits, 1ull);
+        // 7. uncompressed colour assets with a mip chain are prepared in the background too (issue 0111); one level and the
+        //    render-target / video flags stay on the render thread
+        Tex rgba, rgba_big, one, rt;
+        CHECK(make_tex(rgba, info(NVN_TEXTURE_TARGET_2D, 256, 256, 1, 9, NVN_FORMAT_RGBA8)));
+        CHECK(make_tex(rgba_big, info(NVN_TEXTURE_TARGET_2D, 1024, 1024, 1, 11, NVN_FORMAT_RGBA8)));
+        CHECK(make_tex(one, info(NVN_TEXTURE_TARGET_2D, 256, 256, 1, 1, NVN_FORMAT_RGBA8)));
+        CHECK(make_tex(rt, info(NVN_TEXTURE_TARGET_2D, 256, 256, 1, 9, NVN_FORMAT_RGBA8, NVN_TEXTURE_FLAGS_COMPRESSIBLE)));
+        Tex* const col[4] = {&rgba, &rgba_big, &one, &rt};
+        for (int i = 0; i < 4; ++i) {
+            fill_random(col[i]->lin, 300 + i);
+            tile_into_storage(*col[i]);
+        }
+        const tp::Stats s7 = tp::stats();
+        for (int i = 0; i < 4; ++i) gpu::texture_bound(col[i]->t.get());
+        tp::wait_idle_for_test();
+        const tp::Stats s7b = tp::stats();
+        upload_and_compare(rgba, "RGBA8 L9, prepared in the background");
+        upload_and_compare(rgba_big, "RGBA8 1024 L11, upload buffer filled by the job");
+        upload_and_compare(one, "RGBA8 one level, render thread");
+        upload_and_compare(rt, "RGBA8 compressible, render thread");
+        CHECK_EQ(tp::stats().hits - s7b.hits, 2ull);
+        (void)s7;
     }
     teardown(r);
 }
