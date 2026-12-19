@@ -2,11 +2,11 @@
 id: 0111
 title: Texture-upload frames: 55-72 MB in one frame costs the render thread 14-21 ms (Gaur Plain cut at 143 s, area entries)
 type: bug
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@eb9897d
-branch:
+branch: feature/upload-burst
 plan:
 reports: []
 soak:
@@ -62,3 +62,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-18 18:06: new
 - 2026-12-18 18:06: status new -> triaged
+- 2026-12-18 18:27: status triaged -> in-progress; branch  -> feature/upload-burst
