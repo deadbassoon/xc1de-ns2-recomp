@@ -2,11 +2,11 @@
 id: 0108
 title: Grass cull host replacement: node list main+0x6a6700 and layer BVH 0x6a6ec0/0x6a6f60/0x6a73c0 with the sphere test 0x659f90
 type: feature
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@eb9897d
-branch:
+branch: feature/grass-cull
 plan:
 reports: []
 soak:
@@ -96,3 +96,4 @@ inclusive down from 2.50 ms with the key on; the frame strip (`-Strip 8`) shows 
 ## History
 - 2026-12-18 16:02: new
 - 2026-12-18 16:14: status new -> triaged
+- 2026-12-18 20:22: status triaged -> in-progress; branch  -> feature/grass-cull
