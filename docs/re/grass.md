@@ -60,6 +60,26 @@ Pool and stream memory: [renderer-fx-arena.md](renderer-fx-arena.md). Open: Gaur
   (half in the guest's `sinf`/`cosf`) + `0x69fc60` 0.22; `0x659f90` alone 0.55. Colony 9 `ma0101`: 0.29 ms. [measured] (0106 R1/R2)
 - Camera cut in the Gaur Plain cutscene: the builder spends ~52 ms in one frame in `0x69fc60` -> `0x6a0cc0` (cell release with the
   pool free inline) / `0x6a3ba0` at grass distance 4; the same cut is a 15 ms frame at distance 1. [measured] (0106 R5/R6, issue 0110)
+- Camera-cut mode: the caller passes a cut byte as w1 (`ldrb w1,[x3,#0xae3]` at `0x742eb8` and `0x69f884`). With bit 0, `0x69fc60`
+  sets `[grid+0x78] = 15`, `[grid+0x6c]` bit 7 (bit 5 cleared), then runs one pass per group (count `[[grid]+0]`; 10 at ma0301),
+  each pass walking **every** group (not the round-robin one) and calling `0x6a0cc0(grid, mask)` once (mask = groups whose walk
+  returned 1). Without it: `[grid+0x78] = 0`, one pass, one group. [read] (0110)
+- `0x6a3ba0` skips its 26-cells-per-walk cap while `[grid+0x78] != 0` (`0x6a45d0`; else `0x6a46b0` writes -10000 to the group's
+  last-cell record `[x1]`, `[x1+8]` and returns 0: walked again on a later frame). Old cells outside the square get u16 +2 bit 8
+  (`0x100`, released by the next `0x6a0cc0` without a fade) when `[grid+0x6c]` bit 7, else they fade. New cells are placed in
+  raster order (outer loop over columns `x20`, then rows), not nearest first. Per sample: jitter `0x99ab00`, a walk over the
+  terrain meshes `[grid+0x60]` (count `[grid+0x68]`) and their BVH (`0x6a40c0..`), leaf triangles tested by `0x6a11c0`
+  (`0x6a41ac..`), height bins `0x6a2d40`. [read] (0110)
+- `0x6a0cc0` (`grass::GridCellRelease`): walks every cell of every group's list (`[grid+0x158][g]`, next +0x28) on each call; per cell
+  a state step in u16 +2 (bit 8: unlink + free inline with neighbour merge; bit 0 clear: new; alpha +0x20 <= 0: unlink +
+  `0x6a0970`). Runs while `[grid+0x84]` < 29 frames since the last change (reset by `[grid+0x6c]` bit 5 or a change). [read] (0110)
+- `0x6a11c0` (`grass::GroundTriTest`, 0x6a11c0..0x6a1790): one ground sample (`[x0+0xd0]`, `[x0+0xd8]`) against one triangle
+  (x1: u32 vertex indices +0/+4/+8, u32 mask +0x20 tested against `[x0+0x70]`; vertices 8 bytes at `[[x0+0x58]+0x18]`), w0 bit 0 =
+  hit; callers `0x6a41c4` (kind 3), `0x6a202c` (`0x6a1ee0`, kind 2), and four sites `0x6a5368..0x6a5fc8`. [read, outputs beyond w0
+  not read] (0110)
+- Cost of the cut (Gaur Plain cutscene, x4 / dense x2.5, run 20261218-175347): placement (`0x6a3ba0` + `0x6a11c0`) ~60-70 % of
+  ~57 ms, `0x6a0cc0` passes ~15-40 %, pool split/free and jitter < 5 %. Dense ring radius 125 = 132k samples, 75 = 50k (cut 29.8 ms,
+  run 20261218-175931), console 50 = 21.6k (15.2 ms at distance 1): ~0.36 us per sample lifted. [measured] (0110)
 
 ## Distance options, what the port does (gfx_ns2.cpp section 3)
 

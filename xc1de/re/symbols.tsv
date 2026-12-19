@@ -38,8 +38,9 @@
 0x710069fc60	main	fn	grass::GridWalkGroups	walks one group per frame, reads group radius	0037
 0x71006a00c0	main	fn	grass::FrameBuilder	frame builder: calls the grass draws per group	0057
 0x71006a0970	main	fn	grass::PoolFree	cell pool free: merge physical neighbours, append at tail	0037
-0x71006a0cc0	main	fn	grass::GridCellRelease	under GridWalkGroups; pool free inline; hot at camera cuts (name a guess)	0106
+0x71006a0cc0	main	fn	grass::GridCellRelease	walks every cell list: fade state step, release + pool free inline; called once per pass (10 passes at a camera cut)	0106,0110
 0x71006a1030	main	fn	grass::PoolSplit	cell pool node split	0037
+0x71006a11c0	main	fn	grass::GroundTriTest	one ground sample vs one terrain triangle (placement inner loop); hot at camera cuts	0110
 0x71006a2fc0	main	fn	grass::CellWalkKind2	cell placement for kind-2 groups	0037
 0x71006a3ba0	main	fn	grass::CellWalkKind3	cell placement for kind-3 groups (dense ring: radius forced to 50 at 0x6a3c6c)	0037
 0x71006a46e0	main	fn	grass::CellGridBitmap	grid inside the 0x2000 cell bitmap	0037
