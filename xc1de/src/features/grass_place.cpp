@@ -72,7 +72,7 @@ constexpr uint32_t kPoolBytes = 0x380000;
 nxrt::GuestFn g_bin = nullptr, g_inst = nullptr, g_refill = nullptr, g_tri_orig = nullptr;
 nxrt::GuestFn g_cont_hits = nullptr, g_cont_nohit = nullptr;   // the lifted code from each site on (A/B reference)
 uint64_t g_main = 0;
-bool g_ab = false, g_loop = false;
+bool g_ab = false, g_loop = false, g_native = true;   // g_native: the game gets the host result (else, with the A/B, the lifted one)
 std::atomic<int> g_first_tri{0}, g_first_loop{0};
 thread_local int t_in = 0;          // inside our own run of the lifted code: every hook of this module passes
 thread_local bool t_stopped = false;   // the A/B reference reached the loop's exit
@@ -524,8 +524,12 @@ NGP_FMA bool sample(::Ctx *c, const Cell &e, uint32_t i, uint32_t *acc, Counts &
 NGP_FMA bool run_loop(::Ctx *c, uint64_t addr, Counts &k) {
     const uint32_t n = rd<uint32_t>(c->x[29] - 88);
     uint32_t i = static_cast<uint32_t>(c->x[22]);
+    // x23 = the bin failure bits of the last sample that found ground. The game tests its bit 0 only at 0x6a3fcc (after a ground
+    // sample); at 0x6a4394 the incoming x23 is dead (the mesh walk of the next sample overwrites it, lift c_001a.cpp L_71006a3fe4 on),
+    // so the loop starts from 0 there.
     uint32_t acc = addr == kAtHits ? static_cast<uint32_t>(c->x[23]) : 0;
-    if (i + 1 >= n || (acc & 1)) return false;
+    bool stop = acc & 1;
+    if (i + 1 >= n || stop) return false;
     Cell e;
     e.G = c->x[19];
     e.sp = c->x[31];
@@ -539,8 +543,11 @@ NGP_FMA bool run_loop(::Ctx *c, uint64_t addr, Counts &k) {
     do {
         ++i;
         uint32_t a = 0;
-        if (sample(c, e, i, &a, k)) acc = a;
-    } while (!(i + 1 >= n || (acc & 1)));
+        if (sample(c, e, i, &a, k)) {
+            acc = a;
+            stop = acc & 1;
+        }
+    } while (!(i + 1 >= n || stop));
     c->x[22] = n - 1;   // at either place the game's code now adds 1, finds n, and leaves the loop (x22 is dead after it)
     c->x[23] = acc;
     return true;
@@ -614,7 +621,7 @@ constexpr uint64_t kAbStack = 0x2000;   // guest stack bytes below the loop's sp
 
 struct Ab {
     std::vector<Region> rs;
-    std::vector<uint8_t> pre, ref, stack;
+    std::vector<uint8_t> pre, ref, stack, stack_lifted, frame_pre, frame_ref;
     // since start
     uint64_t cells = 0, cells_bad = 0, cells_skipped = 0, bytes_bad = 0, tri_calls = 0, tri_bad = 0, samples = 0, tris = 0, hits = 0;
     // this second
@@ -658,6 +665,7 @@ NGP_FMA int ab_loop(::Ctx *c, uint64_t addr) {
     const uint32_t i0 = static_cast<uint32_t>(c->x[22]);
     if (!inside || i0 + 1 >= n || (addr == kAtHits && (c->x[23] & 1))) {
         if (!inside) ++a.cells_skipped;
+        if (!g_native) return 0;
         Counts k;
         run_loop(c, addr, k);
         return 0;
@@ -680,6 +688,9 @@ NGP_FMA int ab_loop(::Ctx *c, uint64_t addr) {
     // skips frame records and register saves the lifted callees write there).
     const std::vector<Region> stack = {{c->x[31] - kAbStack, kAbStack}};
     gather(stack, a.stack);
+    // The loop's own frame [sp, x29): the post-loop code reads it back.
+    const std::vector<Region> frame = {{c->x[31], c->x[29] - c->x[31]}};
+    gather(frame, a.frame_pre);
     const ::Ctx before = *c;
     t_stopped = false;
     ++t_in;
@@ -692,8 +703,11 @@ NGP_FMA int ab_loop(::Ctx *c, uint64_t addr) {
         return 1;
     }
     gather(a.rs, a.ref);
+    gather(frame, a.frame_ref);
+    gather(stack, a.stack_lifted);
     scatter(a.rs, a.pre);
     scatter(stack, a.stack);
+    scatter(frame, a.frame_pre);
     *c = before;
     Counts k;
     const int64_t t2 = now_ns();
@@ -708,7 +722,15 @@ NGP_FMA int ab_loop(::Ctx *c, uint64_t addr) {
     a.w_tris += k.tris;
     a.w_lifted_ns += t1 - t0;
     a.w_native_ns += t3 - t2;
-    const uint64_t bad = compare(a.rs, a.ref, "cell", a.cells, a.lines, kNames);
+    uint64_t bad = compare(a.rs, a.ref, "cell", a.cells, a.lines, kNames);
+    bad += compare(frame, a.frame_ref, "cell frame", a.cells, a.lines, "0 frame [sp, x29)");
+    // x22 / x23 at the loop's exit are dead: every path from 0x6a43a4 sets x23 (L_71006a4558's `x23 = 0`, the epilogue reload) before
+    // reading it, and x22 is reloaded from the frame at 0x6a43a4 itself (lift c_001a.cpp, L_71006a43a4 to the epilogue).
+    if (!g_native) {   // the kill switch is off: the game continues with what its own code made (memory; x22/x23 from run_loop leave the loop)
+        scatter(a.rs, a.ref);
+        scatter(frame, a.frame_ref);
+        scatter(stack, a.stack_lifted);
+    }
     a.bytes_bad += bad;
     a.cells_bad += bad != 0;
     ab_tick(a, t3);
@@ -735,12 +757,17 @@ NGP_FMA int ab_tri(::Ctx *c) {
     --t_in;
     const uint32_t w0 = static_cast<uint32_t>(c->x[0]);
     gather(rs, ref);
+    const ::Ctx lifted = *c;
     scatter(rs, pre);
     *c = before;
     const int64_t t2 = now_ns();
     const uint32_t r = tri_test(c, c->x[0], c->x[1], c->x[31]);
     const int64_t t3 = now_ns();
     c->x[0] = r;
+    if (!g_native) {   // the kill switch is off: the game gets the lifted result
+        scatter(rs, ref);
+        *c = lifted;
+    }
     ++a.tri_calls;
     ++a.w_tri_calls;
     a.w_tri_lifted_ns += t1 - t0;
@@ -775,6 +802,7 @@ NGP_FMA int loop_hook(::Ctx *c, uint64_t addr, void *) {
         NXLOG_I(kTag, "grass place: first cell sample loop of main+0x%llx through its mid-function hooks: host code runs it%s",
                 static_cast<unsigned long long>(kWalk), g_ab ? " ([xc1de] grass_place_ab: also lifted, compared)" : "");
     if (g_ab && g_cont_hits && g_cont_nohit) return ab_loop(c, addr);
+    if (!g_native) return 0;   // A/B without a lifted continuation, kill switch off: the game's own code
     Counts k;
     run_loop(c, addr, k);
     return 0;
@@ -805,6 +833,7 @@ uint64_t fnv(uint64_t a, uint64_t b) {
 void install(uint64_t main_base) {
     const bool on = nxrt::config_get_bool("xc1de", "native_grass_place", true);
     g_ab = nxrt::config_get_bool("xc1de", "grass_place_ab", false);
+    g_native = on;
     if (!on && !g_ab) {
         NXLOG_I(kTag, "grass place: [xc1de] native_grass_place = 0: the game's own code");
         return;

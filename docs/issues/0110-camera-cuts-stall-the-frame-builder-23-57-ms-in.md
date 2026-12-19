@@ -163,6 +163,9 @@ The texture-upload frame (22-28 ms at 143.35 s) is not grass: file it as its own
     differences: `20261218-191527` (8 cells differ, 1 ulp in a sample's z: the twister's float scale, below).
   - After: run `20261218-193300` -> PASS: 1066 cells (197482 samples, 1575234 triangle tests, 89732 heights), 0 differ;
     544575 triangle tests from lifted callers, 0 differ.
+  - After the /code-review fixes (frame [sp, x29) compared too; kill switch honoured under the A/B): run `20261218-195414` ->
+    PASS, 1066 cells, 0 differ (0 bytes), 545394 triangle tests from lifted callers, 0 differ. With `native_grass_place=0`
+    (the game gets the lifted result): run `20261218-195714` -> PASS, 0 differ.
 - `cut <run> [max_ms]`: run with `-UserIni -Set nvn.frame_csv=<file>`; PASS = the 147.5-150.5 s cut frame under 40 ms.
   Before (`native_grass_place=0`, run 20261218-194025): 59.4 ms, FAIL. After (run 20261218-193730): 33.7 ms, PASS.
 
@@ -204,3 +207,12 @@ The texture-upload frame (22-28 ms at 143.35 s) is not grass: file it as its own
      Fix: in `ab_loop` save x22 / x23 (and the frame between sp and x29) after the lifted stop and compare them with the native run's;
      at kAtNoHit start `acc` from the incoming x23 unless the lift proves it is 0 there (say which, with the lift line).
   Then rerun the A/B (cutscene_perf.tt, reference ini, grass_place_ab = 1) and one perf run, and update Regression check.
+- 2026-12-18 (review fixes): (1) with `native_grass_place = 0` the A/B now leaves the game the lifted result (`ab_tri`: ctx and
+  regions restored from the lifted run; `ab_loop`: cell, frame and stack memory restored from the lifted run, x22/x23 from the
+  exit-shaped values; no A/B continuation: no host run). (2) `ab_loop` now also compares the loop's frame [sp, x29) (0 differ).
+  x22/x23 are NOT compared: in the lift (c_001a.cpp, L_71006a43a4 to the epilogue) every path after the exit sets x23 before reading
+  it (`x23 = 0` at L_71006a4558, the reload at the epilogue) and x22 is reloaded at 0x6a43a4, so both are dead there; a first
+  version comparing x23 differed in 408 cells (the lifted x23 is a mesh pointer), which confirms it is dead, not a bug. Starting
+  `acc` at 0 at kAtNoHit stays: the incoming x23 is dead there too (the next sample's mesh walk overwrites it) and the game tests
+  bit 0 only at 0x6a3fcc. Runs: A/B 20261218-195414, native=0 A/B 20261218-195714, perf 20261218-200025 (reference-ish: -UserIni,
+  grass_distance 4, test exe): cut frame 34.2 ms (limit 40), presented 1% low 115.8 fps, worst 34.2 ms.
