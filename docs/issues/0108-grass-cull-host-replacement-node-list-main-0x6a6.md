@@ -167,3 +167,9 @@ draw lists get, so a flicker would be a difference).
 - 2026-12-18 21:30: implemented on feature/grass-cull (`grass_cull.cpp`, both culls by entry hook, off by default); A/B 0 differ in
   both kill-switch modes; builder -0.8 ms/frame in Gaur Plain at grass distance 4. Needs Set up (sites). Status fix-ready.
 - 2026-12-18 21:27: status in-progress -> fix-ready
+- 2026-12-18 21:45: review (medium): the A/B restored its whole snapshot (kBlock past each block, kWindow past the arena cursor,
+  possibly past the arena's end) between the runs, which could undo another thread's write into that slack, so with
+  native_grass_cull = 0 the game could see state a lifted-only run would not. Fixed: `restore_changed` puts back only the bytes the
+  first run changed. Re-run (perf_rotate, gaur-plain, 200 s, grass distance 4): native 1 run `20261218-213612` node list 12963 /
+  layer cull 48441 compared, 0 differ; native 0 run `20261218-213935` 12935 / 48108, 0 differ (agent-run FAIL only because the
+  script did not finish in 200 s at the A/B's ~30 fps; the agent's runs used 300 s).

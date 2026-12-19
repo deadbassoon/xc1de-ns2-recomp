@@ -427,6 +427,24 @@ void scatter(const std::vector<Region> &rs, const std::vector<uint8_t> &from) {
         at += r.n;
     }
 }
+// Puts back only the bytes the first run changed (ref != pre). The regions are generous (kBlock past each block, kWindow past the
+// arena cursor, possibly past the arena's end): a byte the run did not write is left alone, so a write by another thread into that
+// slack between the snapshots is not undone, and the game with native_grass_cull = 0 keeps what a lifted-only run would see.
+void restore_changed(const std::vector<Region> &rs, const std::vector<uint8_t> &pre, const std::vector<uint8_t> &ref) {
+    size_t at = 0;
+    for (const Region &r : rs) {
+        uint8_t *dst = reinterpret_cast<uint8_t *>(r.a);
+        const uint8_t *p = pre.data() + at, *q = ref.data() + at;
+        size_t i = 0;
+        for (; i + 8 <= r.n; i += 8)
+            if (std::memcmp(p + i, q + i, 8) != 0)
+                for (size_t j = i; j < i + 8; ++j)
+                    if (p[j] != q[j]) dst[j] = p[j];
+        for (; i < r.n; ++i)
+            if (p[i] != q[i]) dst[i] = p[i];
+        at += r.n;
+    }
+}
 
 struct Plan {
     std::vector<Region> rs;
@@ -638,7 +656,7 @@ int ab_run(::Ctx *c, int kind) {
     uint64_t used = 0;   // the arenas filled within the window?
     for (size_t i = 0; i < p.cursors.size(); ++i)
         used = std::max<uint64_t>(used, static_cast<uint64_t>(static_cast<int64_t>(rd<int32_t>(p.cursors[i])) - cur0[i]));
-    scatter(p.rs, a.pre);
+    restore_changed(p.rs, a.pre, a.ref);
     scatter(stack, a.stack);
     *c = before;
     if (g_native) run_native();
