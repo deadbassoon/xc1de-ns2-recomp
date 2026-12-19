@@ -2,11 +2,11 @@
 id: 0111
 title: Texture-upload frames: 55-72 MB in one frame costs the render thread 14-21 ms (Gaur Plain cut at 143 s, area entries)
 type: bug
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@eb9897d
-branch: feature/upload-burst
+branch: feature/texprep-color
 plan:
 reports: []
 soak:
@@ -171,3 +171,4 @@ with `nvn.tex_prep_log=1` no `RGBA8 ... L11 ... render thread` upload line. Plus
 - 2026-12-18 18:06: status new -> triaged
 - 2026-12-18 18:27: status triaged -> in-progress; branch  -> feature/upload-burst
 - 2026-12-18 18:45: investigated (runs dev\runs\20261218-183151 A, -183657 B): cause found (RGBA8 mipmapped textures prepared on the render thread; always-on nz-count loop; ring memcpy + re-hash); fixes 1-4 proposed for xc1de-feature
+- 2026-12-18 18:41: status triaged -> in-progress; branch feature/upload-burst -> feature/texprep-color
