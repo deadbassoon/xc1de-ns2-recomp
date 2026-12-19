@@ -2,11 +2,11 @@
 id: 0107
 title: hitch summary: the 1% low is stamped before the frame limiter; add the presented cadence and the chains' headroom
 type: bug
-status: triaged
+status: in-progress
 severity: S3
 area: tooling
 found_in: dev@eb9897d
-branch:
+branch: feature/hitch-cadence
 plan:
 reports: []
 soak:
@@ -83,3 +83,4 @@ presented 1% low follows the second ring. In game: rerun 0106's R3 command; the 
 ## History
 - 2026-12-18 16:02: new
 - 2026-12-18 16:14: status new -> triaged
+- 2026-12-18 17:48: status triaged -> in-progress; branch  -> feature/hitch-cadence
