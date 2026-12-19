@@ -2,7 +2,7 @@
 id: 0108
 title: Grass cull host replacement: node list main+0x6a6700 and layer BVH 0x6a6ec0/0x6a6f60/0x6a73c0 with the sphere test 0x659f90
 type: feature
-status: in-progress
+status: fix-ready
 severity: S3
 area: fps
 found_in: dev@eb9897d
@@ -63,6 +63,11 @@ Not yet known: calls per frame and nodes per call (see Fix step 1).
 ## Root cause
 Lifted float-heavy culling on the builder chain (the 0060 / 0075 shape: every float op through the guest register file, `fcmp` +
 `cond` per plane). [read in code + measured]
+Read in the lift for the port (details and corrections in docs/re/grass.md, "The per-frame culls"): `0x6a6700` does not append
+indices, it counts each visible node's instances into the layer's count `[Q+32]` and a 16-bucket histogram by instance address, then
+calls the layer's member-function pointer (a list builder, `0x6a86a0` / `0x6ad940` / `0x6ad970`) with the node; `0x6a73c0` does the
+same per item with two list types and the fade tracker `0x72b660` / `0x72b740`. `0x659f90` lets a NaN distance pass a plane
+(`b.le` is taken on unordered), not "return 0". [read]
 
 ## Fix
 For `xc1de-feature`, in a new module `xc1de/src/features/grass_cull.cpp` (docs/re/grass.md is the RE page; add these functions
@@ -82,9 +87,61 @@ Gain estimate [guess]: 0.7-0.8 ms off the builder in Gaur Plain at grass distanc
 machine's presented 1% low at 120 (0106 Evidence 4). Effort: 2-4 days with the probe and the check. Risk: the index lists feed the
 grass draw directly: a wrong order or count shows as missing or flickering grass, which the check catches.
 
+
+**Done (feature/grass-cull)**, `xc1de/src/features/grass_cull.cpp` (the 0060 / 0110 pattern), off by default
+(`[xc1de] native_grass_cull`, 1 = host code):
+- Entry hooks on `0x6a6700` (`grass::NodeListCull`) and `0x6a6ec0` (`grass::LayerCull`, with `0x6a6f60` / `0x6a73c0` inside):
+  the same reads, float operations (no fused ops, AArch64 NaN results where a value is stored or passed), stores and calls in the
+  same order. The guest functions they call stay lifted and are called as the game calls them (arguments, s0, return address, frame
+  records): the layer list builders through their member-function pointers, the fade tracker `0x72b660` / `0x72b740`, sqrtf.
+  The module checks the FNV-1a hash of the seven functions it replaces or inlines (`0x659f90`, `0x657f50`, `0x675bb0` too).
+- Fix step 1 (probe) is the A/B key's once-a-second line: in Gaur Plain at grass distance 4, ~1 node-list call per frame (~9000 nodes,
+  ~3100 visible, ~15000 instances) and ~14 layer-cull calls per frame (~860 BVH nodes, ~10100 items, ~7300 appends), ~10400 member
+  calls per frame (one second of run 20261218-205801 during the turn, at the A/B's ~30 fps).
+- **Needs a re-lift**: `xc1de/sites/sites-main.txt` gains `entryhook 71006a6700` and `entryhook 71006a6ec0` next to 0110's sites;
+  after install the user runs **Set up** once (one re-lift covers 0110 and 0108). Without it the hooks never fire (game's code).
+- Test exe: `F:\Games\XB\work\measure\grass-cull\` (`jobs.json` = the lift of main with this branch's sites, as Set up's bucket
+  0x40000; `build.py` compiles the units that differ from the install's lift, `c_001a` and `module_main`, and links).
+- Measured, same test exe, `-UserIni` (settings off their defaults: grass_distance 4, grass_dense_max 2.5, memory.grass_extra_mb 96,
+  3840x2160 DLSS, native_blend 1, fps 120), `-DebugMode -Set nvn.replay_stats=600`, perf_rotate.tt on gaur-plain (place: `ma0301`,
+  dense ring radius 125, `PERF_MEASURE` reached), builder = `nvn.gprof` guest_other (guest-83), the measured turns (lines 164 + 174 s):
+
+  | | native_grass_cull=0 (run 20261218-210906) | =1 (run 20261218-211204) |
+  |---|---|---|
+  | builder guest_other ms/frame, measured turns | 5.68, 5.86 (mean 5.77) | 4.92, 5.06 (mean 4.99) |
+  | warm-up turn (154 s line) | 5.75 | 4.92 |
+  | `presented:` | 1% low 115.8 fps, worst 9.1 ms | 1% low 115.7 fps, worst 8.8 ms |
+
+  ~0.8 ms/frame off the frame builder (14 %), as estimated; the presented rate was already paced at 120 here (0106 Evidence 4), so it
+  matters for the 4-core / Steam Deck track and wider grass distances, not for this machine's 1% low.
+- Cutscene (cutscene_perf.tt on cutscene-glitch, same settings): builder guest_other at the 135 / 145 / 155 s lines 3.19 / 3.56 /
+  3.32 ms (=0, run 20261218-211813) vs 3.02 / 3.37 / 3.22 ms (=1, run 20261218-212100); last `presented:` line (the camera-cut window
+  150-160 s) 1% low 115.5 fps, worst 33.0 ms vs 115.8 fps, worst 31.9 ms. Little grass in view: ~0.15 ms; the cut frame is 0110's.
+- What the A/B timed (both versions run the lifted member calls, so the host side carries them too): node list 7-10 ms lifted vs
+  2.7-4.8 ms host per second, layer cull 11-14 ms vs 5-6 ms (runs 20261218-205801, -210315; ~30 calls / 440 calls a second).
+- Review points of 0110 checked up front: (1) with `native_grass_cull = 0` and the A/B on, the host run is the reference and the
+  lifted run goes second, so the game keeps the lifted result (run 20261218-210315 logs "the game gets the lifted result"); without
+  the A/B key and with 0 nothing is hooked. (2) The A/B compares every region the cull and its callees write (nodes 48 bytes each,
+  layer records, both histograms, the current list blocks and the list arena window past its cursor, the fade tracker, `[O+8..24)`)
+  and x19..x31 and d8..d15; x0..x18, v0..v7 and the flags are dead after both culls (read in the lift: `0x742de0` after `0x742e98`
+  and `0x742ec0`, `0x69f89c` -> `0x6a00c0`, set every one they read; docs/re/grass.md).
+
 ## Regression check
-`[xc1de] grass_cull_check` over perf_rotate in Gaur Plain and Colony 9: 0 mismatches; R2's sampler command shows `0x742de0`
-inclusive down from 2.50 ms with the key on; the frame strip (`-Strip 8`) shows no grass flicker.
+`tests/tt/grass_cull_0108_check.py ab <run>`: run with `-DebugMode -Set xc1de.grass_distance=4,xc1de.grass_cull_ab=1` (and
+`xc1de.native_grass_cull=1` or `0`), perf_rotate.tt on gaur-plain, on an exe lifted with the sites. PASS = both entry hooks fired,
+each cull compared >= 1000 times with member calls among them, nothing differs (memory incl. the member calls' list blocks,
+registers). (The key was planned as `grass_cull_check`; it is `grass_cull_ab`, as 0060 / 0110 name theirs.)
+- Before (the install's exe, lifted without the sites; 60 s smoke, reference ini, `-Set xc1de.native_grass_cull=1,xc1de.grass_cull_ab=1`):
+  run `20261218-212411` -> FAIL "no `grass cull ab:` line: nothing was compared", rc 1 (agent-run PASS, errors 0: the module is inert
+  without the sites). A first A/B version that recorded the lifted run's member calls through a patched member pointer failed on
+  real differences (run `20261218-204812`: the list builders rewrite their own member pointers), which is why the A/B now runs them for
+  real in both runs and compares their output.
+- After, native = 1: run `20261218-205801` -> PASS: node list 15165 compared (0 skipped), layer cull 79269 (0 skipped), 82339688
+  member calls; differ: memory 0/0 bytes, registers 0/0.
+- After, native = 0 (the kill switch under the A/B: the game gets the lifted result): run `20261218-210315` -> PASS: 15172 / 79127
+  compared, 0 skipped, 82359732 member calls, 0 differ.
+Colony 9 was not run separately (0106: the path is 0.07 ms there); the frame strip was not run (the A/B compares every byte the
+draw lists get, so a flicker would be a difference).
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
@@ -96,9 +153,16 @@ inclusive down from 2.50 ms with the key on; the frame strip (`-Strip 8`) shows 
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Install, then run **Set up** in the launcher (the new hook sites need a re-lift; one Set up also covers 0110).
+2. Set `[xc1de] native_grass_cull = 1` (default 0), start the game: the log shows `grass cull: first node list cull ...` and
+   `grass cull: first layer cull ...` once you are in a map with grass.
+3. Walk and turn in Gaur Plain (grass distance 4): grass looks the same as with 0 (same tufts, same fade-in at the ring, no
+   flicker or holes); the F10 HUD's frame builder time is ~0.8 ms lower in the field.
 
 ## History
 - 2026-12-18 16:02: new
 - 2026-12-18 16:14: status new -> triaged
 - 2026-12-18 20:22: status triaged -> in-progress; branch  -> feature/grass-cull
+- 2026-12-18 21:30: implemented on feature/grass-cull (`grass_cull.cpp`, both culls by entry hook, off by default); A/B 0 differ in
+  both kill-switch modes; builder -0.8 ms/frame in Gaur Plain at grass distance 4. Needs Set up (sites). Status fix-ready.
+- 2026-12-18 21:27: status in-progress -> fix-ready
