@@ -89,6 +89,8 @@ struct Env {
     uint64_t self;         // x0
     const uint8_t *axis;   // the global axis
     float f0, k;           // s0, and (s0 + s0) * 0.03125
+    const uint8_t *pts;    // the push-point grid, read once per call (the call writes nothing there)
+    uint64_t npts;
 };
 
 // One record's twelve floats: main+0x6abd30..0x6ac2e0 (and its copy at 0x6abddc..0x6ac4dc). Same operations in the same order;
@@ -102,10 +104,8 @@ NGD_FMA inline void emit(const uint8_t *p, uint8_t *o, const Env &e) {
     // Pushed down near one of the grid's points (characters walking through): the first within 1 unit counts.
     float off = 0.0f;
     {
-        const uint64_t g = rd<uint64_t>(e.self + 0x30);
-        const uint64_t b = g + static_cast<uint64_t>(static_cast<int64_t>(rd<int32_t>(g + 0x7270)) * 0x70);
-        const uint64_t n = rd<uint64_t>(b + 0x71f0);
-        const uint8_t *q = hp(b + 0x7190);
+        const uint64_t n = e.npts;
+        const uint8_t *q = e.pts;
         for (uint64_t i = 0; i < n; ++i, q += 16) {
             const float dx = ld<float>(q) - px, dy = ld<float>(q + 4) - py, dz = ld<float>(q + 8) - pz;
             const float xx = dx * dx, yy = dy * dy, zz = dz * dz;
@@ -187,6 +187,143 @@ NGD_FMA inline void emit(const uint8_t *p, uint8_t *o, const Env &e) {
     r[10] = sc * (1.0f - (xx + yy));
     r[11] = pz;
     std::memcpy(o, r, 0x30);   // the tag at +0x30 is the caller's; bytes 0x34..0x37 of a record are never written
+}
+
+// ---- the same record, eight instances at a time (AVX2): identical operations per lane in the same order; branches become masks ----
+#define NGD_AVX2 __attribute__((target("avx2,fma")))
+struct Job {
+    const uint8_t *p;
+    uint8_t *o;
+};
+bool g_avx2 = false;
+
+NGD_AVX2 inline __m256 mask_f(__m256 a, __m256 b, __m256 m) { return _mm256_blendv_ps(a, b, m); }   // m ? b : a
+
+NGD_AVX2 void emit8(const Job *j, const Env &e) {
+    __m256 r[8];
+    alignas(32) uint32_t lo[8];
+    for (int i = 0; i < 8; ++i) {
+        r[i] = _mm256_loadu_ps(reinterpret_cast<const float *>(j[i].p));
+        lo[i] = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(j[i].p));
+    }
+    __m256 t0 = _mm256_unpacklo_ps(r[0], r[1]), t1 = _mm256_unpackhi_ps(r[0], r[1]), t2 = _mm256_unpacklo_ps(r[2], r[3]),
+           t3 = _mm256_unpackhi_ps(r[2], r[3]), t4 = _mm256_unpacklo_ps(r[4], r[5]), t5 = _mm256_unpackhi_ps(r[4], r[5]),
+           t6 = _mm256_unpacklo_ps(r[6], r[7]), t7 = _mm256_unpackhi_ps(r[6], r[7]);
+    __m256 s0 = _mm256_shuffle_ps(t0, t2, 0x44), s1 = _mm256_shuffle_ps(t0, t2, 0xEE), s2 = _mm256_shuffle_ps(t1, t3, 0x44),
+           s4 = _mm256_shuffle_ps(t4, t6, 0x44), s5 = _mm256_shuffle_ps(t4, t6, 0xEE), s6 = _mm256_shuffle_ps(t5, t7, 0x44);
+    const __m256 px = _mm256_permute2f128_ps(s0, s4, 0x20), py = _mm256_permute2f128_ps(s1, s5, 0x20),
+                 pz = _mm256_permute2f128_ps(s2, s6, 0x20), nx = _mm256_permute2f128_ps(s0, s4, 0x31),
+                 ny = _mm256_permute2f128_ps(s1, s5, 0x31), nz = _mm256_permute2f128_ps(s2, s6, 0x31);
+
+    const __m256i p32 = _mm256_load_si256(reinterpret_cast<const __m256i *>(lo));
+    const __m256i angi = _mm256_and_si256(
+        _mm256_add_epi32(_mm256_add_epi32(p32, _mm256_srli_epi32(p32, 1)), _mm256_srli_epi32(p32, 2)), _mm256_set1_epi32(0xff));
+    const __m256i bki = _mm256_and_si256(
+        _mm256_add_epi32(_mm256_add_epi32(_mm256_srli_epi32(p32, 8), _mm256_srli_epi32(p32, 16)), _mm256_srli_epi32(p32, 24)),
+        _mm256_set1_epi32(0xf));
+
+    // push-down: the first grid point within 1 unit of the instance
+    const __m256 one = _mm256_set1_ps(1.0f), c016 = _mm256_set1_ps(fbits(0x3e23d70b)), cm08 = _mm256_set1_ps(fbits(0xbf4ccccd)),
+                 cm04 = _mm256_set1_ps(fbits(0xbecccccd)), cm06 = _mm256_set1_ps(fbits(0xbf19999a));
+    __m256 off = _mm256_setzero_ps(), found = _mm256_setzero_ps();
+    const uint8_t *q = e.pts;
+    for (uint64_t i = 0; i < e.npts; ++i, q += 16) {
+        const __m256 dx = _mm256_sub_ps(_mm256_set1_ps(ld<float>(q)), px), dy = _mm256_sub_ps(_mm256_set1_ps(ld<float>(q + 4)), py),
+                     dz = _mm256_sub_ps(_mm256_set1_ps(ld<float>(q + 8)), pz);
+        const __m256 xy = _mm256_add_ps(_mm256_mul_ps(dx, dx), _mm256_mul_ps(dy, dy));
+        const __m256 d = _mm256_add_ps(xy, _mm256_mul_ps(dz, dz));
+        const __m256 hit = _mm256_andnot_ps(found, _mm256_cmp_ps(d, one, _CMP_LE_OQ));
+        if (_mm256_testz_ps(hit, hit)) continue;
+        const __m256 small = _mm256_cmp_ps(d, c016, _CMP_LE_OQ);
+        const __m256 rr = _mm256_sqrt_ps(d);
+        const __m256 a = _mm256_add_ps(rr, cm04);
+        const __m256 t = _mm256_div_ps(a, cm06);
+        const __m256 u = _mm256_add_ps(t, one);
+        const __m256 v = _mm256_mul_ps(u, cm08);
+        off = mask_f(off, mask_f(v, cm08, small), hit);
+        found = _mm256_or_ps(found, hit);
+        if (_mm256_movemask_ps(found) == 0xff) break;
+    }
+    const __m256 sc = _mm256_sub_ps(_mm256_fmadd_ps(_mm256_cvtepi32_ps(bki), _mm256_set1_ps(e.k), one), _mm256_set1_ps(e.f0));
+    const __m256 y_out = _mm256_add_ps(py, off);
+
+    const __m256 r0 = _mm256_set1_ps(ld<float>(e.axis)), r1 = _mm256_set1_ps(ld<float>(e.axis + 4)),
+                 r2 = _mm256_set1_ps(ld<float>(e.axis + 8));
+    const __m256 zero = _mm256_setzero_ps();
+    const __m256 m0 = _mm256_mul_ps(nx, r0), m1 = _mm256_mul_ps(ny, r1), m2 = _mm256_mul_ps(nz, r2);
+    const __m256 dot = _mm256_add_ps(_mm256_add_ps(m0, m1), m2);
+    const __m256 nlow = _mm256_cmp_ps(dot, _mm256_set1_ps(fbits(0xbf7ff972)), _CMP_LT_OQ);   // dot < -0.9999: (0,1,0,0)
+    // computed quaternion (the common case): only valid where len > 1e-6 (a per-call constant)
+    const float a0 = ld<float>(e.axis), a1 = ld<float>(e.axis + 4), a2 = ld<float>(e.axis + 8);
+    const float len = sqrt32(a2 * a2 + (a0 * a0 + a1 * a1));
+    const bool lenok = !(len <= fbits(0x358637bd));
+    __m256 qx = zero, qy = one, qz = zero, qw = zero;
+    if (lenok) {
+        const __m256 d1 = _mm256_add_ps(dot, one);
+        const __m256 w = _mm256_sqrt_ps(_mm256_add_ps(d1, d1));
+        const __m256 neg = _mm256_set1_ps(-0.0f);
+        const __m256 cx = _mm256_fmadd_ps(_mm256_xor_ps(ny, neg), r2, _mm256_mul_ps(nz, r1));
+        const __m256 cy = _mm256_fmadd_ps(_mm256_xor_ps(nz, neg), r0, _mm256_mul_ps(nx, r2));
+        const __m256 cz = _mm256_fmadd_ps(_mm256_xor_ps(nx, neg), r1, _mm256_mul_ps(ny, r0));
+        const __m256 inv = _mm256_div_ps(one, w);
+        qx = mask_f(_mm256_mul_ps(cx, inv), zero, nlow);
+        qy = mask_f(_mm256_mul_ps(cy, inv), one, nlow);
+        qz = mask_f(_mm256_mul_ps(cz, inv), zero, nlow);
+        qw = mask_f(_mm256_mul_ps(w, _mm256_set1_ps(0.5f)), zero, nlow);
+    } else {
+        // !(dot < 0) -> (0,0,0,1) unless dot < -0.9999 -> (0,1,0,0); else (0,1,0,0)
+        const __m256 nonneg = _mm256_andnot_ps(_mm256_cmp_ps(dot, zero, _CMP_LT_OQ), _mm256_castsi256_ps(_mm256_set1_epi32(-1)));
+        const __m256 sel = _mm256_andnot_ps(nlow, nonneg);
+        qy = mask_f(one, zero, sel);
+        qw = mask_f(zero, one, sel);
+    }
+    // P = Q x Y
+    const __m256 y1 = _mm256_i32gather_ps(&g_sc[0].s, _mm256_slli_epi32(angi, 1), 4);
+    const __m256 yw = _mm256_i32gather_ps(&g_sc[0].c, _mm256_slli_epi32(angi, 1), 4);
+    const __m256 y0 = zero, y2 = zero, neg1 = _mm256_set1_ps(-0.0f);
+    __m256 p0 = _mm256_mul_ps(qx, yw), p1 = _mm256_mul_ps(qy, yw), p2 = _mm256_mul_ps(qz, yw), p3 = _mm256_mul_ps(qw, yw);
+    p0 = _mm256_add_ps(p0, _mm256_mul_ps(y0, qw));
+    p1 = _mm256_add_ps(p1, _mm256_mul_ps(y1, qw));
+    p2 = _mm256_add_ps(p2, _mm256_mul_ps(y2, qw));
+    p3 = _mm256_sub_ps(p3, _mm256_mul_ps(y0, qx));
+    p0 = _mm256_add_ps(p0, _mm256_mul_ps(y1, qz));
+    p1 = _mm256_add_ps(p1, _mm256_mul_ps(y2, qx));
+    p2 = _mm256_add_ps(p2, _mm256_mul_ps(y0, qy));
+    p3 = _mm256_sub_ps(p3, _mm256_mul_ps(y1, qy));
+    p0 = _mm256_fmadd_ps(_mm256_xor_ps(qy, neg1), y2, p0);
+    p1 = _mm256_fmadd_ps(_mm256_xor_ps(qz, neg1), y0, p1);
+    p2 = _mm256_fmadd_ps(_mm256_xor_ps(qx, neg1), y1, p2);
+    p3 = _mm256_fmadd_ps(_mm256_xor_ps(qz, neg1), y2, p3);
+
+    const __m256 x2 = _mm256_add_ps(p0, p0), y2d = _mm256_add_ps(p1, p1), z2 = _mm256_add_ps(p2, p2);
+    const __m256 xx = _mm256_mul_ps(p0, x2), xw = _mm256_mul_ps(x2, p3), xy = _mm256_mul_ps(y2d, p0), xz = _mm256_mul_ps(z2, p0),
+                 yy = _mm256_mul_ps(y2d, p1), yz = _mm256_mul_ps(z2, p1), zz = _mm256_mul_ps(z2, p2), yw2 = _mm256_mul_ps(y2d, p3),
+                 zw = _mm256_mul_ps(z2, p3);
+    alignas(32) float R[12][8];
+    _mm256_store_ps(R[0], _mm256_mul_ps(sc, _mm256_sub_ps(one, _mm256_add_ps(yy, zz))));
+    _mm256_store_ps(R[1], _mm256_mul_ps(sc, _mm256_add_ps(xy, zw)));
+    _mm256_store_ps(R[2], _mm256_mul_ps(sc, _mm256_sub_ps(xz, yw2)));
+    _mm256_store_ps(R[3], px);
+    _mm256_store_ps(R[4], _mm256_mul_ps(sc, _mm256_sub_ps(xy, zw)));
+    _mm256_store_ps(R[5], _mm256_mul_ps(sc, _mm256_sub_ps(one, _mm256_add_ps(xx, zz))));
+    _mm256_store_ps(R[6], _mm256_mul_ps(sc, _mm256_add_ps(yz, xw)));
+    _mm256_store_ps(R[7], y_out);
+    _mm256_store_ps(R[8], _mm256_mul_ps(sc, _mm256_add_ps(xz, yw2)));
+    _mm256_store_ps(R[9], _mm256_mul_ps(sc, _mm256_sub_ps(yz, xw)));
+    _mm256_store_ps(R[10], _mm256_mul_ps(sc, _mm256_sub_ps(one, _mm256_add_ps(xx, yy))));
+    _mm256_store_ps(R[11], pz);
+    for (int l = 0; l < 8; ++l) {
+        float v[12];
+        for (int k = 0; k < 12; ++k) v[k] = R[k][l];
+        std::memcpy(j[l].o, v, 0x30);
+    }
+}
+
+NGD_FMA void emit_all(const std::vector<Job> &jobs, const Env &e) {
+    size_t i = 0;
+    if (g_avx2)
+        for (; i + 8 <= jobs.size(); i += 8) emit8(&jobs[i], e);
+    for (; i < jobs.size(); ++i) emit(jobs[i].p, jobs[i].o, e);
 }
 
 uint32_t count_list(uint64_t list, uint64_t next) {
@@ -328,6 +465,14 @@ NGD_FMA bool run_native(::Ctx *c, Counts *out) {
     e.axis = hp(axis);
     e.f0 = f0;
     e.k = (f0 + f0) * 0.03125f;
+    {
+        const uint64_t gp = rd<uint64_t>(self + 0x30);
+        const uint64_t b = gp + static_cast<uint64_t>(static_cast<int64_t>(rd<int32_t>(gp + 0x7270)) * 0x70);
+        e.npts = rd<uint64_t>(b + 0x71f0);
+        e.pts = hp(b + 0x7190);
+    }
+    static thread_local std::vector<Job> jobs;
+    jobs.clear();
 
     // Pass 2 (0x6abb58..0x6ac4f8): the fades stored, the records written.
     bool faded = false;
@@ -351,14 +496,14 @@ NGD_FMA bool run_native(::Ctx *c, Counts *out) {
                 if (st->rec == rules::Rec::Front) {   // steady: the next record at the bucket's front
                     uint8_t *o = front[b] + static_cast<size_t>(used[b]) * kSlot;
                     ++used[b];
-                    emit(p, o, e);
+                    jobs.push_back({p, o});
                     std::memcpy(o + 0x30, &tag, 4);
                     wr<uint16_t>(A + slot[b] * 2, static_cast<uint16_t>(rd<uint16_t>(A + slot[b] * 2) + 1));
                     ++out->front;
                 } else {                              // fading: the next record down from the bucket's back, alpha in the tag
                     uint8_t *o = back[b] - kSlot;
                     back[b] = o;
-                    emit(p, o, e);
+                    jobs.push_back({p, o});
                     const float a255 = st->fade * 255.0f;
                     const float af = a255 * alpha;
                     // fcvtzs: toward zero, saturating, NaN = 0
@@ -373,6 +518,7 @@ NGD_FMA bool run_native(::Ctx *c, Counts *out) {
             }
         }
     }
+    emit_all(jobs, e);
     if (faded) wr<uint16_t>(L + 0x22, static_cast<uint16_t>(rd<uint16_t>(L + 0x22) | 8));
     return true;
 }
@@ -569,6 +715,7 @@ void install(uint64_t main_base) {
         return;
     }
     g_orig = nxrt::fn_lookup(main_base + kFn);
+    { int r[4]; __cpuid(r, 7); int r1[4]; __cpuid(r1, 1); g_avx2 = (r[1] & (1 << 5)) && (r1[2] & (1 << 12)) && (r1[2] & (1 << 27)) && ((_xgetbv(0) & 6) == 6); }
     g_sinf = nxrt::fn_lookup(main_base + kSinf);
     g_cosf = nxrt::fn_lookup(main_base + kCosf);
     if (!g_orig || !g_sinf || !g_cosf) {
