@@ -77,6 +77,19 @@ included); no scalar-before number was taken on this scene (0106 R2: 0.73 ms/fra
 `grass_draw_ab` over perf_rotate in both scenes: 0 mismatches; the 0106 R2 sampler command: `emit` + `run_native` under 0x6aa520
 down from 0.73 ms/frame.
 
+## Before / after (review request, same scene and command)
+Command both: `agent-run.ps1 -Wait 900 -Save gaur-plain -Script tests\tt\perf_rotate.tt -Seconds 200 -UserIni -DebugMode -Set xc1de.fps=120,xc1de.grass_draw_ab=1`; obs / GameSentenceMiner / game closed.
+Averages of the A/B timer lines with >= 50 calls in the second (the native timer wraps only the host call):
+- Scalar baseline (ead16b7~1 file, run `runs\20261218-180433`): 81.6 calls/s, native **0.462 ms/call** (37.7 ms/s), lifted 5.5 ms/call.
+- SIMD (ead16b7, run `runs\20261218-175418`): 89.5 calls/s, native **0.356 ms/call** (31.9 ms/s), lifted 5.2 ms/call.
+- About one call per presented frame (81-85 fps), so per frame 0.46 -> 0.36 ms: -0.11 ms (-23 %), less than the 0.25-0.35 guessed.
+  The rest is pass 1 (fade classify, guest reads), the job vector and the 8x12 scalar copy-out, and memory; emit8 itself is no longer the
+  dominant part. Not run: grass_draw_ab=0 with the sampler (the timers do not include the A/B copies). Scenes differ slightly in time
+  (calls/s 81.6 vs 89.5), so +-0.03 ms of the difference is scene noise. Further gain would need pass 1 vectorised (new issue if wanted).
+Push grid not written by the call: the call's writes are exactly the pieces `run_ab` snapshots (L and its arrays, the writer, the call's
+stream region, list-2 instances' fade at +0x1c); the A/B compares all of them with 0 differences over 231M instances, and the grid
+(`[[self+0x30]+...+0x7190..]`, owned by the fx arena, docs/re/renderer-fx-arena.md) is none of them. Not re-read in the lift.
+
 ## Diagnostics added
 None (grass_draw_ab is the existing 0060 debug key).
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
