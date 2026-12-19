@@ -2,11 +2,11 @@
 id: 0110
 title: Camera cuts stall the frame builder 23-57 ms in the grass grid rebuild at grass distance 4 (cutscene presented 1% low 85 fps)
 type: bug
-status: triaged
+status: in-progress
 severity: S3
 area: fps
 found_in: dev@eb9897d
-branch:
+branch: feature/cut-stall
 plan:
 reports: []
 soak:
@@ -88,3 +88,4 @@ over the measured span within 5 fps of the `grass_distance 1` run.
 ## History
 - 2026-12-18 16:12: new
 - 2026-12-18 16:14: status new -> triaged
+- 2026-12-18 17:48: status triaged -> in-progress; branch  -> feature/cut-stall
