@@ -179,3 +179,4 @@ sandbox `F:\Games\XB\work\sandbox\grass-draw-native\runs\<stamp>`, agent-run PAS
 - 2026-12-17 15:07: status fix-ready -> verifying
 - 2026-12-21 16:28: status verifying -> resolved
 - 2026-12-21 (main session): verified by the user on the installed build 3a56b98 (re-lifted 2026-12-18 22:09), sessions play-1797660752 (1.6 h) and play-1797705721 (4.3 h): no error lines, no crash or freeze, 115 fps median at 120; the user saw nothing wrong in the visual steps. `grass draw: first call of main+0x6aa520 through its entry hook` in both sessions; grass as before. Resolved. `F:\Games\XB\work\measure\grass-draw\` (133 MB) is no longer needed now that the install's exe has the site.
+- 2026-12-21 (main session): `F:\Games\XB\work\measure\grass-draw\` deleted at the user's go.
