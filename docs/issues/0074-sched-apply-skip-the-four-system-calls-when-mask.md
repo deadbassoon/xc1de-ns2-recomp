@@ -2,7 +2,7 @@
 id: 0074
 title: sched_apply: skip the four system calls when mask, ideal processor and priority are unchanged (0054 item 3)
 type: feature
-status: verifying
+status: resolved
 severity: S4
 area: fps
 found_in: dev@75edcb6
@@ -67,3 +67,5 @@ None (the SchedHostOps seam is test-only).
 - 2026-12-16: guard run PASS `F:\Games\XB\work\sandbox\sched-apply\runs\20261216-004625` (perf_rotate, film-0027, 200 s; settings off ini defaults: xc1de.fps=120, nvn.present_interval_hz=120; ini tests/ini/reference.ini). errors 0, 18633 frames; sched lines (soft model, render_place auto) as expected; no dev run done for a line-by-line placement diff (budget; sched_apply values are computed unchanged, only skipped). No fps conclusion (displays may be off, OBS attached). An earlier 90 s run without -Save/-Seconds 200 failed only for the missing testtools result (my invocation).
 - 2026-12-16 01:02: status in-progress -> fix-ready
 - 2026-12-17 15:07: status fix-ready -> verifying
+- 2026-12-21 16:28: status verifying -> resolved
+- 2026-12-21 (main session): verified by the user on the installed build 3a56b98 (re-lifted 2026-12-18 22:09), sessions play-1797660752 (1.6 h) and play-1797705721 (4.3 h): no error lines, no crash or freeze, 115 fps median at 120; the user saw nothing wrong in the visual steps. no new stutter or sched warnings at 120 fps. Resolved.

@@ -2,7 +2,7 @@
 id: 0063
 title: Set cache: ~1,430 descriptor set misses a frame (cache emptied per submission, uniform offsets in the key)
 type: feature
-status: verifying
+status: resolved
 severity: S3
 area: fps
 found_in: dev@477f590
@@ -191,3 +191,5 @@ None (no probe added; existing `[nvn] replay_stats`, `gfx.validation` used).
   3. Validation, perf_rotate with `-DebugMode -Set xc1de.fps=120,sched.render_place=3,gfx.validation=1`: push on `013253` (PASS, errors 8, 33 fps), push off `014056` (260 s ended before PERF_END at 30 fps: "no result.json" FAIL, errors 8, `loaded` shot present). Both: exactly one VUID, `VUID-RuntimeSpirv-maxCombinedClipAndCullDistances-00710`, 8 times (geometry shader pipeline creation); nothing appears only with push on; no descriptor/push/synchronization message in either log.
   4. Perf (sets zone, last 4 windows of each, 1,730-1,860 draws/frame): on R1 sets 0.49-0.51 us/draw, alloc+update 0.06-0.07, replay 3.76-3.90 ms/frame; on R3 0.48-0.49, 0.07, 3.87-3.92; off R2 0.61-0.62, 0.18, 4.16-4.33. So push on: sets -0.12 us/draw, alloc+update -0.11, replay about -0.35 ms/frame. Caveat: a cmake/ninja process was alive at the start of R1 (no compiler: clang-cl/lld-link/cl/zig); R3 reproduces R1 within 0.02, and P1 (earlier quiet run) gave 0.50-0.51.
 - 2026-12-17 15:07: status fix-ready -> verifying
+- 2026-12-21 16:28: status verifying -> resolved
+- 2026-12-21 (main session): verified by the user on the installed build 3a56b98 (re-lifted 2026-12-18 22:09), sessions play-1797660752 (1.6 h) and play-1797705721 (4.3 h): no error lines, no crash or freeze, 115 fps median at 120; the user saw nothing wrong in the visual steps. `uniform buffers: pushed with each draw` logged; picture as before. Resolved.

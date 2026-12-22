@@ -2,7 +2,7 @@
 id: 0060
 title: Dense grass draw fn 0x6aa520: host replacement of its per-instance loop
 type: feature
-status: verifying
+status: resolved
 severity: S3
 area: fps
 found_in: dev@477f590
@@ -177,3 +177,5 @@ sandbox `F:\Games\XB\work\sandbox\grass-draw-native\runs\<stamp>`, agent-run PAS
   axis pointer, lifted otherwise; 0x675bb0 is a plain getter. Unit test of classify / fits added; A/B rerun at x1 and x1.5: 0 differ.
 - 2026-12-15 04:10: status in-progress -> fix-ready
 - 2026-12-17 15:07: status fix-ready -> verifying
+- 2026-12-21 16:28: status verifying -> resolved
+- 2026-12-21 (main session): verified by the user on the installed build 3a56b98 (re-lifted 2026-12-18 22:09), sessions play-1797660752 (1.6 h) and play-1797705721 (4.3 h): no error lines, no crash or freeze, 115 fps median at 120; the user saw nothing wrong in the visual steps. `grass draw: first call of main+0x6aa520 through its entry hook` in both sessions; grass as before. Resolved. `F:\Games\XB\work\measure\grass-draw\` (133 MB) is no longer needed now that the install's exe has the site.

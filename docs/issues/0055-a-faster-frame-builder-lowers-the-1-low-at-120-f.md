@@ -2,7 +2,7 @@
 id: 0055
 title: A faster frame builder lowers the 1% low at 120 fps (guest waits rise)
 type: bug
-status: verifying
+status: resolved
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -316,3 +316,5 @@ Round 1: no probes. The `auto` log line now also names the usable mask and the p
 - 2026-12-15 04:36: status in-progress -> fix-ready
 - 2026-12-17 15:07: status fix-ready -> verifying
 - 2026-12-17: Issue review: this is the guard for every builder speed-up default flip (0050 ww_hot_cold, 0075 native_blend, MT replay thread mode): evaluate them together in one OBS-closed matrix, not one by one.
+- 2026-12-21 16:27: status verifying -> resolved
+- 2026-12-21 (main session): verified by the user on the installed build 3a56b98 (re-lifted 2026-12-18 22:09), sessions play-1797660752 (1.6 h) and play-1797705721 (4.3 h): no error lines, no crash or freeze, 115 fps median at 120; the user saw nothing wrong in the visual steps. `render_place = auto: ... nvn-render ... affinity 3` logged; hitches are mostly swapchain acquire stalls under the user's OBS capture, none new. Resolved; its role as the guard for default flips moves to 0113.

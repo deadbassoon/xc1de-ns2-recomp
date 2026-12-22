@@ -2,7 +2,7 @@
 id: 0108
 title: Grass cull host replacement: node list main+0x6a6700 and layer BVH 0x6a6ec0/0x6a6f60/0x6a73c0 with the sphere test 0x659f90
 type: feature
-status: fix-ready
+status: resolved
 severity: S3
 area: fps
 found_in: dev@eb9897d
@@ -173,3 +173,6 @@ draw lists get, so a flicker would be a difference).
   first run changed. Re-run (perf_rotate, gaur-plain, 200 s, grass distance 4): native 1 run `20261218-213612` node list 12963 /
   layer cull 48441 compared, 0 differ; native 0 run `20261218-213935` 12935 / 48108, 0 differ (agent-run FAIL only because the
   script did not finish in 200 s at the A/B's ~30 fps; the agent's runs used 300 s).
+- 2026-12-21 16:27: status fix-ready -> verifying
+- 2026-12-21 16:28: status verifying -> resolved
+- 2026-12-21 (main session): verified by the user on the installed build 3a56b98 (re-lifted 2026-12-18 22:09), sessions play-1797660752 (1.6 h) and play-1797705721 (4.3 h): no error lines, no crash or freeze, 115 fps median at 120; the user saw nothing wrong in the visual steps. status was still fix-ready although installed; `native_grass_cull = 1`: `first node list cull` and `first layer cull` through their entry hooks in both sessions; grass as before. Resolved; the default (0) is flipped in the batch of 0113.

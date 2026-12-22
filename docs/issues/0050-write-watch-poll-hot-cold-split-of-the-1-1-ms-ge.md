@@ -2,7 +2,7 @@
 id: 0050
 title: Write-watch poll: hot/cold split of the 1.1 ms GetWriteWatch on the frame builder (0047 item 5)
 type: feature
-status: verifying
+status: resolved
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -296,3 +296,5 @@ Both keys are off by default: without step 1 the build plays as before.
 - 2026-12-15 03:37: status in-progress -> fix-ready
 - 2026-12-15 (main session): merged into dev with both keys default off. Next: the user plays one session with ww_hot_cold=1, vamm_run_reserve=1 (and render_place=3 until 0055 merges); then flip the defaults with or after 0055.
 - 2026-12-17 15:07: status fix-ready -> verifying
+- 2026-12-21 16:27: status verifying -> resolved
+- 2026-12-21 (main session): verified by the user on the installed build 3a56b98 (re-lifted 2026-12-18 22:09), sessions play-1797660752 (1.6 h) and play-1797705721 (4.3 h): no error lines, no crash or freeze, 115 fps median at 120; the user saw nothing wrong in the visual steps. `ww_hot_cold = 1` and `vamm_run_reserve = 1` for both sessions; `mirror_capture` poll 0.13-0.16 ms (was ~2 ms). Resolved; the defaults stay off and are flipped in the batch of 0113.

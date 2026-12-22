@@ -2,7 +2,7 @@
 id: 0064
 title: Grass pool: link the extra cell-pool blocks from entry hooks on X's constructor and teardown (re-lift)
 type: chore
-status: verifying
+status: resolved
 severity: S3
 area: gfx
 found_in: dev@0bd998f
@@ -614,3 +614,5 @@ Debug mode on, `[xc1de] grass_distance = 4`, `grass_dense_max = 2.5`, `[memory] 
   Regression check: before (dev / no hooks) the ring stayed at 1.5x or the game's pool ran dry (0057); after, runs 1-2 above. fix-ready.
 - 2026-12-15 20:22: status in-progress -> fix-ready
 - 2026-12-15 20:31: status fix-ready -> verifying
+- 2026-12-21 16:28: status verifying -> resolved
+- 2026-12-21 (main session): verified by the user on the installed build 3a56b98 (re-lifted 2026-12-18 22:09), sessions play-1797660752 (1.6 h) and play-1797705721 (4.3 h): no error lines, no crash or freeze, 115 fps median at 120; the user saw nothing wrong in the visual steps. `grass_extra_mb = 96`, `grass_dense_max = 2.5`: `reserved 36 MiB`, GPU heap 114 -> 136 MiB, `dense ring cap 2.5x`, 14 constructed / 12 torn down, no `kept out`. Resolved.
