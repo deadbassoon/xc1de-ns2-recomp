@@ -2,7 +2,7 @@
 id: 0107
 title: hitch summary: the 1% low is stamped before the frame limiter; add the presented cadence and the chains' headroom
 type: bug
-status: fix-ready
+status: verifying
 severity: S3
 area: tooling
 found_in: dev@eb9897d
@@ -89,3 +89,4 @@ None left: the `presented:` hitch line is a promoted always-on log line (documen
 - 2026-12-18 16:14: status new -> triaged
 - 2026-12-18 17:48: status triaged -> in-progress; branch  -> feature/hitch-cadence
 - 2026-12-18 18:09: status in-progress -> fix-ready
+- 2026-12-23 10:43: status fix-ready -> verifying

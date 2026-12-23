@@ -2,7 +2,7 @@
 id: 0106
 title: Frame savings round 2: fresh profile of dev and a ranked list of hot game functions for host replacement
 type: chore
-status: fix-ready
+status: verifying
 severity: S3
 area: fps
 found_in: dev@eb9897d
@@ -180,3 +180,4 @@ frame zones from the frame trace, frame-csv cadence; the cutscene script without
   Evidence 1-5, ranked list; briefs 0107 (hitch 1% low before the limiter), 0108 (grass cull host), 0109 (grass emit SIMD), 0110
   (grass rebuild at camera cuts); docs/re/grass.md + symbols.tsv. Not measured: battle, Tephra Cave (no fixtures). Status left for the lead.
 - 2026-12-18 16:15: status in-progress -> fix-ready
+- 2026-12-23 10:43: status fix-ready -> verifying

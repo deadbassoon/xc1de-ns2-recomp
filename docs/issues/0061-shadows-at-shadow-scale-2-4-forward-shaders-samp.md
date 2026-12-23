@@ -2,7 +2,7 @@
 id: 0061
 title: Shadows at shadow_scale 2/4: forward shaders sampling the cascades with a compare sampler use console map sizes
 type: bug
-status: fix-ready
+status: verifying
 severity: S4
 area: gfx
 found_in: dev@477f590
@@ -90,3 +90,4 @@ Original text: Per shader: the terracing metric of 0046 before/after at scale 4,
 - 2026-12-18 15:00 (main session): wontfix reconsidered: 0087's investigation (feature/shadow-alias, merged today) found **ef5a50554a300cb9**, a forward shader with the resolve 477de85c's 4-tap sun-shadow code (cascade matrices `fp_c3[4..15]`, taps `[16..27]` for tcb_A / C / E, read in SPIR-V), not in `kShadowResolveRules`: it terraces at shadow_scale 2/4 wherever it is drawn. Neither trace (shadow-tree spot, Armu spot) drew it, which is why the 01:10 note found only 90c5f246. Status wontfix -> triaged: add a rule for ef5a5055 (same rows as 477de85c); the other 16 compare shaders: read each layout first. Where ef5a5055 is drawn is not known yet.
 - 2026-12-18 15:19: status triaged -> in-progress; branch  -> feature/shadow-forward
 - 2026-12-18 15:27: status in-progress -> fix-ready
+- 2026-12-23 10:43: status fix-ready -> verifying

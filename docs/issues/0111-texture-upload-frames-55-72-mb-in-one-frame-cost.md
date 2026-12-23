@@ -2,7 +2,7 @@
 id: 0111
 title: Texture-upload frames: 55-72 MB in one frame costs the render thread 14-21 ms (Gaur Plain cut at 143 s, area entries)
 type: bug
-status: fix-ready
+status: verifying
 severity: S3
 area: fps
 found_in: dev@eb9897d
@@ -183,3 +183,4 @@ None added (the existing `[nvn] tex_prep_log` is now also what turns the nonzero
 - 2026-12-18 18:41: status triaged -> in-progress; branch feature/upload-burst -> feature/texprep-color
 - 2026-12-18 19:05: fixes 1 and 2 implemented on feature/texprep-color; unit test + runs recorded; status in-progress -> fix-ready
 - 2026-12-18 19:04: status in-progress -> fix-ready
+- 2026-12-23 10:43: status fix-ready -> verifying

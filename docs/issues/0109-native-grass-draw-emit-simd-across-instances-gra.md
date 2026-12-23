@@ -2,7 +2,7 @@
 id: 0109
 title: Native grass draw emit: SIMD across instances (grass_draw.cpp emit, 0.5 ms of the builder in Gaur Plain)
 type: chore
-status: fix-ready
+status: verifying
 severity: S4
 area: fps
 found_in: dev@eb9897d
@@ -103,3 +103,4 @@ None (grass_draw_ab is the existing 0060 debug key).
 - 2026-12-18 16:14: status new -> triaged
 - 2026-12-18 17:48: status triaged -> in-progress; branch  -> feature/grass-emit-simd
 - 2026-12-18 18:03: status in-progress -> fix-ready
+- 2026-12-23 10:43: status fix-ready -> verifying

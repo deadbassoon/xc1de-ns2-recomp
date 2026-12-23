@@ -2,7 +2,7 @@
 id: 0110
 title: Camera cuts stall the frame builder 23-57 ms in the grass grid rebuild at grass distance 4 (cutscene presented 1% low 85 fps)
 type: bug
-status: fix-ready
+status: verifying
 severity: S3
 area: fps
 found_in: dev@eb9897d
@@ -216,3 +216,4 @@ The texture-upload frame (22-28 ms at 143.35 s) is not grass: file it as its own
   `acc` at 0 at kAtNoHit stays: the incoming x23 is dead there too (the next sample's mesh walk overwrites it) and the game tests
   bit 0 only at 0x6a3fcc. Runs: A/B 20261218-195414, native=0 A/B 20261218-195714, perf 20261218-200025 (reference-ish: -UserIni,
   grass_distance 4, test exe): cut frame 34.2 ms (limit 40), presented 1% low 115.8 fps, worst 34.2 ms.
+- 2026-12-23 10:43: status fix-ready -> verifying
