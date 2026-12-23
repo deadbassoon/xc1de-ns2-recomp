@@ -152,6 +152,12 @@ std::string dlss_preset_in_mode(sl::DLSSMode m, bool allow_lm) {
     return dlss_preset_label(p);
 }
 
+// Streamline 2.14.16 (sl.common, slEvaluateFeatureInternal) turns a successful evaluation into eWarnOutOfVRAM once the device-local heap
+// is over budget, so the frame already holds a DLSS output.
+constexpr bool has_dlss_output(sl::Result result) {
+    return result == sl::Result::eOk || result == sl::Result::eWarnOutOfVRAM;
+}
+
 class Dlss final : public TemporalBackend {
 public:
     explicit Dlss(gfx::Device& dev) : dev_(&dev) {}
@@ -309,7 +315,22 @@ public:
         if (s.tag(*frame, vp, tags, 4, slcb) != sl::Result::eOk) return fail("slSetTagForFrame");
         const sl::BaseStructure* inputs[] = {&vp};
         const sl::Result er = s.evaluate(sl::kFeatureDLSS, *frame, inputs, 1, slcb);
-        if (er != sl::Result::eOk) return fail("slEvaluateFeature", static_cast<int>(er));
+        if (!has_dlss_output(er)) return fail("slEvaluateFeature", static_cast<int>(er));
+        if (er == sl::Result::eWarnOutOfVRAM && !budget_warned_) {
+            budget_warned_ = true;
+            NXLOG_W(kTag, "%s: Streamline reports the VRAM budget exceeded after a successful evaluation; keeping the DLSS output", name());
+            if (dev_->features().memory_budget) {
+                VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+                VkPhysicalDeviceMemoryProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+                props.pNext = &budget;
+                vkGetPhysicalDeviceMemoryProperties2(dev_->physical(), &props);
+                for (uint32_t i = 0; i < props.memoryProperties.memoryHeapCount; ++i) {
+                    if (!(props.memoryProperties.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)) continue;
+                    NXLOG_W(kTag, "local heap %u: usage %llu MiB, budget %llu MiB", i, static_cast<unsigned long long>(budget.heapUsage[i] >> 20),
+                            static_cast<unsigned long long>(budget.heapBudget[i] >> 20));
+                }
+            }
+        }
         return true;
     }
 
@@ -360,7 +381,7 @@ private:
         return false;
     }
     gfx::Device* dev_;
-    bool dlaa_ = false, failed_ = false;
+    bool dlaa_ = false, failed_ = false, budget_warned_ = false;
     sl::DLSSMode last_mode_ = sl::DLSSMode::eCount;
     uint32_t preset_epoch_ = 0;
     VkExtent2D last_out_ = {};

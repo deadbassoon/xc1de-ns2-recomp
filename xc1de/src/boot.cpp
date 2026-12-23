@@ -19,6 +19,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -120,7 +121,9 @@ static void apply_launch_defaults() {
             XC1DE_BUILD_STAMP);
     // The NXRT_* switches this run got, one line, so a log says which launch chain produced it. 2026-11-26: a dev
     // profile that had lost NXRT_NVN_EARLYZ_FS=auto looked like a rendering regression in the code, and nothing in the
-    // log said the switch was missing. Paths are left out (they are long and say nothing about behaviour).
+    // log said the switch was missing. Paths are left out: they say nothing about behaviour, and one under the user's folder
+    // carries their account name into logs that get posted in public issues. Besides the known path keys, any value that looks
+    // like a path (a drive letter, a slash or a backslash) is skipped, so a new path switch stays out without being listed here.
     {
         std::string switches;
         if (LPCH block = ::GetEnvironmentStringsA()) {
@@ -129,7 +132,10 @@ static void apply_launch_defaults() {
                 const char* eq = std::strchr(e, '=');
                 if (!eq) continue;
                 const std::string key(e, static_cast<std::size_t>(eq - e));
-                if (key == "NXRT_NVN_SHADER_CACHE" || key == "NXRT_FS_ROMFS" || key == "NXRT_FS_SAVE_DIR" ||
+                const char* v = eq + 1;
+                const bool pathlike = (std::isalpha(static_cast<unsigned char>(v[0])) && v[1] == ':') || std::strchr(v, '\\') ||
+                                      std::strchr(v, '/');
+                if (pathlike || key == "NXRT_NVN_SHADER_CACHE" || key == "NXRT_FS_ROMFS" || key == "NXRT_FS_SAVE_DIR" ||
                     key == "NXRT_AOC_DIR" || key == "NXRT_NVN_DUMP_MISSING" || key == "NXRT_INI" ||
                     key == "NXRT_DLSS_HOT_FILE" || key == "NXRT_NVN_SKIP_FS_FILE" || key == "NXRT_NVN_HOT_STATE_FILE")
                     continue;   // paths
