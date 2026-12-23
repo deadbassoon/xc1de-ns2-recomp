@@ -7,7 +7,7 @@ severity: S3
 area: tooling
 found_in: dev@3a56b98
 branch: feature/gfx-options-check
-plan:
+plan: docs/plans/program-2026-12.md
 reports: []
 soak:
 ---
@@ -35,7 +35,12 @@ The lifecycle and the definition of done: docs/ISSUES.md.
 
 ## Evidence
 - No headless run among the runs kept in work\sandbox before 2026-12-23.
-- Not covered by a headless run: swapchain, vsync, automatic HDR, frame generation, OBS capture, fps numbers.
+- 2026-12-23: 12 headless runs (issues 0114, 0115) passed: DLSS works (its passes are in the traces and the shots are DLSS output), `@shot` writes
+  3840x2160, scripts, live sessions and frame traces work, 60.0 fps with the limiter.
+- Found on the way: an idle live session needs `[diag] watchdog_seconds = 0`; a frame trace that also writes its targets takes over 10 s, so
+  `[nvn] trace_targets = 1`. One Streamline error per run ("presentCommon() was not observed"): expected without a swapchain, memory over a long run not checked.
+- Open: a run with the monitors off, `-Strip`, then the default.
+- Not covered by a headless run: swapchain, vsync, automatic HDR, frame generation, OBS capture.
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->

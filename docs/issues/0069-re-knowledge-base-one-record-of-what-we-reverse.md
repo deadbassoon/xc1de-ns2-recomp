@@ -2,7 +2,7 @@
 id: 0069
 title: RE knowledge base: one record of what we reverse engineered (docs/re pages + a symbols table that names lifted functions in logs and dumps)
 type: chore
-status: verifying
+status: resolved
 severity: S3
 area: tooling
 found_in: dev@19a74e9
@@ -84,3 +84,5 @@ None (no probe, no key). `guest-symbols.ps1` gained an optional `-SymbolsFile` (
 - 2026-12-15 20:44: status in-progress -> fix-ready
 - 2026-12-15 leg 2 (xc1de-feature): symbols.tsv fn rows corrected (0x9a8c30, 0x9b4fc0) and guest-symbols.ps1 warns for non-entry fn rows; merged dev (0066 on dev); memory-heaps.md refreshed from 0066's final Evidence (heap table, per-scene peaks, probe, 0071 / 0070 pointers; the two manager pointers kept side by side); 23 heap/sdk/gfx symbols added (131 rows, lift check clean).
 - 2026-12-15 21:16: status fix-ready -> verifying
+- 2026-12-23: resolved by the main session (rule 7): the pages and the symbol table are in use and checked by check.ps1; 0115 added a page and nine names.
+- 2026-12-23 12:31: status verifying -> resolved
