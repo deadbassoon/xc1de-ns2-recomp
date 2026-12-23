@@ -542,6 +542,53 @@ NXTEST(romfs_generated_layer_over_game_and_mods) {
     }
 }
 
+// fsapi::add_aoc_overlay: the layer replaces files an add-on content has (also one level down, <id>/0/romfs), adds none, and leaves the
+// game's RomFS and images outside [aoc] dir alone.
+NXTEST(romfs_generated_layer_over_add_on) {
+    TempTree t;
+    const std::vector<uint8_t> base = pattern(16, 41), pack_a = pattern(20, 42), pack_b = pattern(28, 43), gen_a = pattern(44, 44),
+                               gen_new = pattern(12, 45);
+    write_host(t.root, {{"/game/romfs/sub/a.bin", false, base},
+                        {"/game/dlc/0100000000001001/romfs/sub/a.bin", false, pack_a},
+                        {"/game/dlc/0100000000001001/romfs/b.bin", false, pack_b},
+                        {"/game/dlc/0100000000001002/0/romfs/sub/a.bin", false, pack_a},
+                        {"/other/romfs/sub/a.bin", false, pack_a},
+                        {"/gen/sub/a.bin", false, gen_a},
+                        {"/gen/sub/new.bin", false, gen_new},
+                        {"/gen/newdir/new.bin", false, gen_new}});
+    struct Guard {
+        ~Guard() {
+            nxrt::config_clear();
+            nxrt::services::fs::clear_generated_layers();
+        }
+    } g;
+    nxrt::services::fs::clear_generated_layers();
+    nxrt::config_set("fs", "romfs", utf8(join(t.root, "/game/romfs")).c_str());
+    nxrt::config_set("fs", "mods", utf8(join(t.root, "/no-mods")).c_str());
+    nxrt::config_set("aoc", "dir", utf8(join(t.root, "/game/dlc")).c_str());
+    nxrt::services::fsapi::add_aoc_overlay(utf8(join(t.root, "/gen")), "test");
+    {
+        RomfsImage img;
+        REQUIRE(build_from(join(t.root, "/game/dlc/0100000000001001/romfs"), img));
+        check_tree(img, {{"/sub/a.bin", false, gen_a}, {"/b.bin", false, pack_b}});
+    }
+    {
+        RomfsImage img;
+        REQUIRE(build_from(join(t.root, "/game/dlc/0100000000001002/0/romfs"), img));
+        check_tree(img, {{"/sub/a.bin", false, gen_a}});
+    }
+    {
+        RomfsImage img;
+        REQUIRE(build_from(join(t.root, "/game/romfs"), img));
+        check_tree(img, {{"/sub/a.bin", false, base}});
+    }
+    {
+        RomfsImage img;
+        REQUIRE(build_from(join(t.root, "/other/romfs"), img));
+        check_tree(img, {{"/sub/a.bin", false, pack_a}});
+    }
+}
+
 NXTEST(romfs_nested_tree_every_file_found) {
     TempTree t;
     const std::vector<Item> items = nested_tree();

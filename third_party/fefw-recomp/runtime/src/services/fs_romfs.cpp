@@ -39,6 +39,7 @@ struct GeneratedLayer {
 };
 std::mutex g_generated_mu;
 std::vector<GeneratedLayer> g_generated_layers;
+std::vector<GeneratedLayer> g_aoc_layers;   // under g_generated_mu: fsapi::add_aoc_overlay, for the add-on contents' images
 bool g_game_romfs_built = false;   // under g_generated_mu: the game's image has been laid out, later layers cannot apply
 
 }  // namespace
@@ -46,6 +47,7 @@ bool g_game_romfs_built = false;   // under g_generated_mu: the game's image has
 void clear_generated_layers() {
     std::lock_guard<std::mutex> lk(g_generated_mu);
     g_generated_layers.clear();
+    g_aoc_layers.clear();
     g_game_romfs_built = false;
 }
 
@@ -327,9 +329,10 @@ struct LooseModFile {
 };
 
 // Lays one mod's tree over dir. A file the game already has replaces it; a file it does not have is added - mods may
-// ship new assets, and tools/mods/mod_check.py is where a wrong game version is diagnosed.
+// ship new assets, and tools/mods/mod_check.py is where a wrong game version is diagnosed. With replace_only a file or folder the
+// tree does not have is skipped.
 void overlay_dir(Node& dir, const std::filesystem::path& host, ModStats& st,
-                 std::map<std::string, LooseModFile>* loose_out = nullptr) {
+                 std::map<std::string, LooseModFile>* loose_out = nullptr, bool replace_only = false) {
     std::error_code ec;
     std::filesystem::directory_iterator it(host, ec), end;
     for (; !ec && it != end; it.increment(ec)) {
@@ -344,6 +347,7 @@ void overlay_dir(Node& dir, const std::filesystem::path& host, ModStats& st,
             continue;
         }
         Node* kid = find_kid(dir, name);
+        if (!kid && replace_only) continue;
         if (std::filesystem::is_directory(stat)) {
             if (kid && !kid->is_dir) {
                 NXLOG_W("mods", "mod %s: %s is a file in the game and a folder in the mod: skipped", st.name.c_str(),
@@ -359,7 +363,7 @@ void overlay_dir(Node& dir, const std::filesystem::path& host, ModStats& st,
                 dir.kids.push_back(std::move(k));
                 kid = &dir.kids.back();
             }
-            overlay_dir(*kid, it->path(), st, loose_out);
+            overlay_dir(*kid, it->path(), st, loose_out, replace_only);
             continue;
         }
         if (!std::filesystem::is_regular_file(stat)) continue;
@@ -642,10 +646,48 @@ void apply_generated_layers(Node& root, ModsResult& out) {
     }
 }
 
+// True for a folder inside [aoc] dir: an add-on content's RomFS (fs.cpp aoc_image builds <dir>/<data id>/romfs or <dir>/<data id>/0/romfs).
+bool is_aoc_romfs(const std::filesystem::path& host_abs) {
+    std::wstring path;
+    if (!to_wide(config_get_str("aoc", "dir", "game/dlc"), path) || path.empty()) return false;
+    std::error_code e;
+    const auto want = absolute_host_path(path, e);
+    if (e) return false;
+    for (std::filesystem::path p = host_abs.parent_path(); !p.empty() && p != p.parent_path(); p = p.parent_path())
+        if (std::filesystem::equivalent(want, p, e) && !e) return true;
+    return false;
+}
+
+// The layers fsapi::add_aoc_overlay registered: they replace files an add-on has and add none.
+void apply_aoc_layers(Node& root) {
+    std::vector<GeneratedLayer> layers;
+    {
+        std::lock_guard<std::mutex> lk(g_generated_mu);
+        layers = g_aoc_layers;
+    }
+    for (const GeneratedLayer& g : layers) {
+        std::wstring wdir;
+        std::error_code ec;
+        std::filesystem::path dir;
+        if (to_wide(g.dir, wdir)) dir = absolute_host_path(wdir, ec);
+        if (dir.empty() || ec || !std::filesystem::is_directory(dir, ec)) {
+            NXLOG_W("mods", "add-on layer %s: no folder at %s: skipped", g.name.c_str(), g.dir.c_str());
+            continue;
+        }
+        ModStats st;
+        st.name = g.name;
+        overlay_dir(root, dir, st, nullptr, true);
+        NXLOG_I("mods", "add-on layer %s: %u file(s) of the add-on replaced", g.name.c_str(), st.replaced);
+    }
+}
+
 ModsResult apply_user_mods(Node& root);
 
 ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs) {
-    if (!is_game_romfs(host_abs)) return {};
+    if (!is_game_romfs(host_abs)) {
+        if (is_aoc_romfs(host_abs)) apply_aoc_layers(root);
+        return {};
+    }
     ModsResult out = apply_user_mods(root);
     apply_generated_layers(root, out);
     return out;
@@ -1634,6 +1676,12 @@ void add_romfs_overlay(const std::string& host_dir, const std::string& name) {
     }
     fs::g_generated_layers.push_back({host_dir, name});
     NXLOG_I("mods", "generated layer %s registered: %s", name.c_str(), host_dir.c_str());
+}
+
+void add_aoc_overlay(const std::string& host_dir, const std::string& name) {
+    std::lock_guard<std::mutex> lk(fs::g_generated_mu);
+    fs::g_aoc_layers.push_back({host_dir, name});
+    NXLOG_I("mods", "add-on layer %s registered: %s", name.c_str(), host_dir.c_str());
 }
 
 }  // namespace nxrt::services::fsapi

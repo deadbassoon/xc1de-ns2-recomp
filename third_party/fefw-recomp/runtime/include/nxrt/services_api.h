@@ -25,6 +25,11 @@ void set_save_io_hook(SaveIoHook hook);
 // files a game module writes at start from the player's own copy (no game bytes in the repository). The RomFS image is built when the guest
 // first mounts it, so call this before the guest runs; a later call is logged and ignored. `name` is the layer's name in the log.
 void add_romfs_overlay(const std::string& host_dir, const std::string& name);
+// The same for the add-on contents' RomFS images ([aoc] dir): each file of host_dir replaces the file of the same path in every add-on that
+// has one, and is skipped where there is none (an add-on's file list tells the game what the add-on carries, so nothing is added). A title
+// can read its files from an add-on instead of the game's RomFS (XC1 DE's Switch 2 upgrade carries a full set): then the layer over the
+// game's RomFS alone changes nothing. Call it before the guest runs: an add-on's image is built when the guest first mounts it.
+void add_aoc_overlay(const std::string& host_dir, const std::string& name);
 }  // namespace fsapi
 
 // ---- fs (fs.cpp): the last file the calling thread read, so a texture can be named after its resource (debug, HANDOVER 87) -------
