@@ -207,6 +207,10 @@ then one per feature PR), a pure move. Both are ready (`pr/xc1de-remove-xc2-code
 
 ## After upstream answers on C2 / C3
 
+**Rebuild before posting: `pr/xc1de-graphics-options` (E8)** and `pr/romfs-generated-layer`. As prepared, no saved option survives a restart (the game reads
+`lib_nx.ini` from the Switch 2 add-on), reflections cannot be turned off, and two options do nothing. Fixed on dev by issue 0115: take `add_aoc_overlay`, the
+reflections hook (a new hook site: players run Set up once) and the shorter option list from there.
+
 These are built on C3 (`pr/xc1de-split-boot` 148f8fb) locally; if upstream declines C2/C3 they are re-cut against `xc1de_boot.cpp`.
 
 ### C2 - XC1 DE: remove the unarmed XC2-era features and dead hooks
