@@ -6,7 +6,7 @@ status: in-progress
 severity: S3
 area: tooling
 found_in: dev@3a56b98
-branch: feature/gfx-options-check
+branch: feature/headless-default
 plan: docs/plans/program-2026-12.md
 reports: []
 soak:
@@ -27,11 +27,11 @@ The lifecycle and the definition of done: docs/ISSUES.md.
 `agent-run.ps1 -Headless` makes no window, so it needs no monitor and does not cover the desktop. Prove that DLSS, `@shot`, scripts and frame traces work in it, then make it the default for picture and smoke runs.
 
 ## Repro
-1.
+1. Before: `agent-run.ps1 -Headless -Strip 4` left no `strip\` folder.
 
 ## Expected / Actual
-- Expected:
-- Actual:
+- Expected: smoke, picture and accuracy runs need no window and no monitor, with every picture tool working.
+- Actual (before): a window on the desktop by default; the frame strip silently recorded nothing without one.
 
 ## Evidence
 - No headless run among the runs kept in work\sandbox before 2026-12-23.
@@ -40,24 +40,29 @@ The lifecycle and the definition of done: docs/ISSUES.md.
   3840x2160, scripts, live sessions and frame traces work, 60.0 fps with the limiter.
 - Found on the way: an idle live session needs `[diag] watchdog_seconds = 0`; a frame trace that also writes its targets takes over 10 s, so
   `[nvn] trace_targets = 1`. One Streamline error per run ("presentCommon() was not observed"): expected without a swapchain, memory over a long run not checked.
-- Open: a run with the monitors off, `-Strip`, then the default.
+- The frame strip recorded nothing without a window (run dev 20261223-124800); fixed here.
+- With a window the Streamline error is gone (0 errors, run 20261223-125340): it belongs to headless runs only.
+- Open: a run with the monitors really off. Nothing in a headless run asks for a display (no window, surface or swapchain), so no difference is expected.
 - Not covered by a headless run: swapchain, vsync, automatic HDR, frame generation, OBS capture.
 
 ## Root cause
-<!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+`runtime/src/gfx/vk_renderer.cpp`, end of frame: the strip was recorded in the `else if (!headless)` branch.
 
 ## Fix
+- The strip records in both modes; only the steps that hand the image to the screen stay windowed.
+- `agent-run.ps1`: no window unless `-Window`, `-Windowed`, `-Hdr` or a `perf_*` script. `-Headless` still works and refuses the first three.
 
 ## Regression check
-<!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
-golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+Same build, `-Strip 4`, 75 s: without a window PASS, 1036 strip frames (20261223-125214; before the fix none, 20261223-124800); with `-Window` PASS, 1049 strip frames (20261223-125340). Both flag
+the same one-frame changes (447 and 419 pixels).
 
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+None.
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
 n/a (tooling)
+
 ## History
 - 2026-12-23 10:40: new
 - 2026-12-23 10:43: status new -> in-progress; type bug -> feature; area  -> tooling; branch  -> feature/gfx-options-check

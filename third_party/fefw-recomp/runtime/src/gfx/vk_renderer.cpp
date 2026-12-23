@@ -952,7 +952,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         di.pMemoryBarriers = &mb;
         vkCmdPipelineBarrier2(slot.cmd, &di);
         if (!s.headless) barrier(slot.cmd, t.image, kTransferSrc, kPresent);
-    } else if (!s.headless) {
+    } else {
         if (s.strip_n < 0) {
             s.strip_n = nxrt::config_get_int("shot", "strip", 0);
             if (s.strip_n > 0) {
@@ -1027,10 +1027,10 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
             di.memoryBarrierCount = 1;
             di.pMemoryBarriers = &mb;
             vkCmdPipelineBarrier2(slot.cmd, &di);
-            barrier(slot.cmd, t.image, kTransferSrc, kPresent);
+            if (!s.headless) barrier(slot.cmd, t.image, kTransferSrc, kPresent);
             slot.strip_pending = true;   // set now: read at this slot's next begin_frame, after its fence (a failed submit leaves one stale frame: read as is)
             slot.strip_frame = s.frame_number;
-        } else {
+        } else if (!s.headless) {
             barrier(slot.cmd, t.image, kColorAtt, kPresent);
         }
     }

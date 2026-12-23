@@ -30,6 +30,8 @@
   Verdict: FAIL on a crash, freeze, fatal or device-lost report, or no presented frames; otherwise PASS (errors in
   the log are counted and listed, not judged: compare with a baseline run). With -Script the testtools verdict
   (result.json) decides.
+  Window: a run has none unless it needs one (-Window, -Windowed, -Hdr, a perf_* script): nothing appears on the desktop and no monitor
+  is needed. Not covered without a window: swapchain, vsync, automatic HDR, frame generation, capture by OBS, frame rates to quote.
   HDR: the sandbox gets the same [hdr] settings as play (controls.ini is copied, reference.ini has mode = auto), but the output is
   decided by the display the borderless window opens on (the primary one): summary.json "output" quotes the runtime's HDR and swapchain
   lines. With the user's HDR monitor off (only a virtual display) every run is SDR8 whatever the settings. -Hdr asks for HDR and adds
@@ -52,7 +54,8 @@ param(
     [string]$Shots = '',
     [string]$Script = '',
     [string]$Save = '',
-    [switch]$Headless,
+    [switch]$Headless,   # the default since issue 0116: no window, needs no monitor
+    [switch]$Window,     # a real window on the desktop: frame rates, vsync, HDR, frame generation, OBS (perf_* scripts, -Windowed and -Hdr take one by themselves)
     [switch]$DebugMode,
     [string]$Install = '',
     [string]$Exe = '',
@@ -64,6 +67,10 @@ param(
     [switch]$UserIni   # run on the install's nxrt.ini instead of tests\ini\reference.ini
 )
 . "$PSScriptRoot\common.ps1"
+
+$needsWindow = $Window -or $Windowed -or $Hdr -or ($Script -and [System.IO.Path]::GetFileName($Script) -like 'perf_*')
+if ($Headless -and ($Window -or $Windowed -or $Hdr)) { throw '-Headless does not go with -Window, -Windowed or -Hdr' }
+if (-not $needsWindow) { $Headless = $true }
 
 if (-not $Build) { $Build = Join-Path $script:RepoRoot 'build\rt' }
 if (-not $Install) { $Install = $script:DefaultInstall }
