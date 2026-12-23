@@ -34,6 +34,11 @@ A portable Lichii (Switch 2 emulator) under `F:\Games\XB\work\tools\lichii-731` 
 - Actual:
 
 ## Evidence
+- 2026-12-23: starts hidden (`tools/test/lichii_ref.py`) and draws its first 7 frames; then the game aborts with 2002-6905 in `nn::fs::GetEntryType`
+  (called from `main+0x3bd28`). At that point our runtime serves the Switch 2 add-on 0100ff500e34b001 (`aoc: OpenDataStorageByDataId`), which Lichii does
+  not have: it takes add-ons from an installed package, not from a loose folder. Without the add-on the game does not start, and its
+  render settings and assets come from there (docs/re/render-settings.md).
+- **Blocked on the user:** the path of the original game package (.nup / .nsp) that holds the add-on, to install it into the portable copy only.
 - build-731 (stable, 2026-12-20), sha256 checked against the release. Own `user\` folder: neither `%APPDATA%\lichii` nor the `eden` profile is used.
 - Lichii has open bugs in this game (textures, temporal AA), so a difference is not proof that ours is wrong.
 
