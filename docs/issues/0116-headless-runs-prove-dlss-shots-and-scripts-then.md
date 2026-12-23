@@ -2,7 +2,7 @@
 id: 0116
 title: Headless runs: prove DLSS, shots and scripts, then make them the default for picture checks
 type: feature
-status: in-progress
+status: verifying
 severity: S3
 area: tooling
 found_in: dev@3a56b98
@@ -67,3 +67,4 @@ n/a (tooling)
 ## History
 - 2026-12-23 10:40: new
 - 2026-12-23 10:43: status new -> in-progress; type bug -> feature; area  -> tooling; branch  -> feature/gfx-options-check
+- 2026-12-23 13:01: status in-progress -> verifying
