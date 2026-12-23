@@ -97,6 +97,7 @@ gfx	disallow_fse	!is_amd	NXRT_GFX_DISALLOW_FSE		RT/src/gfx/vk_renderer.cpp	Defau
 gfx	frames_in_flight	fif_default	NXRT_GFX_FRAMES_IN_FLIGHT		RT/src/gfx/vk_renderer.cpp	Frames the CPU may record ahead of the GPU, 1 to 3.
 gfx	gpu		NXRT_GFX_GPU		RT/src/gfx/vk_device.cpp	Vulkan device override: `discrete`, `integrated`, an index from the logged GPU list, or part of the device name. Empty: the discrete GPU with the most video memory, else integrated. A value that matches nothing is logged and the default is used.
 gfx	headless	false	NXRT_GFX_HEADLESS		RT/src/gfx/scene_runner.cpp, RT/src/gfx/vk_device.cpp	No window and no surface: rendering goes to offscreen images (screenshots and automated tests).
+gfx	headless_size		NXRT_GFX_HEADLESS_SIZE		xc1de/src/boot.cpp	`window`: a run without a window (`--gfx headless`) draws its output at `[gfx] window_width` x `window_height`, as a window would. Empty: 1280x720. `agent-run.ps1 -Headless` sets it. Read at start.
 gfx	hidden	false	NXRT_GFX_HIDDEN		RT/src/gfx/platform.cpp	Create the window hidden. CTest sets it to 1.
 gfx	log_fps	false	NXRT_GFX_LOG_FPS	debug	RT/src/gfx/vk_renderer.cpp	`1` writes one line a second with the presented frame rate and the GPU time of the present command buffer (output pass, FSR 1).
 gfx	output_min_width	1920	NXRT_GFX_OUTPUT_MIN_WIDTH		RT/src/gfx/nvn/nvn_gpu.cpp, RT/src/gfx/nvn/nvn_gpu_texture.cpp	Width from which a render target counts as the output side and takes `[gfx] output_scale`.

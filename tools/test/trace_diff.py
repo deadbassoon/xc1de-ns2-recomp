@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """What a setting changes in a frame's GPU work: compares the draws and dispatches of two traced frames (issue 0115).
 
-  py -3 tools/test/trace_diff.py <run A> <run B> [--all]
+  py -3 tools/test/trace_diff.py <run A>[@n] <run B>[@m] [--all]
 
-A run is an agent-run folder (or an nxrt.log) with one traced frame (`@shot nvntrace_<name>` in a script, or [nvn] trace_sec). Draws are
+A run is an agent-run folder (or an nxrt.log) with traced frames (`@shot nvntrace_<name>` in a script, or [nvn] trace_sec). @n picks the
+n-th of them (0 = the first, -1 = the last, the default); the same run twice without @ compares its first and last frame. Draws are
 grouped by what they are (shaders, target format and size, blend), not by texture ids or addresses, which differ between runs. A pass that
 only one of the runs has is listed; counts that merely differ (culling, particles) are listed with --all.
 Exit code: 0 = the runs have the same passes, 1 = a pass exists in one run only, 2 = no trace found.
@@ -13,7 +14,7 @@ import os
 import re
 import sys
 
-LINE = re.compile(r'nvn\.trace: (draw|dispatch) #(\d+) (.*)$')
+LINE = re.compile(r'nvn\.trace: (?:(draw) #(\d+)|(dispatch)) (.*)$')
 RT = re.compile(r't\d+:(\w+) (\d+x\d+x\d+)')
 
 
@@ -29,7 +30,8 @@ def frames(path):
             m = LINE.search(line)
             if not m or cur is None:
                 continue
-            kind, num, rest = m.group(1), int(m.group(2)), m.group(3)
+            kind, rest = m.group(1) or m.group(3), m.group(4)
+            num = int(m.group(2)) if m.group(2) else sum(n for _, n in cur.values())   # dispatches carry no number
             if kind == 'draw':
                 vs = re.search(r'\bvs (\S+)', rest)
                 fs = re.search(r'\bfs (\S+)', rest)
@@ -52,13 +54,22 @@ def main(argv):
     if len(args) != 2:
         print(__doc__)
         return 2
-    fa, fb = frames(args[0]), frames(args[1])
-    if not fa or not fb:
-        print('no traced frame in', args[0] if not fa else args[1])
+    if args[0] == args[1] and not re.search(r'@-?\d+$', args[0]):
+        args[0] += '@0'
+    picked = []
+    for arg in args:
+        m = re.match(r'(.*?)(?:@(-?\d+))?$', arg)
+        fr, n = frames(m.group(1)), int(m.group(2) or -1)
+        if not -len(fr) <= n < len(fr):
+            print('%s: no traced frame %d (it has %d)' % (m.group(1), n, len(fr)))
+            return 2
+        picked.append((os.path.abspath(m.group(1)), n % len(fr), fr[n]))
+    if picked[0][:2] == picked[1][:2]:
+        print('both sides are the same traced frame (%s @%d)' % picked[0][:2])
         return 2
-    a, b = fa[-1], fb[-1]
-    print('A %s: %d draws in %d passes' % (args[0], sum(n for _, n in a.values()), len(a)))
-    print('B %s: %d draws in %d passes' % (args[1], sum(n for _, n in b.values()), len(b)))
+    a, b = picked[0][2], picked[1][2]
+    print('A %s: %d draws and dispatches in %d passes' % (args[0], sum(n for _, n in a.values()), len(a)))
+    print('B %s: %d draws and dispatches in %d passes' % (args[1], sum(n for _, n in b.values()), len(b)))
     only = 0
     for name, x, y in (('only in A', a, b), ('only in B', b, a)):
         for key, (first, n) in x.items():

@@ -48,6 +48,7 @@ bool Runner::load(const std::string& script_file, const RegionTable* regions, st
     gate_open_ = false; idle_frames_ = 0; gate_start_ms_ = 0;
     live_off_ = 0;
     live_lines_ = 0;
+    if (!live_path_.empty()) std::remove((live_path_ + ".status").c_str());   // an earlier session's would pass for this one's
     const bool ok = parse_script_file(script_file, regions, &script_, err);
     for (const Step& st : script_.steps) {
         if (st.kind == StepKind::Key || st.kind == StepKind::KeyDown || st.kind == StepKind::KeyUp) has_keys_ = true;

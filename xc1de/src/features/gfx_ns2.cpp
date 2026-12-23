@@ -974,14 +974,22 @@ inline int ssr_query_hook(::Ctx *c, uint64_t, void *) {
     return 1;
 }
 
+// The game asks every frame of a 3D scene: no call at all after a while means the exe has no such site. Checked when the option changes and
+// at each area load (a setting saved as off arrives before the first frame). Said once.
+inline void check_ssr_site() {
+    static std::atomic<bool> said{false};
+    if (!g_ssr_off.load() || !g_live_main.load() || nxrt::hook_site_calls(nxrt::HookKind::Entry) <= 100000 ||
+        nxrt::hook_calls(g_ssr_hook.load()) != 0 || said.exchange(true))
+        return;
+    NXLOG_W("xc1de", "graphics: reflections cannot be turned off: this game exe was built before the option's hook (run Set up in the launcher)");
+}
+
 inline void update_ssr_switch() {
     bool off = false;
     for (const auto &kv : lib_nx_overrides())
         if (iequal(kv.first, "ssr")) off = !iequal(kv.second, "on");
     if (g_ssr_off.exchange(off) != off) NXLOG_I("xc1de", "graphics: reflections %s", off ? "off" : "on");
-    // The game asks every frame of a 3D scene: no call at all means the exe has no such site.
-    if (off && g_live_main.load() && nxrt::hook_site_calls(nxrt::HookKind::Entry) > 100000 && nxrt::hook_calls(g_ssr_hook.load()) == 0)
-        NXLOG_W("xc1de", "graphics: reflections cannot be turned off: this game exe was built before the option's hook (run Set up in the launcher)");
+    check_ssr_site();
 }
 
 // Writes the live switches as the player's lib_nx.ini with the current settings has them. Called on the UI thread after a save.
@@ -1815,6 +1823,7 @@ inline int chunk_hook(::Ctx *c, uint64_t, void *) {
         return 0;
     }
     if (!size || !nxrt::mem::is_mapped(dest, size)) return 0;
+    check_ssr_site();   // section 2: an area load comes after the title's 3D scene
     if (!g_chunk_seen.exchange(true))
         NXLOG_I("xc1de", "graphics: grass: chunk hook active (main+0x%llx)", static_cast<unsigned long long>(K ? kChunkZstd : kChunkInflate));
     const float want = grass_setting();

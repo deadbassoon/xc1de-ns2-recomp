@@ -57,13 +57,14 @@ long long field(const std::string& s, const char* key) {
 struct LiveRun {
     std::string live, status, out;
     std::thread th;
-    explicit LiveRun(const char* name, const std::string& script_text) {
+    explicit LiveRun(const char* name, const std::string& script_text, const char* old_status = nullptr) {
         CreateDirectoryA("tt_test_out", nullptr);
         out = std::string("tt_test_out\\") + name;
         CreateDirectoryA(out.c_str(), nullptr);
         live = out + "\\live.nxs";
         status = live + ".status";
         DeleteFileA(status.c_str());
+        if (old_status) spit(status, old_status);   // left by an earlier session
         spit(live, "");
         spit(out + "\\script.nxs", script_text);
         nxrt::config_clear();
@@ -134,4 +135,12 @@ NXTEST(a_scripted_config_reaches_the_config_sink) {
     }
     set_config_sink(nullptr);
     CHECK_EQ(seen, std::string("xc1de.ssr=off (set: off);"));
+}
+
+// Issue 0115: a status file of an earlier session is gone as soon as a run starts; it told the tool that sends the lines (tools/test/live.py)
+// that they had run while the game was still loading.
+NXTEST(an_old_status_file_is_removed_at_the_start) {
+    LiveRun r("tt_live_stale", "@timeout 0\nwait 500\n", "{\"lines\":10,\"frame\":1}\n");
+    CHECK(slurp(r.status).find("\"lines\":10,") == std::string::npos);   // the run is up and still in its wait
+    CHECK(!wait_status(r.status, "\"lines\":0,").empty());
 }

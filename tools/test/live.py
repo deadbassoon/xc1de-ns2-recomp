@@ -30,6 +30,10 @@ def main(argv):
             sys.exit('live: no status after %.0f s (is the session up?)' % wait)
         time.sleep(1)
     if lines:
+        # @shot only asks for the next frame's picture; the game stands still while the session waits for lines, so give it that frame (and
+        # do not let a following @config change it).
+        lines = [x for i, l in enumerate(lines) for x in
+                 ([l, '@sleep 500'] if l.startswith('@shot') and not (i + 1 < len(lines) and lines[i + 1].startswith('@sleep')) else [l])]
         with open(path, 'a', encoding='utf-8', newline='\n') as f:
             f.write('\n'.join(lines) + '\n')
         with open(path, encoding='utf-8') as f:

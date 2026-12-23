@@ -286,6 +286,7 @@ try {
             if ($sec -eq 'system' -and $Matches[1] -eq 'language') { $lang = $Matches[2].Trim() }
         }
     }
+    if ($Headless) { $envs['NXRT_GFX_HEADLESS_SIZE'] = 'window' }   # the output size a window would have, so pictures and GPU work compare with windowed runs
     # Muted unless -Sound: the runs need no audio (the sink still runs, so timing is unchanged); -Set audio.volume=... wins.
     if (-not $Sound) { $envs['NXRT_AUDIO_VOLUME'] = '0' }
     $sets = @()

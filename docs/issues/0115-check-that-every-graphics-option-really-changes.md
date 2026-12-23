@@ -68,18 +68,21 @@ All in headless runs at a standstill; pictures compared with `tools/test/compare
 ## Fix
 1. `fsapi::add_aoc_overlay`: a generated layer over the add-on's RomFS that only replaces files it has; `gfx_ns2.cpp` rewrites both copies.
 2. An entry hook on "are reflections drawn for this view" (`main+0x70b5d0`) answers no while the option is off. **New hook site: needs a re-lift**
-   (install.ps1 / Set up does it); an exe without it keeps reflections on and logs a warning.
+   (install.ps1 / Set up does it); an exe without it keeps reflections on and logs a warning at the first area load or change.
 3. 4. `post_aa` and `transparency_res` removed from the F1 page, the launcher and the settings; an old value in nxrt.ini is ignored.
 5. Reflections are listed on the F1 page and in the launcher (`kGfxVerified`, `UNVERIFIED`).
 
 ## Regression check
-- Unit: `romfs_generated_layer_over_add_on` (the add-on layer replaces, adds nothing, leaves the base alone), `a_scripted_config_reaches_the_config_sink`.
+- Unit: `romfs_generated_layer_over_add_on` (the add-on layer replaces, adds nothing, leaves the base alone), `a_scripted_config_reaches_the_config_sink`,
+  `an_old_status_file_is_removed_at_the_start` (this one shown to fail without its fix; the other two test new functions).
 - In game: `tests/tt/live_slot.tt` with `tools/test/live.py`, `compare.py` and `trace_diff.py` (docs/DIAGNOSTICS.md, "Does a setting change the picture").
 
 ## Diagnostics added
 - Kept: `agent-run.ps1 -SetIni sec.key=v` (a saved setting; `-Set` goes through the environment, which also beats a change made in play).
 - Kept as tools: `tools/test/compare.py`, `trace_diff.py`, `live.py`, `tests/tt/{live_slot,live_slot1,gfx_option_0115}.tt`; a scripted `@config` now also
   reports to `option_saved`.
+- Kept: `[gfx] headless_size = window` (a headless run draws at the size a window would have; `agent-run.ps1 -Headless` sets it, so its
+  pictures and GPU numbers are at 3840x2160 from here on, not comparable with older headless runs at 1280x720).
 - Removed: a file-open probe in `fs_romfs.cpp`.
 
 ## Verify steps

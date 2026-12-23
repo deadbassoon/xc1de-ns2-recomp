@@ -96,6 +96,7 @@ gfx	astc_upgrade_threads			Default: `max(1, min(4, cpus / 6))`. Below-normal-pri
 gfx	disallow_fse			Default: `false` (AMD: `true`). No full-screen exclusive presentation: the swap chain stays a windowed one. Off by default on AMD, where the exclusive swap chain with DWM/MPO flickers in full screen.
 gfx	frames_in_flight			Frames the CPU may record ahead of the GPU, 1 to 3.
 gfx	gpu			Vulkan device override: `discrete`, `integrated`, an index from the logged GPU list, or part of the device name. Empty: the discrete GPU with the most video memory, else integrated. A value that matches nothing is logged and the default is used.
+gfx	headless_size			`window`: a run without a window (`--gfx headless`) draws its output at `[gfx] window_width` x `window_height`, as a window would. Empty: 1280x720. `agent-run.ps1 -Headless` sets it. Read at start.
 gfx	headless			No window and no surface: rendering goes to offscreen images (screenshots and automated tests).
 gfx	hidden			Create the window hidden. CTest sets it to 1.
 gfx	log_fps			`1` writes one line a second with the presented frame rate and the GPU time of the present command buffer (output pass, FSR 1).

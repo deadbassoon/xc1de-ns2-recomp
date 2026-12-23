@@ -284,7 +284,7 @@ int main(int argc, char **argv) {
     nxrt::nvn::install();
     bool start_borderless = false;
     bool start_exclusive = false;
-    uint32_t headless_w = 1280, headless_h = 720;   // without a window: [gfx] window_width/height, else this
+    uint32_t headless_w = 1280, headless_h = 720;   // without a window; [gfx] headless_size = window: window_width x window_height
     if (!headless) {
         nxrt::platform::init();
         nxrt::platform::WindowDesc wd;
@@ -372,7 +372,7 @@ int main(int argc, char **argv) {
         if (hw >= 1280 && hh >= 720) {
             g_boot_win_w = hw;
             g_boot_win_h = hh;
-            if (!prepare_only) {   // the shader prepare shows no picture
+            if (nxrt::config_get_str("gfx", "headless_size", "") == "window") {
                 headless_w = static_cast<uint32_t>(hw);
                 headless_h = static_cast<uint32_t>(hh);
             }

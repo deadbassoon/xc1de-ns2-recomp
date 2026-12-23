@@ -38,6 +38,8 @@ def main():
             t = os.path.join(o.out, part, os.path.relpath(d, src))
             os.makedirs(t, exist_ok=True)
             for f in files:
+                if part == 'exefs' and f.lower() == 'control.nacp':
+                    continue   # written below: writing through a link would change the dump's
                 if not os.path.exists(os.path.join(t, f)):
                     os.link(os.path.join(d, f), os.path.join(t, f))
                     n += 1
