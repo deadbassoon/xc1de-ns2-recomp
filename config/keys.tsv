@@ -94,7 +94,7 @@ gfx	astc_quality		NXRT_GFX_ASTC_QUALITY		RT/src/gfx/nvn/nvn_texdata.cpp, RT/src/
 gfx	astc_upgrade_mb	192	NXRT_GFX_ASTC_UPGRADE_MB		RT/src/gfx/nvn/nvn_texup.cpp	Memory for the source snapshots of waiting and running re-encodes. A texture that does not fit is left for a later run.
 gfx	astc_upgrade_threads	std::max(1, std::min(4, cpus / 6))	NXRT_GFX_ASTC_UPGRADE_THREADS		RT/src/gfx/nvn/nvn_texup.cpp	Default: `max(1, min(4, cpus / 6))`. Below-normal-priority threads of the `high` background re-encode. `0` turns the re-encode off (the cache then stays at the fast preset).
 gfx	disallow_fse	!is_amd	NXRT_GFX_DISALLOW_FSE		RT/src/gfx/vk_renderer.cpp	Default: `false` (AMD: `true`). No full-screen exclusive presentation: the swap chain stays a windowed one. Off by default on AMD, where the exclusive swap chain with DWM/MPO flickers in full screen.
-gfx	frames_in_flight	fif_default	NXRT_GFX_FRAMES_IN_FLIGHT		RT/src/gfx/vk_renderer.cpp	Frames the CPU may record ahead of the GPU, 1 to 3.
+gfx	frames_in_flight	2 | fif_default	NXRT_GFX_FRAMES_IN_FLIGHT		RT/src/gfx/extras/framegen.cpp, RT/src/gfx/vk_renderer.cpp	Frames the CPU may record ahead of the GPU, 1 to 3.
 gfx	gpu		NXRT_GFX_GPU		RT/src/gfx/vk_device.cpp	Vulkan device override: `discrete`, `integrated`, an index from the logged GPU list, or part of the device name. Empty: the discrete GPU with the most video memory, else integrated. A value that matches nothing is logged and the default is used.
 gfx	headless	false	NXRT_GFX_HEADLESS		RT/src/gfx/scene_runner.cpp, RT/src/gfx/vk_device.cpp	No window and no surface: rendering goes to offscreen images (screenshots and automated tests).
 gfx	hidden	false	NXRT_GFX_HIDDEN		RT/src/gfx/platform.cpp	Create the window hidden. CTest sets it to 1.
