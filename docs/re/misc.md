@@ -10,7 +10,7 @@ Conventions: [README.md](README.md). Nothing here has had its facts harvested ye
   `90c5f2462fd81f4f` - volumetric slices: 34 full-screen draws a frame into two R8 160x90 targets (blend ADD / MIN), one compare tap per
   sample of cascade t139 (tcb_8) and t141 (tcb_A), no texel-size constants. These are the "32 forward compare draws" of issue 0046 run I. [measured: trace, Colony 9 residential 17:0x] (issue 0087)
   The other 16 take 1-3 compare taps (525769925600bbd5, 7db58a4d0cd5863d: tcb_E; 18c1fa553659bb56: tcb_A / tcb_C, constants in fp_c4; 97609f8637aef66a: tcb_8); layouts not read. [measured: SPIR-V scan] (issue 0087)
-- **lib_nx.ini**: `romfs/monolib/shader/lib_nx.ini` is the engine's render tuning file read once at boot; the port rewrites a copy into `work/xc1de_gfx/romfs` (RomFS overlay). Keys relevant to resolution: framerate.md. [read] (gfx_ns2.cpp)
+- **lib_nx.ini** and the post-effect switches: [render-settings.md](render-settings.md). Keys relevant to resolution: framerate.md.
 - **Input**: `input.cpp` (controls.ini factory text, live input source, scripted input), `prompts.cpp` / `prompts_live.h` (button atlas swap, 0dd8e91). Addresses: not harvested. [pointer]
 - **Saves**: issues 0011 (slot pictures / textures garble), 0048 (fixture library). The fixtures' slot numbering is the load menu's, not the file's (colony9-shadow-tree: file slot 02 = menu slot 1). [pointer]
 - **Hook sites**: `xc1de/sites/sites-{main,sdk,rtld}.txt` list every entry hook (chunk decompressors, the dense grass draw, X's constructor / teardown, the graphics heaps' creator `0x75b2a0`; sdk: nn::os thread manager ctor `sdk+0x170030`, VAMM region init `sdk+0x16dcc0`; rtld `+0x1470`).

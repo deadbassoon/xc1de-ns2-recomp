@@ -40,3 +40,8 @@ midhook 71006a43a4     # sample loop's exit (A/B check only)
 # [xc1de] native_grass_cull is on. Without these sites the game's own code runs.
 entryhook 71006a6700   # grass::NodeListCull (x0 = grid, x1 = camera, x2 = layer records' owner)
 entryhook 71006a6ec0   # grass::LayerCull (x0 = O, x1 = camera, x2 = P, x3 = BVH)
+
+# Reflections on / off (xc1de/src/features/gfx_ns2.cpp section 2, issue 0115): "are screen-space reflections drawn for this view", asked
+# by the reflection passes and the frame constants, both by direct calls. The game's own switch is overwritten every frame, so the F1
+# option answers here. Without this site the option does nothing.
+entryhook 710070b5d0   # reflections drawn for this view? (x0 = post-effect slot; w0 = answer)

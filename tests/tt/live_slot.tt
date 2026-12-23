@@ -1,0 +1,18 @@
+# Loads a save and then waits for commands: a live session (docs/DIAGNOSTICS.md, `[test] live`). Append script lines to the live file while
+# the game runs; `@end` ends it. This one loads the SECOND entry of the load menu (slot 2 of a fixture with two or more saves).
+#   powershell -File tools\dev\agent-run.ps1 -Headless -DebugMode -Save film-0027 -Script tests\tt\live_slot.tt -Seconds 900 -Set test.live=<file>,diag.watchdog_seconds=0,nvn.trace_targets=1
+# The game stands still while the session waits for a line (the runner blocks at the frame boundary), so the watchdog must be off.
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press UP for 12
+@sleep 1500
+press A for 12
+@sleep 3000
+press A for 12
+@sleep 45000
+@shot loaded
+@sleep 1000

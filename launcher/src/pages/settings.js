@@ -15,8 +15,7 @@ const IS_LINUX = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.
 
 // Options not yet confirmed to work: hidden from the launcher (and the F1 page, gfx_ns2.cpp kGfxVerified), still honoured in the ini.
 // Remove an id here once the user confirms it.
-const UNVERIFIED = ['transparency_res', 'ssr', 'god_rays',
-  'cloud_shadows', 'post_aa'];
+const UNVERIFIED = ['god_rays', 'cloud_shadows'];
 
 const SECTIONS = [
   {
@@ -97,10 +96,6 @@ const SECTIONS = [
         options: [['1', 'settings.gfx.console'], ['2', 'settings.shadowSize.x2'], ['4', 'settings.shadowSize.x4']],
         normalize: (v) => { const s = String(v).trim(); return s === '2' || s === '4' ? s : '1'; },
         hint: 'settings.shadowSize.hint' },
-      { id: 'transparency_res', type: 'select', label: 'settings.transRes.label', sec: 'xc1de', key: 'transparency_res', def: 'console',
-        options: [['console', 'settings.gfx.console'], ['full', 'settings.gfx.full']],
-        normalize: (v) => (String(v).trim().toLowerCase() === 'full' ? 'full' : 'console'),
-        hint: 'settings.transRes.hint' },
       // Grass distance: a factor on the map's own grass distances, applied as each area loads and live (gfx_ns2.cpp section 3).
       { id: 'grass_distance', type: 'select', label: 'settings.grassDist.label', sec: 'xc1de', key: 'grass_distance', def: '1',
         options: ['1', '1.5', '2', '3', '4', '6', '8'].map((v) => [v, v === '1' ? 'settings.gfx.console' : `settings.dist.x${v.replace('.', '_')}`]),
@@ -109,7 +104,7 @@ const SECTIONS = [
       ...[
         // [id/key, console state, locale stem]
         ['ambient_occlusion', true, 'ao'], ['ssr', true, 'ssr'], ['bloom', true, 'bloom'], ['god_rays', true, 'godRays'],
-        ['cloud_shadows', true, 'cloudShadows'], ['post_aa', true, 'postAa'],
+        ['cloud_shadows', true, 'cloudShadows'],
       ].map(([key, consoleOn, stem]) => {
         const other = consoleOn ? 'off' : 'on';
         return { id: key, type: 'select', label: `settings.${stem}.label`, sec: 'xc1de', key, def: 'console',

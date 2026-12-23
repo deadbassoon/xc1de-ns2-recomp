@@ -4,14 +4,16 @@
 //
 // 1. lib_nx.ini overrides. romfs/monolib/shader/lib_nx.ini is the engine's own render tuning file (post effects, transparency
 //    resolution, dynamic resolution, AO, bloom, the camera's near/far ...), read once at boot. The named settings below and
-//    [xc1de] lib_nx rewrite keys of the player's own copy into work/xc1de_gfx/romfs, which the RomFS lays over the game's
-//    (fsapi::add_romfs_overlay): no game bytes ship with the port. With nothing set, nothing is written and the game reads its own
-//    file. Changes take effect at the next start.
+//    [xc1de] lib_nx rewrite keys of the player's own copies into work/xc1de_gfx/romfs, laid over the game's RomFS
+//    (fsapi::add_romfs_overlay), and work/xc1de_gfx/aoc_romfs, laid over the Switch 2 add-on's (fsapi::add_aoc_overlay; the add-on's
+//    file is the one the game reads, issue 0115): no game bytes ship with the port. With nothing set, nothing is written and the game
+//    reads its own file. Changes take effect at the next start.
 //
 // 2. The F1 page's Graphics options (GamePlay::graphics_options, game_play_table) and their live part. Options are saved to
 //    nxrt.ini like the launcher's. [gfx] shadow_scale applies at once (the runtime remakes shadow maps at the next pass), and so
-//    do ambient_occlusion, ssr, bloom, god_rays and post_aa: their bytes are written into the game's render settings object and its
-//    post-effect slots (see section 2). transparency_res and cloud_shadows apply at the next start.
+//    do ambient_occlusion, bloom and god_rays (their bytes are written into the game's render settings object and its post-effect
+//    slots, see section 2) and ssr (an entry hook answers for the game: it overwrites that byte every frame). cloud_shadows applies at
+//    the next start.
 //
 // 3. [xc1de] grass_distance: the map's own grass distances, scaled as each area loads (entry hooks on the chunk decompressors) and
 //    live when the setting changes (see section 3).
@@ -97,18 +99,6 @@ inline void put_override(Overrides &ov, const std::string &key, const std::strin
     ov.emplace_back(key, value);
 }
 
-// A named setting with two values: `stock` leaves the key alone, `changed` sets it. Anything else is logged and ignored.
-inline void named_switch(Overrides &ov, const char *setting, const char *stock, const char *changed, const char *key,
-                         const char *value) {
-    const std::string v = trim_copy(nxrt::config_get_str("xc1de", setting, stock));
-    if (v.empty() || iequal(v, stock)) return;
-    if (iequal(v, changed)) {
-        put_override(ov, key, value);
-        return;
-    }
-    NXLOG_W("xc1de", "graphics: [xc1de] %s = %s is not '%s' or '%s': ignored", setting, v.c_str(), stock, changed);
-}
-
 // A post effect the player turns on or off: `console` (or the console's own state) leaves the key alone, the other state sets it.
 inline void named_toggle(Overrides &ov, const char *setting, const char *key, bool console_on) {
     const std::string v = trim_copy(nxrt::config_get_str("xc1de", setting, "console"));
@@ -126,14 +116,15 @@ inline Overrides lib_nx_overrides() {
     Overrides ov;
     // Named settings. Each one is a lib_nx.ini key the console sets to save GPU time.
     // (The NS2 parser, fn 0x672540, skips shadowHalf, dof, gamma, cube, lutnum and luttex1/2: there are no settings for those.)
-    named_switch(ov, "transparency_res", "console", "full", "TransReduction", "off");    // transparencies at full instead of 0.5 x 0.5
+    // Removed in issue 0115, both without a visible effect: post_aa (AntiAliasing: the main view always runs the game's DLSS path, turned on
+    // again every frame by fn 0x6edb20, which skips that pass) and transparency_res (TransReduction=off changes which depth buffer the
+    // effects read, not their size; the size, trans_red_sclX/Y = 1, leaves the haze out of the top left quarter: issue 0118).
     // Post effects (console state in the comment).
     named_toggle(ov, "ambient_occlusion", "tssao", true);         // on: temporal SSAO
     named_toggle(ov, "ssr", "ssr", true);                         // on: screen-space reflections
     named_toggle(ov, "bloom", "bloom", true);                     // on
     named_toggle(ov, "god_rays", "godray", true);                 // on: light shafts
     named_toggle(ov, "lens_flare", "lensFlare", false);           // off; parsed, but no reader of it was found in main (likely no effect)
-    named_toggle(ov, "post_aa", "AntiAliasing", true);            // on: the game's own post-process anti-aliasing
     named_toggle(ov, "cloud_shadows", "shadowCloud", true);       // on: moving cloud shadows on the ground
     // [xc1de] lib_nx = key=value | key=value ...: any key of the file, after the named settings (so it wins over them). '|' separates
     // entries because ';' and '#' start an ini comment.
@@ -306,9 +297,38 @@ inline LibNxSource find_lib_nx_source() {
     return r;
 }
 
-// The lib_nx.ini the game would read without our layer (see find_lib_nx_source), found once. False, with *why, when it cannot be read.
-inline bool read_game_lib_nx(std::string *text, std::string *why) {
-    static const LibNxSource src = find_lib_nx_source();
+// The add-on content's own lib_nx.ini, empty when there is none. The Switch 2 upgrade (add-on 0100ff500e34b001) carries a full set of the
+// game's assets, and the game reads this file from there, not from its RomFS (issue 0115); its values differ (dynamic resolution, shadowHalf).
+inline std::filesystem::path find_aoc_lib_nx() {
+    namespace fsys = std::filesystem;
+    if (!nxrt::config_get_bool("aoc", "list", true)) return {};
+    std::error_code ec;
+    const fsys::path aoc = fsys::absolute(path_from_utf8(nxrt::config_get_str("aoc", "dir", "game/dlc")), ec);
+    std::vector<fsys::path> found;
+    if (!ec && fsys::is_directory(aoc, ec))
+        for (fsys::directory_iterator it(aoc, ec), end; !ec && it != end; it.increment(ec))
+            for (const fsys::path &romfs : {it->path() / "romfs", it->path() / "0" / "romfs"}) {   // the layouts fs.cpp aoc_image serves
+                std::error_code e2;
+                const fsys::path f = romfs / "monolib" / "shader" / "lib_nx.ini";
+                if (fsys::is_regular_file(f, e2)) {
+                    found.push_back(f);
+                    break;
+                }
+            }
+    std::sort(found.begin(), found.end());
+    return found.empty() ? fsys::path() : found.front();
+}
+
+// The lib_nx.ini the game reads without our layers, found once: the add-on content's, else the RomFS's (find_lib_nx_source). With
+// `romfs_only` always the RomFS's. False, with *why, when it cannot be read.
+inline bool read_game_lib_nx(std::string *text, std::string *why, bool romfs_only = false) {
+    static const std::filesystem::path aoc = find_aoc_lib_nx();
+    static const LibNxSource game = find_lib_nx_source();
+    LibNxSource src = game;
+    if (!romfs_only && !aoc.empty()) {
+        src.ok = true;
+        src.file = aoc;
+    }
     if (!src.ok) {
         *why = src.why;
         return false;
@@ -324,26 +344,26 @@ inline bool read_game_lib_nx(std::string *text, std::string *why) {
     return true;
 }
 
-// Called from main() before the guest runs (the RomFS image is built at the guest's first mount).
-inline void prepare_lib_nx() {
+// Writes one changed lib_nx.ini into work/xc1de_gfx/<folder> and registers that folder as a layer: over the game's RomFS, or (`aoc`) over the
+// add-on content, each from its own file.
+inline void prepare_lib_nx_layer(const Overrides &ov, bool aoc) {
     namespace fsys = std::filesystem;
     std::error_code ec;
-    const fsys::path layer = fsys::absolute(fsys::path(L"work") / L"xc1de_gfx" / L"romfs", ec);
+    const fsys::path layer = fsys::absolute(fsys::path(L"work") / L"xc1de_gfx" / (aoc ? L"aoc_romfs" : L"romfs"), ec);
     const fsys::path out_file = layer / "monolib" / "shader" / "lib_nx.ini";
-    const Overrides ov = lib_nx_overrides();
-    if (ov.empty()) {
+    if (ov.empty() || (aoc && find_aoc_lib_nx().empty())) {
         // Nothing set: the game reads its own file. A file left by an earlier run is removed so it cannot be mistaken for a live one.
         if (fsys::exists(out_file, ec)) fsys::remove(out_file, ec);
         return;
     }
     std::string text, why;
-    if (!read_game_lib_nx(&text, &why)) {
+    if (!read_game_lib_nx(&text, &why, !aoc)) {
         NXLOG_W("xc1de", "graphics: %s: lib_nx.ini overrides not applied (the layer is skipped, the game reads the file it has)", why.c_str());
         // a file left by an earlier run must not stay on top of what the mods give
         if (fsys::exists(out_file, ec)) fsys::remove(out_file, ec);
         return;
     }
-    {
+    if (!aoc) {
         static const LibNxSource src = find_lib_nx_source();
         if (!src.from.empty())
             NXLOG_I("xc1de", "graphics: lib_nx.ini overrides are laid over the file of the mod '%s'", src.from.c_str());
@@ -361,9 +381,19 @@ inline void prepare_lib_nx() {
     for (size_t k = 0; k < ov.size(); ++k)
         NXLOG_I("xc1de", "graphics: lib_nx.ini %s = %s%s", ov[k].first.c_str(), ov[k].second.c_str(),
                 found[k] ? "" : " (not in the game's file: added at the end)");
-    NXLOG_I("xc1de", "graphics: lib_nx.ini rewritten (%d line(s) changed, %zu -> %zu bytes) into %s", changed, orig_size, text.size(),
-            utf8_of(out_file).c_str());
-    nxrt::services::fsapi::add_romfs_overlay(utf8_of(layer), "xc1de-graphics");
+    NXLOG_I("xc1de", "graphics: %s lib_nx.ini rewritten (%d line(s) changed, %zu -> %zu bytes) into %s", aoc ? "the add-on's" : "the game's",
+            changed, orig_size, text.size(), utf8_of(out_file).c_str());
+    if (aoc)
+        nxrt::services::fsapi::add_aoc_overlay(utf8_of(layer), "xc1de-graphics");
+    else
+        nxrt::services::fsapi::add_romfs_overlay(utf8_of(layer), "xc1de-graphics");
+}
+
+// Called from main() before the guest runs (an image is built at the guest's first mount of it).
+inline void prepare_lib_nx() {
+    const Overrides ov = lib_nx_overrides();
+    prepare_lib_nx_layer(ov, false);
+    prepare_lib_nx_layer(ov, true);
 }
 
 // ---- D1. XC1DE_GFX_POKE_FILE: live guest memory writes for finding the distance parameters ------------------------------------------
@@ -739,7 +769,6 @@ inline constexpr LiveSwitch kLiveSwitches[] = {
     {"ssr", "ssr", 0x1172, 0x492},   // stored through S+0xc18 (+0x55a)
     {"bloom", "bloom", 0xd1c, 0x3c},
     {"god_rays", "godray", 0xdcc, 0xec},
-    {"post_aa", "AntiAliasing", 0xddc, 0xfc},
 };
 
 template <typename T> inline bool live_read(uint64_t a, T *v) {
@@ -930,8 +959,42 @@ inline void log_slots_later(const char *what) {
     }).detach();
 }
 
+// Reflections (issue 0115). lib_nx.ini's `ssr` alone does nothing in this build, at boot or live: the renderer's frame function
+// (main+0x67a2c0) writes 1 into the main view's copy of the switch (slot 0, +0x492) every frame. The switch is read in one place, "are reflections drawn
+// for this view" (main+0x70b5d0, x0 = slot, w0 = answer), which both users ask: the reflection passes (main+0x715d90) and the per-frame
+// shader constants (main+0x74f2f0). With the option off the entry hook answers no, which is the game's own answer for views without them.
+// Direct calls only: it needs the entryhook site (xc1de/sites/sites-main.txt); an exe lifted before it was added draws them always.
+constexpr uint64_t kSsrQuery = 0x70b5d0;
+inline std::atomic<bool> g_ssr_off{false};
+inline std::atomic<uint32_t> g_ssr_hook{0};
+
+inline int ssr_query_hook(::Ctx *c, uint64_t, void *) {
+    if (!g_ssr_off.load(std::memory_order_relaxed)) return 0;
+    c->x[0] = 0;
+    return 1;
+}
+
+// The game asks every frame of a 3D scene: no call at all after a while means the exe has no such site. Checked when the option changes and
+// at each area load (a setting saved as off arrives before the first frame). Said once.
+inline void check_ssr_site() {
+    static std::atomic<bool> said{false};
+    if (!g_ssr_off.load() || !g_live_main.load() || nxrt::hook_site_calls(nxrt::HookKind::Entry) <= 100000 ||
+        nxrt::hook_calls(g_ssr_hook.load()) != 0 || said.exchange(true))
+        return;
+    NXLOG_W("xc1de", "graphics: reflections cannot be turned off: this game exe was built before the option's hook (run Set up in the launcher)");
+}
+
+inline void update_ssr_switch() {
+    bool off = false;
+    for (const auto &kv : lib_nx_overrides())
+        if (iequal(kv.first, "ssr")) off = !iequal(kv.second, "on");
+    if (g_ssr_off.exchange(off) != off) NXLOG_I("xc1de", "graphics: reflections %s", off ? "off" : "on");
+    check_ssr_site();
+}
+
 // Writes the live switches as the player's lib_nx.ini with the current settings has them. Called on the UI thread after a save.
 inline void apply_live_switches() {
+    update_ssr_switch();
     std::lock_guard<std::mutex> lk(g_live_mu);
     LiveCtx c;
     if (!live_context(&c, "the change")) {
@@ -963,9 +1026,6 @@ inline void apply_live_switches() {
 inline constexpr const char *kScaleValues[] = {"1", "2", "4"};
 inline constexpr const char *kScaleZh[] = {"主机原版", "2 倍 (像素 4 倍)", "4 倍 (像素 16 倍)"};
 inline constexpr const char *kScaleEn[] = {"Console", "2x (4 times the pixels)", "4x (16 times the pixels)"};
-inline constexpr const char *kFullValues[] = {"console", "full"};
-inline constexpr const char *kFullZh[] = {"主机原版 (半分辨率)", "全分辨率"};
-inline constexpr const char *kFullEn[] = {"Console (half resolution)", "Full resolution"};
 inline constexpr const char *kOffValues[] = {"console", "off"};
 inline constexpr const char *kDistValues[] = {"1", "1.5", "2", "3", "4", "6", "8"};
 inline constexpr const char *kDistZh[] = {"主机原版", "1.5 倍", "2 倍", "3 倍", "4 倍", "6 倍", "8 倍"};
@@ -979,11 +1039,6 @@ inline constexpr nxrt::play::GameOption kGfxOptions[] = {
      "Draws the shadow maps larger for sharper, steadier shadow edges. 2x needs about 200 MB more video memory; 4x about 800 MB "
      "more and noticeably more GPU time in busy areas. Applies live.",
      kScaleValues, kScaleZh, kScaleEn, 3, true},
-    {"xc1_trans_res", "xc1de", "transparency_res", "透明特效", "Transparent effects",
-     "以全分辨率绘制烟雾、水花、魔法等透明特效，边缘不再有锯齿块；激烈战斗中 GPU 开销略增。重启后生效。",
-     "Draws smoke, water spray, magic and other transparent effects at full instead of half resolution: no blocky edges, at "
-     "some GPU cost in heavy battles. Takes effect after a restart.",
-     kFullValues, kFullZh, kFullEn, 2, false},
     {"xc1_ao", "xc1de", "ambient_occlusion", "环境光遮蔽", "Ambient occlusion",
      "角落与物体下方的柔和接触阴影。关闭可节省 GPU 时间。实时生效。",
      "Soft contact shadows in corners and under objects. Off saves GPU time. Applies live.", kOffValues, kOffZh, kOffEn, 2, true},
@@ -994,11 +1049,6 @@ inline constexpr nxrt::play::GameOption kGfxOptions[] = {
      "The glow around bright lights and the sky. Applies live.", kOffValues, kOffZh, kOffEn, 2, true},
     {"xc1_godray", "xc1de", "god_rays", "光束", "Light shafts", "穿过树木与云层的阳光光束。实时生效。",
      "Rays of sunlight through trees and clouds. Applies live.", kOffValues, kOffZh, kOffEn, 2, true},
-    {"xc1_post_aa", "xc1de", "post_aa", "游戏自带抗锯齿", "Game's anti-aliasing",
-     "游戏自带的边缘平滑，也会让画面变软。使用 DLSS、DLAA 或 FSR 3 时可关闭，它们自带抗锯齿。实时生效。",
-     "The game's own edge smoothing, which also softens the picture. Turn it off with DLSS, DLAA or FSR 3, which smooth edges "
-     "themselves. Applies live.",
-     kOffValues, kOffZh, kOffEn, 2, true},
     {"xc1_grass_distance", "xc1de", "grass_distance", "草地距离", "Grass distance",
      "草、花与散落小石块延伸到离镜头更远处：身边茂密的高草从 1.5 倍起范围扩大一半，远处的稀疏草丛最多延伸到 4 倍；6 倍与 8 倍让远处的草叶在更远处"
      "保持原大小。越高越占用 CPU 与 GPU，草多的地方尤甚。实时生效：移动或转动镜头后，草会铺到新的距离；若区域以 1 倍载入，身边的茂密草地在下次载入区域时才扩大。",
@@ -1015,14 +1065,12 @@ inline constexpr nxrt::play::GameOption kGfxOptions[] = {
 // can be tested and set to true here once confirmed. Same order as kGfxOptions.
 inline constexpr bool kGfxVerified[] = {
     true,    // shadow_scale
-    false,   // transparency_res
     true,    // ambient_occlusion (user verified 2026-12-13)
-    false,   // ssr
+    true,    // ssr (issue 0115: the reflection passes go and come back live, the picture changes on the water only)
     true,    // bloom (user verified 2026-12-13)
-    false,   // god_rays
-    false,   // post_aa
+    false,   // god_rays (issue 0115: no scene with light shafts found yet to check it in)
     true,    // grass_distance (user verified 2026-12-13 up to 4x, issues 0032/0037; 6x / 8x listed for the user to verify, issue 0039)
-    false,   // cloud_shadows
+    false,   // cloud_shadows (issue 0115: no area with a cloud texture found yet to check it in)
 };
 static_assert(sizeof kGfxVerified / sizeof kGfxVerified[0] == sizeof kGfxOptions / sizeof kGfxOptions[0], "one flag per option");
 
@@ -1075,6 +1123,8 @@ const nxrt::play::GamePlay &game_play_table() {
 // Called from main(): the live part needs main's base (nothing is read or written until the player saves an option).
 inline void arm_live(uint64_t main_base) {
     g_live_main.store(main_base);
+    g_ssr_hook.store(nxrt::hook_add_entry(main_base + kSsrQuery, &ssr_query_hook));
+    update_ssr_switch();
 }
 // ---- 3. Grass distance ------------------------------------------------------------------------------------------------------------
 // XC1 DE keeps it per map, as data (work/gfx/FINDINGS.md, "Map distances"; layouts as in the open-source xc3_lib, checked on every map
@@ -1773,6 +1823,7 @@ inline int chunk_hook(::Ctx *c, uint64_t, void *) {
         return 0;
     }
     if (!size || !nxrt::mem::is_mapped(dest, size)) return 0;
+    check_ssr_site();   // section 2: an area load comes after the title's 3D scene
     if (!g_chunk_seen.exchange(true))
         NXLOG_I("xc1de", "graphics: grass: chunk hook active (main+0x%llx)", static_cast<unsigned long long>(K ? kChunkZstd : kChunkInflate));
     const float want = grass_setting();

@@ -32,6 +32,7 @@ bool write_mem(uint64_t addr, const void* in, size_t n);
 
 // ---- tt_core.cpp ----
 bool take_shot(const std::string& name, std::string* why_not);
+void config_changed(const char* section, const char* key, const char* value);   // hands a @config to the play layer (tt::set_config_sink)
 void add_checkpoint(const std::string& label);
 const RegionTable* regions();
 const std::string& script_path();

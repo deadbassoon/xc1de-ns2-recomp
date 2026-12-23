@@ -1,0 +1,31 @@
+# Issue 0115: does a graphics option change the picture? Loads slot 1 of a fixture, stands still, takes six shots 1.5 s apart, then one
+# traced frame. Run it once with the console's setting and once with the option changed, then compare the two runs:
+#   powershell -File tools\dev\agent-run.ps1 -Headless -DebugMode -Save <fixture> -Script tests\tt\gfx_option_0115.tt -Seconds 240 -Set diag.watchdog_seconds=90,nvn.trace_targets=1[,xc1de.ssr=off]
+#   py -3 tools\test\compare.py <run A> <run B> --shots s1,s2,s3,s4,s5,s6 --out diff.png     (picture)
+#   py -3 tools\test\trace_diff.py <run A> <run B>                                           (GPU passes)
+# The trace writes its targets on the render thread: without trace_targets it takes over 10 s, which the watchdog calls a freeze.
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 45000
+@shot s1
+@sleep 1500
+@shot s2
+@sleep 1500
+@shot s3
+@sleep 1500
+@shot s4
+@sleep 1500
+@shot s5
+@sleep 1500
+@shot s6
+@sleep 1500
+@shot nvntrace_frame
+@sleep 12000
+@pass

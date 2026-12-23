@@ -34,7 +34,7 @@ Transparent effects (haze, smoke, spray) are drawn at half the render width and 
 - Actual: no haze in the top left quarter, with a vertical seam in the middle of the screen.
 
 ## Evidence
-- [measured, 0115, runs 20261223-113717 and 20261223-114246] at 1.0 the effects' targets go from 640x360 to 1280x720 (about 100 draws move over), set live or from the start, with TransReduction on or off; the missing quarter is there in all four.
+- [measured, 0115, runs 20261223-113717 and 20261223-114246] at 1.0 the effects' targets go from 640x360 to 1280x720 (about 100 draws move over), set live or from the start, with TransReduction on (live and from the start) or off (live); the missing quarter is there in all three.
 - [guess] something still works in the 640x360 rectangle (a quarter of 1280x720), such as a depth copy or a viewport; it can be the game's own limit or our replay.
 - RE: docs/re/render-settings.md.
 

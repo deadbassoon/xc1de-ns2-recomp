@@ -48,6 +48,7 @@ bool Runner::load(const std::string& script_file, const RegionTable* regions, st
     gate_open_ = false; idle_frames_ = 0; gate_start_ms_ = 0;
     live_off_ = 0;
     live_lines_ = 0;
+    if (!live_path_.empty()) std::remove((live_path_ + ".status").c_str());   // an earlier session's would pass for this one's
     const bool ok = parse_script_file(script_file, regions, &script_, err);
     for (const Step& st : script_.steps) {
         if (st.kind == StepKind::Key || st.kind == StepKind::KeyDown || st.kind == StepKind::KeyUp) has_keys_ = true;
@@ -496,6 +497,7 @@ void Runner::frame(uint64_t k, const GameState& s, bool valid, ::Ctx* c) {
                 const std::string val = b == std::string::npos ? std::string() : st.text.substr(b + 1);
                 config_set(sec.c_str(), key.c_str(), val.c_str());
                 NXLOG_I("script", "config [%s] %s = %s", sec.c_str(), key.c_str(), val.c_str());
+                config_changed(sec.c_str(), key.c_str(), val.c_str());
                 advance();
                 continue;
             }
