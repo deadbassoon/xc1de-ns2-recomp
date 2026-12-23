@@ -27,6 +27,8 @@
 0x7100675bb0	main	fn	render::GetRenderer	returns [main+0xc0fd10], the renderer singleton	0032
 0x7100675c50	main	fn	render::RendererCtor	renderer constructor	0064
 0x71006768e0	main	fn	render::RendererDtor	renderer destructor	0064
+0x710067a2c0	main	fn	render::Frame	renderer frame function, sets the main view's reflection switch to 1 every frame	0115
+0x710067c190	main	fn	render::SetDlssPath	writes the DLSS path switch [R+0x3970]	0115
 0x710067c320	main	fn	render::CtxCtor	render ctx constructor	0064
 0x710067c570	main	fn	render::CtxTeardown	render ctx teardown, deletes X	0064
 0x710067d790	main	fn	render::AcquireX	owner's acquire: makes X or takes a ref	0064
@@ -72,10 +74,17 @@
 0x71006d8920	main	fn	render::XCtor	X constructor (entry hook site)	0064
 0x71006d9470	main	fn	render::XTeardown	X teardown (entry hook site)	0064
 0x71006d94f0	main	fn	render::XArenaReset	per-frame reset of X's effect arena offset	0026
+0x71006dd920	main	fn	render::CloudShadowTexture	cloud shadow texture of the area's list, or none	0115
 0x71006dd980	main	fn	render::MakeS	maker of S, which makes W	0064
 0x71006dda00	main	fn	render::FreeS	frees S and W	0064
+0x71006eb3f0	main	fn	render::CloudShadowSetup	cloud shadows: needs the area's texture and the slot's switch	0115
+0x71006edb20	main	fn	render::EnableDlssPath	turns the DLSS path on again each frame	0115
+0x71006ef280	main	fn	render::BindEffectTarget	picks the transparent effects' buffer (TransReduction)	0115
+0x71006f29b0	main	fn	render::LightShafts	light shafts: needs the slot's switch and the view's flag	0115
 0x710070ae20	main	fn	dynres::ModeChanged	rewrites D.auto on a render-mode change	0035
 0x710070b040	main	fn	dynres::Consumer	per-view consumer of the dynamic-resolution scale	0035
+0x710070b5d0	main	fn	render::ReflectionsDrawn	are reflections drawn for this view (entry hook site)	0115
+0x7100715d90	main	fn	render::ReflectionPasses	screen-space reflection passes	0115
 0x710072b660	main	fn	grass::FadeTrackGet	per-item fade tracker: find or take the item's entry, s0 = its alpha, mark fading in/out	0108
 0x710072b740	main	fn	grass::FadeTrackSnap	per-item fade tracker: find or take the item's entry, alpha 1.0/0.0 at once	0108
 0x710072fb40	main	fn	map::StreamPoolFree	frees a block into M's stream pool	0032
