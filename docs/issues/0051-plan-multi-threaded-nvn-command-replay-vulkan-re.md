@@ -2,7 +2,7 @@
 id: 0051
 title: Plan: multi-threaded NVN command replay / Vulkan recording (0047 item 8)
 type: chore
-status: in-progress
+status: resolved
 severity: S3
 area: fps
 found_in: dev@55194a0
@@ -113,3 +113,5 @@ None: a plan. Each step it proposes names its own.
 - 2026-12-14 (xc1de-investigator): plan written, `docs/plans/mt-replay.md` (two stages: back-end thread, then parallel front ends behind gates; step list with guards). No code, no game run. Next: user review, then issues for the 0047 counters (P2) and items 4/7 (P3).
 - 2026-12-14 (main session): the user's answers: (1) A before B, B only past gate G1; (2) target 120 fps on 6-core CPUs. 0049 and 0050 finish first, then G0. 4-core / Steam Deck (4c/8t Zen 2, 90 Hz) is a separate, later track: chain-shortening work (0049, 0050, 0047 items 4, 6, 7, the frame builder) rather than more threads; the Deck's 8 hardware threads may still let Stage A help there. Not testable here (no Deck, Linux/Proton untested): stand-in = 4 pinned cores of the non-V-cache CCD.
 - 2026-12-16 (xc1de-investigator): gate G0 run (7 perf_rotate runs, unpinned dev/P, `fff`, `fff000`, `ff000`, `55`): GO for Stage A; numbers in the plan; A0 brief `docs/issues/NEW-rec-hash.md`. Next: number NEW-rec-hash on dev, xc1de-feature for A0. Open for the user: default flip of the P keys before A2/G1 measurements.
+- 2026-12-23: resolved by the main session (docs/ISSUES.md rule 7): the plan is written and the user answered its questions on 2026-12-14.
+- 2026-12-23 12:25: status in-progress -> resolved

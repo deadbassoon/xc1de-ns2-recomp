@@ -2,7 +2,7 @@
 id: 0115
 title: Check that every graphics option really changes the picture
 type: bug
-status: in-progress
+status: fix-ready
 severity: S2
 area: gfx
 found_in: dev@3a56b98
@@ -92,3 +92,4 @@ All in headless runs at a standstill; pictures compared with `tools/test/compare
 ## History
 - 2026-12-23 10:40: new
 - 2026-12-23 10:43: status new -> in-progress; severity S3 -> S2; area  -> gfx; branch  -> feature/gfx-options-check
+- 2026-12-23 12:25: status in-progress -> fix-ready

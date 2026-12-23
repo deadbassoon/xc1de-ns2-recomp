@@ -23,7 +23,7 @@ side exits: wontfix, duplicate, cant-repro        +-> reopened (a verify fail or
 | in-progress | a branch and an agent are on it (`branch:` set) | dispatch |
 | fix-ready | the branch meets DoD 1-3 and 5 below, review pending | the implementing agent |
 | verifying | merged into dev and installed; waiting for the user's verify steps (and soak) | main session after merge + install |
-| resolved | all of the definition of done holds | **the user only** (dev panel Pass, or saying so) |
+| resolved | all of the definition of done holds | **the user** (dev panel Pass, or saying so); the main session for an issue without a visible effect (rule 7) |
 | reopened | failed verification or recurred with the same signature | anyone, with the evidence |
 
 ## Severity
@@ -78,7 +78,9 @@ An issue is **resolved** only when all of these hold:
 5. **Diagnostics added** for the issue are removed, or promoted to documented debug keys.
 6. **Soak** for intermittent issues (crash, freeze, garble, anything seen less than every time): the issue's `soak:`
    threshold (e.g. `3 sessions`, `2 h`) passed without a recurrence. Until then it stays `verifying`.
-7. **Only the user resolves.** A recurrence with the same signature reopens it, with the new evidence.
+7. **Only the user resolves what can be seen, heard or felt in the game.** An issue without such an effect (tooling, tests, logs, docs, plans,
+   surveys, merges) may be resolved by the main session once its check has passed on dev; History names the check and its run. Rule 4 does not
+   apply to those. In doubt, or while a question to the user is open, it stays `verifying`. (The user, 2026-12-23.) A recurrence with the same signature reopens it, with the new evidence.
 8. **What was reverse engineered is recorded** (issue 0069): a confirmed address, struct layout or behaviour goes into the matching
    [docs/re](re/README.md) page (fact, confidence, issue number) and, for a function or global worth seeing in dumps, a line in
    `xc1de/re/symbols.tsv`, in the same branch. Issues keep the long evidence; the page keeps the result. Conflicts with an existing fact

@@ -2,7 +2,7 @@
 id: 0099
 title: Merge upstream main into dev: pipeline seed (d566fdf) and the two merged upstream PRs
 type: chore
-status: verifying
+status: resolved
 severity: S4
 area: setup
 found_in: dev@76f238b
@@ -110,3 +110,5 @@ golden compare), with both run results; or why it cannot be automated + its entr
 - 2026-12-18 (main session): round 2 reviewed and merged into dev (8beae6a). Review nits, not fixed (the fallback never triggered in the user's last 25 play logs: no out-of-range DLSS input): on the return to DLSS after fallback frames the history is not reset (a possible one-frame ghost), and a live `[dlss] preset` change made during fallback frames is consumed without set_options. Verify: the language check (`[system] language` = a non-English name in nxrt.ini, xc1de_boot.exe started without the launcher: the log names that language); DLSS play as usual.
 - 2026-12-18 15:24: status in-progress -> fix-ready
 - 2026-12-23 10:43: status fix-ready -> verifying
+- 2026-12-23: resolved by the main session (rule 7): merge without an effect of its own; dev passed unit tests and smoke runs since, last with upstream 0.0.4 on top (0114).
+- 2026-12-23 12:25: status verifying -> resolved

@@ -2,7 +2,7 @@
 id: 0106
 title: Frame savings round 2: fresh profile of dev and a ranked list of hot game functions for host replacement
 type: chore
-status: verifying
+status: resolved
 severity: S3
 area: fps
 found_in: dev@eb9897d
@@ -181,3 +181,5 @@ frame zones from the frame trace, frame-csv cadence; the cutscene script without
   (grass rebuild at camera cuts); docs/re/grass.md + symbols.tsv. Not measured: battle, Tephra Cave (no fixtures). Status left for the lead.
 - 2026-12-18 16:15: status in-progress -> fix-ready
 - 2026-12-23 10:43: status fix-ready -> verifying
+- 2026-12-23: resolved by the main session (rule 7): the survey is delivered; its findings are issues of their own (0107 to 0111).
+- 2026-12-23 12:25: status verifying -> resolved

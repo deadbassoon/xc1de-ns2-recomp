@@ -2,7 +2,7 @@
 id: 0112
 title: install.ps1 throws when a re-lift is needed (manifest ok false) before its RE-LIFT NEEDED branch
 type: bug
-status: verifying
+status: resolved
 severity: S3
 area: tooling
 found_in: dev@eb9897d
@@ -63,3 +63,5 @@ golden compare), with both run results; or why it cannot be automated + its entr
   step is stale). Verified: install of dev 3a56b98 completed, printed RE-LIFT NEEDED, INSTALLED.txt `relift_needed=True`.
 - 2026-12-18 22:02: status new -> fix-ready; branch  -> feature/install-relift
 - 2026-12-23 10:43: status fix-ready -> verifying
+- 2026-12-23: resolved by the main session (rule 7): the install of 3a56b98 completed with a re-lift pending (`relift_needed=True` in INSTALLED.txt).
+- 2026-12-23 12:25: status verifying -> resolved

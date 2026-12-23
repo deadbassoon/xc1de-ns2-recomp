@@ -2,7 +2,7 @@
 id: 0114
 title: Merge upstream 0.0.4 into dev
 type: chore
-status: in-progress
+status: fix-ready
 severity: S3
 area: runtime
 found_in: dev@3a56b98
@@ -27,30 +27,35 @@ The lifecycle and the definition of done: docs/ISSUES.md.
 Upstream released 0.0.4 (2de47f0): dev is 8 commits behind. Merge it into dev.
 
 ## Repro
-1.
+1. `git log dev..origin/main` listed 8 commits.
 
 ## Expected / Actual
-- Expected:
-- Actual:
+- Expected: dev contains upstream 0.0.4 and keeps our changes.
+- Actual (before): 8 commits behind.
 
 ## Evidence
 - `git merge-tree`: two conflicts, `temporal_dlss.cpp` (member list) and `xc1de/src/xc1de_boot.cpp` (deleted on dev, changed by our own #18).
 
 ## Root cause
-<!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+Not a defect: a routine merge.
 
 ## Fix
+Merge of origin/main 2de47f0 (e26ecd5), two conflicts resolved: the member list in `temporal_dlss.cpp` keeps both sides; `xc1de_boot.cpp` stays deleted, its change was our own #18.
+Review (2026-12-23): no change of ours lost or doubled. Its four findings are upstream behaviour, not merge mistakes: films that change from the
+hardware to the CPU decoder (issue 0120), the preload pack after a hand-run cache tool (issue 0121), and DLSS that now keeps running when the card is
+out of video memory (4dc20f6: upstream revised its own earlier note, `MODIFICATIONS.md` "NOT changed", so we follow it).
 
 ## Regression check
-<!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
-golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+- Unit tests 171 of 171 on the branch. `perf_rotate` on film-0027, headless: PASS, 60.0 fps, no hitch over twice the median (run upstream-004 20261223-121134).
 
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+None.
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
 1. Films, DLSS and the launcher's Play button behave as before; the button prompts show Y / plus on the Xbox and PlayStation tabs (#26).
+
 ## History
 - 2026-12-23 10:40: new
 - 2026-12-23 10:43: status new -> in-progress; type bug -> chore; area  -> runtime; branch  -> feature/upstream-004
+- 2026-12-23 12:25: status in-progress -> fix-ready

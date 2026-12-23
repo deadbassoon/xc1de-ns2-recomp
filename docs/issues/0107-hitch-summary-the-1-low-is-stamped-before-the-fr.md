@@ -2,7 +2,7 @@
 id: 0107
 title: hitch summary: the 1% low is stamped before the frame limiter; add the presented cadence and the chains' headroom
 type: bug
-status: verifying
+status: resolved
 severity: S3
 area: tooling
 found_in: dev@eb9897d
@@ -90,3 +90,5 @@ None left: the `presented:` hitch line is a promoted always-on log line (documen
 - 2026-12-18 17:48: status triaged -> in-progress; branch  -> feature/hitch-cadence
 - 2026-12-18 18:09: status in-progress -> fix-ready
 - 2026-12-23 10:43: status fix-ready -> verifying
+- 2026-12-23: resolved by the main session (rule 7): a log line. The user's play log play-1797976225.log has it 3246 times; unit test `soak.presented_cadence_ignores_arrival_jitter` passes.
+- 2026-12-23 12:25: status verifying -> resolved
