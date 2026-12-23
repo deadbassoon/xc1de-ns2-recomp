@@ -1,3 +1,4 @@
+# needs: window (frame rates are measured with a swapchain)
 # Issue 0037: walking performance in grass (where the grass grid's cell walks run). Loads save slot 2 of fixture film-0027 (Colony 9
 # outskirts by day, a grass field towards the shore, as field_0032.tt / perf_rotate_grass.tt), then walks forward and back: one
 # pair warm-up, two pairs measured.
