@@ -30,7 +30,7 @@
   Verdict: FAIL on a crash, freeze, fatal or device-lost report, or no presented frames; otherwise PASS (errors in
   the log are counted and listed, not judged: compare with a baseline run). With -Script the testtools verdict
   (result.json) decides.
-  Window: a run has none unless it needs one (-Window, -Windowed, -Hdr, a perf_* script): nothing appears on the desktop and no monitor
+  Window: a run has none unless it needs one (-Window, -Windowed, -Hdr, a script with a '# needs: window' line): nothing appears on the desktop and no monitor
   is needed. Not covered without a window: swapchain, vsync, automatic HDR, frame generation, capture by OBS, frame rates to quote.
   HDR: the sandbox gets the same [hdr] settings as play (controls.ini is copied, reference.ini has mode = auto), but the output is
   decided by the display the borderless window opens on (the primary one): summary.json "output" quotes the runtime's HDR and swapchain
@@ -55,7 +55,7 @@ param(
     [string]$Script = '',
     [string]$Save = '',
     [switch]$Headless,   # the default since issue 0116: no window, needs no monitor
-    [switch]$Window,     # a real window on the desktop: frame rates, vsync, HDR, frame generation, OBS (perf_* scripts, -Windowed and -Hdr take one by themselves)
+    [switch]$Window,     # a real window on the desktop: frame rates, vsync, HDR, frame generation, OBS (-Windowed, -Hdr and a script with a '# needs: window' line take one by themselves)
     [switch]$DebugMode,
     [string]$Install = '',
     [string]$Exe = '',
@@ -68,9 +68,12 @@ param(
 )
 . "$PSScriptRoot\common.ps1"
 
-$needsWindow = $Window -or $Windowed -or $Hdr -or ($Script -and [System.IO.Path]::GetFileName($Script) -like 'perf_*')
+$scriptWindow = $Script -and (Test-Path -LiteralPath $Script) -and [bool](Select-String -LiteralPath $Script -Pattern '^#\s*needs:\s*window' -Quiet)
+$needsWindow = $Window -or $Windowed -or $Hdr -or $scriptWindow
 if ($Headless -and ($Window -or $Windowed -or $Hdr)) { throw '-Headless does not go with -Window, -Windowed or -Hdr' }
 if (-not $needsWindow) { $Headless = $true }
+$display = if ($Headless) { 'none (headless)' } elseif ($scriptWindow -and -not ($Window -or $Windowed -or $Hdr)) { 'window (the script asks for it)' } else { 'window' }
+Write-Host "agent-run: display: $display"
 
 if (-not $Build) { $Build = Join-Path $script:RepoRoot 'build\rt' }
 if (-not $Install) { $Install = $script:DefaultInstall }
@@ -460,7 +463,7 @@ $summary = [ordered]@{
     external_capture = @($extCap)
     last_hitch = @($hitch | Select-Object -Last 2); last_presented = @($presented | Select-Object -Last 2); errors = $errors.Count; warnings = $warnCount
     top_errors = @($distinctErr | ForEach-Object { "$($_.Count)x $($_.Name)" }); missing_shader_files = $missing
-    ini = $iniMode; output = $output; strip = $stripScan; strip_singles = $stripSingles; strip_peaks = $stripPeaks; strip_scan_exit = $stripExit; settings = $settings; ini_keys = $iniKeys; reports = $reports; run_dir = $run; log = $log; sets = $sets
+    ini = $iniMode; display = $display; output = $output; strip = $stripScan; strip_singles = $stripSingles; strip_peaks = $stripPeaks; strip_scan_exit = $stripExit; settings = $settings; ini_keys = $iniKeys; reports = $reports; run_dir = $run; log = $log; sets = $sets
 }
 # UTF-8 without a BOM: PowerShell 5.1's -Encoding utf8 writes one, and Python's json.load(open(p)) then fails (issue 0062)
 [System.IO.File]::WriteAllText((Join-Path $run 'summary.json'), ($summary | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding $false))

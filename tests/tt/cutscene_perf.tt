@@ -1,3 +1,4 @@
+# needs: window (frame rates are measured with a swapchain)
 # 0106: Gaur Plain real-time cutscene for the profile (from tests/tt/cutscene_glitch_0073.tt without the shot burst).
 @timeout 0
 @sleep 75000

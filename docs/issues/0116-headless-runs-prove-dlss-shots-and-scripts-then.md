@@ -50,7 +50,8 @@ The lifecycle and the definition of done: docs/ISSUES.md.
 
 ## Fix
 - The strip records in both modes; only the steps that hand the image to the screen stay windowed.
-- `agent-run.ps1`: no window unless `-Window`, `-Windowed`, `-Hdr` or a `perf_*` script. `-Headless` still works and refuses the first three.
+- `agent-run.ps1`: no window unless `-Window`, `-Windowed`, `-Hdr` or a script with a `# needs: window` line (the perf and overlay scripts); printed, and `display` in
+  summary.json. `-Headless` still works and refuses the first three.
 
 ## Regression check
 Same build, `-Strip 4`, 75 s: without a window PASS, 1036 strip frames (20261223-125214; before the fix none, 20261223-124800); with `-Window` PASS, 1049 strip frames (20261223-125340). Both flag

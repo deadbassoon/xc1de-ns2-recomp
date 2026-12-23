@@ -1,3 +1,4 @@
+# needs: window (the overlay (F1, F3) is drawn in a window only)
 # Issue 0005: the dev panel strip. Run in debug mode (2560x1440 window: the click positions assume it):
 #   powershell -File tools\dev\agent-run.ps1 -DebugMode -Script tests\tt\dev_panel_strip.tt -Seconds 120
 # Checks (by hand, on the run folder): strip_on.png shows the translucent strip at the right edge and the picture beside it is

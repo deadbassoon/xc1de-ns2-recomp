@@ -1,3 +1,4 @@
+# needs: window (frame rates are measured with a swapchain)
 # Standard performance script (docs/TESTING.md, "Performance runs"): load the newest save of a fixture, then turn the camera
 # in place with the right stick. Turning brings new geometry into view every frame (culling, LOD, uploads, dynamic resolution),
 # so it shows the lows that standing or walking hides, and it repeats from run to run where walking drifts.

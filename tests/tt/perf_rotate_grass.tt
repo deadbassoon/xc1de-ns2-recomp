@@ -1,3 +1,4 @@
+# needs: window (frame rates are measured with a swapchain)
 # perf_rotate.tt with save slot 2 of film-0027 (Colony 9 outskirts by day: a grass field towards the shore, as field_0032.tt) instead of the
 # newest save, so the turn has grass in view (issue 0037, GPU cost of grass_distance). Everything else as perf_rotate.tt.
 # Standard performance script (docs/TESTING.md, "Performance runs"): load the newest save of a fixture, then turn the camera
