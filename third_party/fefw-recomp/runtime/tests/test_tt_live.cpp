@@ -119,3 +119,19 @@ NXTEST(a_line_that_does_not_parse_is_skipped_and_the_run_goes_on) {
     r.join();
     CHECK_EQ(g_exit_seen, 0);
 }
+
+// Issue 0115: @config also reaches the play layer, which applies the game's own options (GamePlay::option_saved). Before, a scripted
+// change of an option that only that call applies (reflections, bloom ...) was logged and did nothing.
+NXTEST(a_scripted_config_reaches_the_config_sink) {
+    static std::string seen;
+    seen.clear();
+    set_config_sink([](const char* section, const char* key, const char* value) {
+        seen += std::string(section) + "." + key + "=" + value + " (set: " + nxrt::config_get_str(section, key, "?") + ");";
+    });
+    {
+        LiveRun r("tt_live_config", "@timeout 0\n@config xc1de ssr off\n");
+        CHECK(!wait_status(r.status, "\"lines\":0,").empty());
+    }
+    set_config_sink(nullptr);
+    CHECK_EQ(seen, std::string("xc1de.ssr=off (set: off);"));
+}

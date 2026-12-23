@@ -142,6 +142,10 @@ void set_mouse_sink(MouseSinkFn fn);
 // Keys still down when the run ends (pass, fail or shutdown) are released with down=false.
 using KeySinkFn = bool (*)(const char* input_name, bool down);
 void set_key_sink(KeySinkFn fn);
+// Called after a script's @config set a key (the play layer applies the game's own options here, as the F1 page and the dev panel do:
+// GamePlay::option_saved). Without it a scripted change of an option that is applied by that call did nothing (issue 0115).
+using ConfigSinkFn = void (*)(const char* section, const char* key, const char* value);
+void set_config_sink(ConfigSinkFn fn);
 // What happens when the run is over (default: flush files, TerminateProcess(code)). Tests install their own.
 using ExitFn = void (*)(int code);
 void set_exit_handler(ExitFn fn);

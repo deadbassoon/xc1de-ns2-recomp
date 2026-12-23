@@ -617,6 +617,19 @@ bool screenshot_provider(const char* path, void*) {
     return true;
 }
 
+// @config in a script: a game option is applied as the F1 page and the dev panel apply it (option_saved), not only set in the config.
+void config_sink(const char* section, const char* key, const char* value) {
+    const GamePlay* gp = game_play();
+    if (!gp || !gp->option_saved) return;
+    const std::pair<const GameOption*, int> lists[] = {{gp->graphics_options, gp->graphics_option_count}, {gp->dev_options, gp->dev_option_count}};
+    for (const auto& [list, n] : lists)
+        for (int i = 0; list && i < n; ++i)
+            if (!std::strcmp(list[i].section, section) && !std::strcmp(list[i].key, key)) {
+                gp->option_saved(list[i], value);
+                return;
+            }
+}
+
 void vib_sink(uint32_t slot, int hand, const hid::VibrationValue& v, void*) {
     if (slot != 0 || hand < 0 || hand > 1) return;
     G& st = g();
@@ -1628,6 +1641,7 @@ bool start(const StartOptions& opt) {
     hid::set_vibration_sink(&vib_sink, nullptr);
     tt::set_mouse_sink(&input::mouse_delta_add);
     tt::set_key_sink(&key_sink);
+    tt::set_config_sink(&config_sink);
     if (st.renderer) tt::set_screenshot_provider(&screenshot_provider, nullptr);
     if (const std::string script = config_get_str("play", "selftest", ""); !script.empty()) {
         std::string err;

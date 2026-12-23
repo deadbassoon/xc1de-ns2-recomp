@@ -496,6 +496,7 @@ void Runner::frame(uint64_t k, const GameState& s, bool valid, ::Ctx* c) {
                 const std::string val = b == std::string::npos ? std::string() : st.text.substr(b + 1);
                 config_set(sec.c_str(), key.c_str(), val.c_str());
                 NXLOG_I("script", "config [%s] %s = %s", sec.c_str(), key.c_str(), val.c_str());
+                config_changed(sec.c_str(), key.c_str(), val.c_str());
                 advance();
                 continue;
             }

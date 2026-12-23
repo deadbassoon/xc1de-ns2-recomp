@@ -23,7 +23,9 @@
 
 .NOTES
   The sandbox nxrt.ini is tests\ini\reference.ini (the test machine's setup) unless -UserIni (the install's). Keys of the
-  ini, -Set and -Unset must be in config/keys.tsv: unknown ones refuse the run (with -UserIni: a warning). summary.json
+  ini, -Set, -SetIni and -Unset must be in config/keys.tsv: unknown ones refuse the run (with -UserIni: a warning).
+  -Set goes through the environment, which wins over the ini and over a change made during the run (a script's @config, the F1 page):
+  to test "saved, then changed in game" use -SetIni. summary.json
   "settings" lists every key that differs from its default with its source. Sound is muted ([audio] volume = 0) unless -Sound is given.
   Verdict: FAIL on a crash, freeze, fatal or device-lost report, or no presented frames; otherwise PASS (errors in
   the log are counted and listed, not judged: compare with a baseline run). With -Script the testtools verdict
@@ -46,6 +48,7 @@ param(
     [int]$Seconds = 60,
     [string[]]$Set = @(),
     [string[]]$Unset = @(),
+    [string[]]$SetIni = @(),   # sec.key=value,...: saved settings in the sandbox's nxrt.ini, as the launcher and the F1 page write them
     [string]$Shots = '',
     [string]$Script = '',
     [string]$Save = '',
@@ -87,6 +90,12 @@ if ($unknown.Count) {
     else { throw ("tests\ini\reference.ini has unknown keys: " + ($unknown -join ', ')) }
 }
 $badArgs = @()
+$iniSet = @()
+foreach ($s0 in $SetIni) { foreach ($e in ($s0 -split ',')) {
+    if ($e -notmatch '^\s*([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\s*=(.*)$') { throw "bad -SetIni entry (want section.key=value): $e" }
+    $iniSet += [pscustomobject]@{ Section = $Matches[1]; Key = $Matches[2]; Value = $Matches[3].Trim() }
+    if (-not $known.Contains("$($Matches[1]).$($Matches[2])".ToLower())) { $badArgs += "-SetIni $($Matches[1]).$($Matches[2])" }
+} }
 foreach ($s0 in $Set) { foreach ($e in ($s0 -split ',')) { if ($e -match '^\s*([A-Za-z0-9_]+\.[A-Za-z0-9_]+)\s*=' -and -not $known.Contains($Matches[1].ToLower())) { $badArgs += "-Set $($Matches[1])" } } }
 foreach ($u0 in $Unset) { foreach ($e in ($u0 -split ',')) { $e = $e.Trim(); if ($e -and -not $known.Contains($e.ToLower())) { $badArgs += "-Unset $e" } } }
 if ($badArgs.Count) { throw ("unknown keys (not in config/keys.tsv): " + ($badArgs -join ', ')) }
@@ -218,8 +227,8 @@ try {
     if (Test-Path -LiteralPath $map) { Copy-Item -LiteralPath $map -Destination (Join-Path $box 'xc1de_rt.map') -Force }
     Copy-Item -LiteralPath $srcIni -Destination (Join-Path $box 'nxrt.ini') -Force
     # -Unset sec.key,...: drop those keys from the sandbox copy of nxrt.ini (the install's is never written), to run with a key's built-in default
-    if ($Unset.Count) {
-        $drop = @(); foreach ($u in $Unset) { $drop += ($u -split ',') | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ } }
+    if ($Unset.Count -or $iniSet.Count) {
+        $drop = @($iniSet | ForEach-Object { "$($_.Section).$($_.Key)".ToLower() }); foreach ($u in $Unset) { $drop += ($u -split ',') | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ } }
         $sec = ''; $keep = @()
         foreach ($l in (Get-Content -LiteralPath (Join-Path $box 'nxrt.ini'))) {
             $t = $l.Trim()
@@ -227,8 +236,10 @@ try {
             elseif ($t -match '^([^=;#]+?)\s*=' -and ($drop -contains ("$sec.$($Matches[1])").ToLower())) { continue }
             $keep += $l
         }
+        foreach ($e in $iniSet) { $keep += "[$($e.Section)]"; $keep += "$($e.Key) = $($e.Value)" }
         Set-Content -LiteralPath (Join-Path $box 'nxrt.ini') -Value $keep
-        Write-Host "agent-run: dropped from the sandbox nxrt.ini: $($drop -join ', ')"
+        if ($Unset.Count) { Write-Host "agent-run: dropped from the sandbox nxrt.ini: $($Unset -join ', ')" }
+        if ($iniSet.Count) { Write-Host "agent-run: set in the sandbox nxrt.ini: $($SetIni -join ', ')" }
     }
     foreach ($n in @('controls.ini')) { Copy-Item -LiteralPath (Join-Path $Install $n) -Destination (Join-Path $box $n) -Force -ErrorAction SilentlyContinue }
     if ($Windowed) {

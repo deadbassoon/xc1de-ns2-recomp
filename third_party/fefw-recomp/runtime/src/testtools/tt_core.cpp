@@ -93,6 +93,7 @@ struct State {
     ExitFn exit_fn = nullptr;
     MouseSinkFn mouse_sink = nullptr;
     KeySinkFn key_sink = nullptr;
+    ConfigSinkFn config_sink = nullptr;
     std::vector<std::string> keys_down;      // names the key steps pressed and not yet released (released when the run ends)
     LARGE_INTEGER qpf{}, t_last{}, t_start{};
     double last_ms = 0;
@@ -504,6 +505,7 @@ void set_screenshot_provider(ScreenshotFn fn, void* user) { S().shot_fn = fn; S(
 void set_exit_handler(ExitFn fn) { S().exit_fn = fn; }
 void set_mouse_sink(MouseSinkFn fn) { S().mouse_sink = fn; }
 void set_key_sink(KeySinkFn fn) { S().key_sink = fn; }
+void set_config_sink(ConfigSinkFn fn) { S().config_sink = fn; }
 
 void reset_for_tests() {
     State& s = S();
@@ -516,6 +518,7 @@ void reset_for_tests() {
     ExitFn keep = s.exit_fn;
     MouseSinkFn keep_m = s.mouse_sink;
     KeySinkFn keep_k = s.key_sink;
+    ConfigSinkFn keep_c = s.config_sink;
     ScreenshotFn sf = s.shot_fn;
     void* su = s.shot_user;
     s.~State();
@@ -523,6 +526,7 @@ void reset_for_tests() {
     s.exit_fn = keep;
     s.mouse_sink = keep_m;
     s.key_sink = keep_k;
+    s.config_sink = keep_c;
     s.shot_fn = sf;
     s.shot_user = su;
     detail::set_game_base(game::info().main_base);
@@ -641,6 +645,10 @@ bool key_event(const std::string& name, bool down) {
         s.keys_down.erase(it);
     }
     return true;
+}
+
+void config_changed(const char* section, const char* key, const char* value) {
+    if (ConfigSinkFn fn = S().config_sink) fn(section, key, value);
 }
 
 bool take_shot(const std::string& name, std::string* why_not) {

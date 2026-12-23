@@ -22,9 +22,9 @@ data, stops it after `-Seconds`, and prints a verdict:
 - **PASS** otherwise, with frames, the last hitch summary (mean fps, arrival 1% low) and the `presented:` line (1% low after the limiter, limiter headroom; `last_presented`), error and warning counts, the most
   frequent error lines and the number of missing-shader dumps. Errors are reported, not judged: compare with a run of
   dev (`summary.json` in each run folder).
-- **Settings**: the sandbox's ini is `tests/ini/reference.ini` (the test machine's setup: 4K, DLSS, 120 fps, Japanese), not the user's, so runs and perf baselines stay comparable; `-UserIni` runs on the install's ini. Keys of the ini, `-Set` and `-Unset` must exist in `config/keys.tsv` (unknown: the run is refused; with `-UserIni` a warning). `summary.json` has `settings`: every key that differs from its built-in default with its source (ini / -Set / launch.env / agent-run) and `ini` (reference / user). A report quotes `settings`.
+- **Settings**: the sandbox's ini is `tests/ini/reference.ini` (the test machine's setup: 4K, DLSS, 120 fps, Japanese), not the user's, so runs and perf baselines stay comparable; `-UserIni` runs on the install's ini. Keys of the ini, `-Set`, `-SetIni` and `-Unset` must exist in `config/keys.tsv` (unknown: the run is refused; with `-UserIni` a warning). `summary.json` has `settings`: every key that differs from its built-in default with its source (ini / -Set / launch.env / agent-run) and `ini` (reference / user). A report quotes `settings`.
 
-`-Set sec.key=v` (environment overrides), `-Shots 600,1200` (frames to save), `-DebugMode`, `-Save <fixture>`
+`-Set sec.key=v` (environment: wins over the ini and over a change made during the run), `-SetIni sec.key=v` (a saved setting: a change during the run replaces it), `-Shots 600,1200` (frames to save), `-DebugMode`, `-Save <fixture>`
 (a copy of `F:\Games\XB\work\fixtures\<fixture>\save`), `-Script x.tt` (testtools; `frame_source=tick`).
 
 ## Tier 3: scenario regression (issue 0007)
