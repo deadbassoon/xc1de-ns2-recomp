@@ -22,7 +22,7 @@ Source of every number: `docs/plans/upstream-realign.md` Status (legs 1-5, leg M
 
 ## Order
 
-1. A1, A2, A3 (A3 needs A1 in the tree for its two test groups to run), A4, A5, A7, B2, C1, D2, D3, E1 (`pr/film-slot-mono`).
+1. A1, A2, A3 (A3 needs A1 in the tree for its two test groups to run), A4, A5, A7, B2, C1, D2, D3, E1 (`pr/film-slot-r2`).
    All are on origin/main and independent of each other (D2 and D3 meet only in `nvn_replay.cpp` and `MODIFICATIONS.md`, which
    merge); MODIFICATIONS.md rows conflict textually between any two (top of the table): rebase each after the previous merge.
 2. The issue "Removing the XC2-era code and splitting xc1de_boot.cpp" (below), then, only after upstream answers:
@@ -152,20 +152,36 @@ runtime readers that cached in function statics use it.
 - Tests: new `test_config_live` (no game). Smoke at 60 fps PASS.
 
 ## E1 - XC1 DE NS2: the film draws the newest completed slot of its picture ring
-Branch `pr/film-slot-mono` 6320546 (base C1 1054cb4; the same change on our split layout is `pr/film-slot-fix` 1421a6a).
+**Next to post** (2026-12-23). Branch `pr/film-slot-r2` b479c0d, one commit on origin/main 2de47f0 (0.0.4). Replaces `pr/film-slot-mono`; that one's old
+base went upstream as #18. Not pushed. Title: the commit's line. Body:
 
-Pre-rendered films flicker (the picture jumps back and forth) at any rate above 30 fps, including upstream's 60: the film's layout
-node binds the picture slot of the UI write index, which the game copies the next picture into near the end of its 30 Hz tick, so
-at 60 fps every other frame shows a picture several ticks old. The fix wraps the node's draw and the copy, and binds the newest
-completed slot of this film (a pure function `pick_slot`, `film_slot_pick.h`) through a new per-thread storage-bind remap
-(`nvn::set_storage_bind_remap`). `[xc1de] film_slot_fix` (default on) turns it off.
+> Should fix #27: pre-rendered films jitter (the picture jumps back and forth).
+>
+> **Cause.** The game keeps the film's pictures in a ring of buffers and draws the buffer it will copy the next picture into. That copy comes late in its
+> 30 Hz tick. At 30 fps there is one frame per tick and it shows the picture just copied. At 60 fps one frame of two is drawn before the copy and shows
+> what the buffer held three ticks earlier, so the pictures come out as 7, 10, 8, 11, 9, 12, 10, 13 ...
+>
+> **Change.** The film's draw and the game's copy are wrapped, and the draw uses the newest buffer the game has finished filling. The buffer is swapped
+> through a small per-thread remap of storage-buffer binds in the runtime (`nvn::set_storage_bind_remap`). `[xc1de] film_slot_fix` (default on) turns it
+> off. Nothing changes at 30 fps. No new hook sites, so players do not have to run Set up again.
+>
+> **Measured** on 0.0.4 at 60 fps, reading back the picture the GPU used in every frame (the probe is not in this PR), chapter 1 film, 3840x2160, DLSS:
+>
+> | | frames | jumps back |
+> |---|---|---|
+> | `film_slot_fix = 0` | 1766 | 810 |
+> | `film_slot_fix = 1` | 1766 | 0 |
+>
+> **Tests.** New `tools/tests/test_film_slot_pick.py` compiles the function that picks the buffer and fails with the game's own choice; the Python tests
+> and `check_no_game_data.py` pass.
+>
+> **Not tested:** the chapter 17 scene from the report (I have no save there), AMD and Intel GPUs, any hardware other than Ryzen 9 7900X3D / RTX 4090 /
+> driver 610.88 / Windows 11.
+>
+> This change was written with an AI coding assistant (Claude) and reviewed and tested by me on the hardware above.
 
-- Measured with a read-back of the bound picture at every present (our diagnostic, not in the PR): at 60 fps without the fix 811 steps
-  back in 1768 presents; with it 0 (and the film's last picture stays on screen). Verified by the user in 3 sessions.
-- Tests: `tools/tests/test_film_slot_pick.py` (compiles `pick_slot` with a C++ compiler; fails with the old choice). Runtime ctest
-  as origin/main.
-- MODIFICATIONS.md row included.
-- Not tested: films other than the opening and Colony 9 ones; 30 fps (nothing to fix there).
+- Runs: fix off `pr-film\runs\20261223-123157` (FAIL as expected), fix on `pr-film\runs\20261223-123751` (PASS); headless, fixture film-0027,
+  `tests/tt/film_0027.tt`, DLL = the branch + the probe of 1381848 (throwaway worktree `pr-film-probe`), on our installed game exe.
 
 ---
 
