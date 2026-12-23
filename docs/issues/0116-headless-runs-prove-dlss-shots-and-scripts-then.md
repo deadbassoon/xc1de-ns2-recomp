@@ -35,7 +35,8 @@ The lifecycle and the definition of done: docs/ISSUES.md.
 
 ## Evidence
 - No headless run among the runs kept in work\sandbox before 2026-12-23.
-- 2026-12-23: 12 headless runs (issues 0114, 0115) passed: DLSS works (its passes are in the traces and the shots are DLSS output), `@shot` writes
+- 2026-12-23: 20 of 23 headless runs (issues 0114, 0115) passed; the 3 failures were the test's setup (a frame trace that wrote every target, an idle
+  live session under the watchdog, a time limit shorter than the script). DLSS works (its passes are in the traces and the shots are DLSS output), `@shot` writes
   3840x2160, scripts, live sessions and frame traces work, 60.0 fps with the limiter.
 - Found on the way: an idle live session needs `[diag] watchdog_seconds = 0`; a frame trace that also writes its targets takes over 10 s, so
   `[nvn] trace_targets = 1`. One Streamline error per run ("presentCommon() was not observed"): expected without a swapchain, memory over a long run not checked.

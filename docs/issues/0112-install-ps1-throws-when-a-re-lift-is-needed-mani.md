@@ -47,8 +47,7 @@ throw must exclude it.
 Compute `$relift` first; throw only when the check is not ok and no lift/link step is stale.
 
 ## Regression check
-<!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
-golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+No automated check: the script writes into the install, which only a real install may do. The install of 3a56b98 on 2026-12-18 22:02 is the proof: it finished, printed RE-LIFT NEEDED and wrote `relift_needed=True` to INSTALLED.txt, where the script used to throw.
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->

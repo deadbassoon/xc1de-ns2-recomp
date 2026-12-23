@@ -64,13 +64,12 @@ beyond what the five commits bring.
 ## Evidence
 
 ## Root cause
-<!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+Not a defect: a routine merge of upstream.
 
 ## Fix
 
 ## Regression check
-<!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
-golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+On dev with this merge and 0.0.4 on top (2026-12-23): unit tests 171 of 171, check.ps1 ok, smoke run dev 20261223-122622 PASS (60.0 fps, no hitch over twice the median).
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->

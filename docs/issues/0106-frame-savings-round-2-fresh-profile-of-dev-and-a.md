@@ -161,8 +161,7 @@ unchanged at 5 ms of main. **0014** item 3 (host_import fast path): dispatch + h
 battle or cave fixture; tests/fixtures.tsv lists the gaps). **0071**: not touched.
 
 ## Regression check
-<!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
-golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+None possible: a survey. Its result is the ranked list above; each finding is an issue with its own check (0107 to 0111).
 
 ## Diagnostics added
 None. Analysis scripts used (scratch, not committed): per-thread busy / top functions from the folded stacks, slow-vs-median
