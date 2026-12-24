@@ -3,6 +3,7 @@
 
   py -3 tools/test/virtual_display.py query          read only: driver version, watchdog, the displays there are
   py -3 tools/test/virtual_display.py hold [--size 3840x2160] [--hz 120] [--hdr]      (size and rate: by default those of the primary display)
+        [--while PID]: until that process ends instead of until stdin closes
         prints `ready <n> <device> <x> <y> <w> <h> <hz> <measured hz> <sdr|hdr>` (n = [display] monitor of controls.ini) and keeps the display until stdin closes.
         Fails when the display does not really run at its rate.
   py -3 tools/test/virtual_display.py stop           ends a batch: removes the display now
@@ -31,7 +32,6 @@ cfg = ctypes.WinDLL('cfgmgr32')
 INTERFACE = uuid.UUID('e5bcc234-1e0c-418a-a0d4-ef8b7501414d')
 MONITOR = uuid.UUID('7c1de127-5a0b-4d5e-9c1d-0e0f12720001')   # always the same one, so Windows remembers one display and not one per run
 ADD, REMOVE, WATCHDOG, PING, VERSION = (0x220000 | n << 2 for n in (0x800, 0x801, 0x803, 0x888, 0x8ff))
-ATTACHED, PRIMARY = 1, 4
 
 
 class DisplayDevice(ctypes.Structure):
@@ -44,18 +44,33 @@ class DevMode(ctypes.Structure):
                 ('form', w.WCHAR * 32), ('logpix', w.WORD), ('bpp', w.DWORD), ('w', w.DWORD), ('h', w.DWORD), ('dflags', w.DWORD), ('hz', w.DWORD), ('rest', w.DWORD * 8)]
 
 
+class MonitorInfo(ctypes.Structure):
+    _fields_ = [('cb', w.DWORD), ('rect', w.RECT), ('work', w.RECT), ('flags', w.DWORD), ('name', w.WCHAR * 32)]
+
+
+MONITORENUM = ctypes.WINFUNCTYPE(w.BOOL, w.HMONITOR, w.HDC, ctypes.POINTER(w.RECT), w.LPARAM)
+
+
 def displays():
-    """The active displays in SDL's order (the primary one first, then as Windows lists them): [display] monitor = index + 1."""
-    out, i = [], 0
+    """The active displays as SDL numbers them (EnumDisplayMonitors, the primary one first): [display] monitor = index + 1."""
+    text, i = {}, 0
     while True:
         d = DisplayDevice(cb=ctypes.sizeof(DisplayDevice))
         if not u32.EnumDisplayDevicesW(None, i, ctypes.byref(d), 0):
             break
         i += 1
-        if d.flags & ATTACHED:
+        text[d.name] = d.text
+    out = []
+
+    @MONITORENUM
+    def one(h, _dc, _rect, _param):
+        info = MonitorInfo(cb=ctypes.sizeof(MonitorInfo))
+        if u32.GetMonitorInfoW(w.HMONITOR(h), ctypes.byref(info)):
             m = DevMode(size=ctypes.sizeof(DevMode))
-            u32.EnumDisplaySettingsExW(d.name, 0xffffffff, ctypes.byref(m), 0)
-            out.append((d.name, d.text, bool(d.flags & PRIMARY), m.x, m.y, m.w, m.h, m.hz))
+            u32.EnumDisplaySettingsExW(info.name, 0xffffffff, ctypes.byref(m), 0)
+            out.append((info.name, text.get(info.name, ''), bool(info.flags & 1), m.x, m.y, m.w, m.h, m.hz))
+        return True
+    u32.EnumDisplayMonitors(None, None, one, 0)
     return [d for d in out if d[2]] + [d for d in out if not d[2]]
 
 
@@ -72,7 +87,7 @@ def layout():
         if u32.QueryDisplayConfig(2, ctypes.byref(np), p, ctypes.byref(nm), m, None) == 0:
             return [p.raw[i * 72:i * 72 + 72] for i in range(np.value)], [m.raw[i * 64:i * 64 + 64] for i in range(nm.value)]
         time.sleep(0.1)
-    return [], []
+    raise RuntimeError('Windows does not tell which displays are on')      # never taken for "none is on"
 
 
 def monitors(paths):
@@ -164,7 +179,7 @@ class Owner:
 
     def __init__(self, width, height, hz):
         self.want, self.lock, self.leases, self.idle_since = (width, height, hz), threading.Lock(), 0, time.monotonic()
-        self.drv, self.target, self.before, self.gone = Driver(), None, displays(), threading.Event()
+        self.drv, self.target, self.before, self.gone, self.finished = Driver(), None, displays(), threading.Event(), threading.Event()
 
     def add(self):
         if any(is_virtual(d) for d in self.before):
@@ -187,7 +202,7 @@ class Owner:
         this set of displays only. A slower monitor that is on would also cap the test window's rate."""
         mine = struct.pack('<8sI', *self.target)
         paths, modes = layout()
-        if monitors(paths) - {mine} == monitors(real[0]):
+        if not real[0] or monitors(paths) - {mine} == monitors(real[0]):      # none was on: nothing to keep, and never switch one off for that
             return
         keep = [p for p in paths if p[20:32] == mine or p[20:32] in monitors(real[0])]
         err = apply_layout(keep, modes, True)
@@ -204,7 +219,10 @@ class Owner:
         if not self.target:
             return 'nothing to remove'
         mine = struct.pack('<8sI', *self.target)
-        paths, modes = layout()
+        try:
+            paths, modes = layout()
+        except RuntimeError:
+            paths, modes = [], []
         real = [p for p in paths if p[20:32] != mine]         # as they are now: the user may have changed them during the batch
         self.drv.call(REMOVE, MONITOR.bytes_le)
         after = displays()
@@ -214,12 +232,15 @@ class Owner:
             time.sleep(0.2)
             after = displays()
         time.sleep(1)
-        if monitors(layout()[0]) != monitors(real):
-            err = apply_layout(real, modes, False)
-            time.sleep(1.5)
-            after = displays()
-            if err or monitors(layout()[0]) != monitors(real):
-                return 'removed; Windows changed which monitors are on, and that could not be undone (error %d): %s' % (err, after)
+        try:
+            if real and monitors(layout()[0]) != monitors(real):
+                err = apply_layout(real, modes, False)
+                time.sleep(1.5)
+                after = displays()
+                if err or monitors(layout()[0]) != monitors(real):
+                    return 'removed; Windows changed which monitors are on, and that could not be undone (error %d): %s' % (err, after)
+        except RuntimeError as e:
+            return 'removed; not checked whether the monitors are as before: %s' % e
         after = displays()
         return 'removed; the displays are as before' if after == self.before else 'removed; the displays differ from before: %s -> %s' % (self.before, after)
 
@@ -239,10 +260,12 @@ class Owner:
             ask = json.loads(f.readline() or '{}')
             if ask.get('stop'):
                 with self.lock:
-                    answer = 'error in use by a run' if self.leases else self.remove()
+                    answer = 'error in use by a run' if self.leases else 'it is already being removed' if self.gone.is_set() else self.remove()
             else:
                 with self.lock:
                     try:
+                        if self.gone.is_set():
+                            raise RuntimeError('the last one is just being removed: try again')
                         if tuple(ask['mode']) != self.want:
                             raise RuntimeError('it is up as %dx%d @ %d Hz: `stop` it first for another size' % self.want)
                         if self.leases and ask['hdr'] != color_info(self.target)[1]:
@@ -252,6 +275,8 @@ class Owner:
                     except (RuntimeError, StopIteration) as e:
                         answer = 'error %s' % (e or 'the display is gone')
             f.write(answer + '\n'); f.flush()
+            if ask.get('stop') and self.gone.is_set():
+                self.finished.set()
             if leased:
                 f.readline()      # until the client is done or gone
         except (OSError, ValueError, KeyError):
@@ -271,13 +296,14 @@ class Owner:
         except RuntimeError as e:
             self.failed(srv, e)
             return
-        while not self.gone.is_set():
+        while not self.finished.is_set():      # not `gone`: a client's thread may still be removing the display and putting the monitors back
             try:
                 threading.Thread(target=self.client, args=(srv.accept()[0],), daemon=True).start()
             except socket.timeout:
                 with self.lock:
-                    if not self.leases and time.monotonic() - self.idle_since > IDLE:
+                    if not self.leases and not self.gone.is_set() and time.monotonic() - self.idle_since > IDLE:
                         self.remove()
+                        self.finished.set()
         time.sleep(0.5)
 
     def failed(self, srv, why):
@@ -319,6 +345,7 @@ def hold(a):
     mode = [int(m[1]), int(m[2]), a.hz or primary[7]]
     c = connect()
     if not c:
+        Driver()      # says here why when there is none: the owner has no console
         subprocess.Popen([sys.executable, os.path.abspath(__file__), 'own'] + [str(v) for v in mode], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
         c = connect(50)
@@ -328,6 +355,13 @@ def hold(a):
     if not answer.startswith('ready '):
         sys.exit('virtual display: ' + answer.replace('error ', '', 1))
     print(answer, flush=True)
+    if a.pid:
+        k32.OpenProcess.restype = w.HANDLE
+        p = k32.OpenProcess(0x100000, False, a.pid)     # SYNCHRONIZE
+        if p:
+            k32.WaitForSingleObject(w.HANDLE(p), 0xffffffff)
+        c.close()
+        return
     sys.stdin.read()
     c.close()
     print('released: it stays up to %d s for the next run (`virtual_display.py stop` removes it now)' % IDLE, flush=True)
@@ -338,7 +372,7 @@ def main():
     s = a.add_subparsers(dest='cmd', required=True)
     s.add_parser('query')
     s.add_parser('stop')
-    h = s.add_parser('hold'); h.add_argument('--size'); h.add_argument('--hz', type=int); h.add_argument('--hdr', action='store_true')
+    h = s.add_parser('hold'); h.add_argument('--size'); h.add_argument('--hz', type=int); h.add_argument('--hdr', action='store_true'); h.add_argument('--while', dest='pid', type=int)
     o = s.add_parser('own'); o.add_argument('mode', type=int, nargs=3)      # internal
     a = a.parse_args()
     u32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))

@@ -12,7 +12,7 @@ pushed or installed without a separate yes.
 | 5 | Scripted scenes, approved pictures, `compare.py` | 0007 | tools exist; scenes and references open |
 | 6 | The same scenes on upstream main and a PR branch | 0067 | after 5 |
 | 7 | Films against an ffmpeg decode | 0008 | open |
-| 8 | Lichii as a second renderer | 0117 | runs the game from the user's package; pictures need a visible window (0127) |
+| 8 | Lichii as a second renderer | 0117 | runs the game from the user's package, muted, with pictures; same-scene comparisons are next |
 | 9 | Original ARM code in Unicorn against ours | 0122 | open |
 | 10 | Finished speed-ups on by default, one batch with OBS closed | 0113 | needs the user |
 | 11 | Grass range as one setting | 0056 | open |

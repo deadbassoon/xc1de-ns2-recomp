@@ -318,7 +318,7 @@ try {
     $envs['NXRT_NVN_PRESENT_INTERVAL_HZ'] = $hz
     if ($lang) { $envs['NXRT_SYSTEM_LANGUAGE'] = $lang }
     if ($DebugMode -or $Shots) { $envs['NXRT_DEBUG_ENABLED'] = '1' }
-    if ($Hdr) { $envs['NXRT_HDR_MODE'] = 'auto' }
+    if ($Hdr) { $envs['NXRT_HDR_MODE'] = 'auto'; if ($virtual) { $envs['NXRT_HDR_ASSUME_OFFERED'] = '1' } }
     if ($Strip -gt 0) { $envs['NXRT_SHOT_STRIP'] = [string]$Strip; $envs['NXRT_SHOT_STRIP_DIR'] = Join-Path $run 'strip'; $envs['NXRT_DEBUG_ENABLED'] = '1' }
     if ($Shots) { $envs['NXRT_NVN_SHOT_FRAMES'] = $Shots; $envs['NXRT_NVN_SHOT_DIR'] = Join-Path $run 'shots'; New-Item -ItemType Directory -Force -Path (Join-Path $run 'shots') | Out-Null }
     if ($Script) {
@@ -341,6 +341,7 @@ try {
                 $monitor = $Matches[1]; $display = "virtual $($Matches[5])x$($Matches[6]) @ $($Matches[7]) Hz (measured $($Matches[8])), $($Matches[9].ToUpper())"
                 $ci = Join-Path $box 'controls.ini'
                 # no vsync here: with a slower real monitor on, Windows paces the window to that one (seen: 60 fps on a 120 Hz virtual display); the game's own limiter sets the rate
+                if (-not (Test-Path -LiteralPath $ci)) { "[display]`nwindow_mode = borderless`nmonitor = auto`nvsync = 0" | Set-Content -LiteralPath $ci }
                 (Get-Content -LiteralPath $ci) -replace '^(\s*monitor\s*=).*$', "`$1 $monitor" -replace '^(\s*vsync\s*=).*$', '$1 0' | Set-Content -LiteralPath $ci
                 $envs['SDL_WINDOW_ACTIVATE_WHEN_SHOWN'] = '0'; $envs['NXRT_GFX_WINDOW_DISPLAY'] = $monitor
             } else {

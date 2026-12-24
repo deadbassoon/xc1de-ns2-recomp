@@ -554,3 +554,4 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
 | `runtime/include/nxrt/services_api.h`, `runtime/src/services/fs_romfs.cpp`, `runtime/tests/test_svc_fs_romfs.cpp` | 2026-12-23 | Issue 0115: `fsapi::add_aoc_overlay(host_dir, name)`: a generated layer over the add-on contents' RomFS that only replaces files the add-on has. XC1 DE reads its render settings from the Switch 2 add-on, where a base RomFS layer never applied. |
 | `runtime/src/gfx/vk_renderer.cpp` | 2026-12-23 | Issue 0116: the frame strip (`[shot] strip`) also records without a window (it sat in the branch for windowed runs only). |
 | `runtime/src/gfx/platform.cpp` | 2026-12-24 | Issue 0127: `[gfx] window_display` opens the window on that display at once instead of on the primary one. |
+| `runtime/src/gfx/vk_renderer.cpp` | 2026-12-24 | Issue 0127: `[hdr] assume_offered` asks for an HDR10 swapchain that the driver does not list (virtual displays), with a fall-back to SDR. |
