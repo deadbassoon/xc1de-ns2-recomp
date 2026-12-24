@@ -105,10 +105,23 @@ class VirtualDisplay(unittest.TestCase):
         o.remove = slow
         self.assertEqual(self.stop(), 'removed; the displays are as before')
 
+    def test_owner_ends_when_the_stop_client_does_not_wait(self):
+        _, t = self.owner()
+        self.hold()[0].close()
+        time.sleep(0.5)
+        c = v.connect()
+        c.sendall(b'{"stop": true}\n')
+        time.sleep(0.5)         # the owner is busy removing it now, which takes over a second
+        c.setsockopt(v.socket.SOL_SOCKET, v.socket.SO_LINGER, struct.pack('hh', 1, 0))      # a reset, as from a killed client
+        c.close()
+        t.join(10)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(self.win.on, [DESK, SIDE])
+
     def test_a_failed_query_never_switches_a_monitor_off(self):
         self.win.fail = 1       # only the query before the display is added fails
         _, t = self.owner()
-        self.assertIn('error', self.hold()[1])
+        self.assertEqual(self.hold()[1], 'error query failed')      # and the reason arrives
         t.join(20)
         self.assertEqual(self.win.on, [DESK, SIDE])
         self.assertEqual(self.win.applied, [])

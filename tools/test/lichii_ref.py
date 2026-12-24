@@ -71,6 +71,7 @@ def mute(user, on):
             out += [l for k, v in want.items() for l in (k + '\\default=false', k + '=' + v)]
     if '[Audio]' not in out:
         sys.exit('no [Audio] in %s: cannot mute it' % ini)
+    os.makedirs(os.path.dirname(ini), exist_ok=True)
     open(ini, 'w', encoding='utf-8').write('\n'.join(out) + '\n')
 
 

@@ -341,7 +341,7 @@ try {
                 $monitor = $Matches[1]; $display = "virtual $($Matches[5])x$($Matches[6]) @ $($Matches[7]) Hz (measured $($Matches[8])), $($Matches[9].ToUpper())"
                 $ci = Join-Path $box 'controls.ini'
                 # no vsync here: with a slower real monitor on, Windows paces the window to that one (seen: 60 fps on a 120 Hz virtual display); the game's own limiter sets the rate
-                if (-not (Test-Path -LiteralPath $ci)) { "[display]`nwindow_mode = borderless`nmonitor = auto`nvsync = 0" | Set-Content -LiteralPath $ci }
+                if (-not (Test-Path -LiteralPath $ci)) { "[display]`nwindow_mode = $(if ($Windowed) { 'windowed' } else { 'borderless' })`nmonitor = auto`nvsync = 0" | Set-Content -LiteralPath $ci }
                 (Get-Content -LiteralPath $ci) -replace '^(\s*monitor\s*=).*$', "`$1 $monitor" -replace '^(\s*vsync\s*=).*$', '$1 0' | Set-Content -LiteralPath $ci
                 $envs['SDL_WINDOW_ACTIVATE_WHEN_SHOWN'] = '0'; $envs['NXRT_GFX_WINDOW_DISPLAY'] = $monitor
             } else {
@@ -458,7 +458,7 @@ if (Test-Path -LiteralPath $log) {
         elseif ($l -match 'gfx: swapchain ' -and -not $output.Contains('swapchain')) { $output['swapchain'] = ($l -replace '^\[[^\]]*\]\s*', '') }
     }
 }
-if ($Hdr -and -not ($output['hdr'] -match 'scene HDR')) { $why += "-Hdr asked, but the run was SDR: $($output['display'])" }
+if ($Hdr -and -not (($output['hdr'] -match 'scene HDR') -and ($output['swapchain'] -match '\((hdr10|scrgb)\)'))) { $why += "-Hdr asked, but the run was SDR: $($output['display'])" }
 $stripScan = $null; $stripExit = $null; $stripSingles = $null; $stripPeaks = $null
 $stripRaw = Join-Path $run 'strip\strip.raw'
 if ($Strip -gt 0 -and (Test-Path -LiteralPath $stripRaw)) {

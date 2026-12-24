@@ -254,7 +254,7 @@ class Owner:
         return 'ready %d %s %d %d %d %d %d %.1f %s' % ((n, d[0]) + d[3:8] + (hz, 'hdr' if hdr else 'sdr'))
 
     def client(self, c):
-        leased = False
+        leased, ask = False, {}
         try:
             f = c.makefile('rw', encoding='utf-8', newline='\n')
             ask = json.loads(f.readline() or '{}')
@@ -275,14 +275,14 @@ class Owner:
                     except (RuntimeError, StopIteration) as e:
                         answer = 'error %s' % (e or 'the display is gone')
             f.write(answer + '\n'); f.flush()
-            if ask.get('stop') and self.gone.is_set():
-                self.finished.set()
             if leased:
                 f.readline()      # until the client is done or gone
         except (OSError, ValueError, KeyError):
             pass
         finally:
             c.close()
+            if ask.get('stop') and self.gone.is_set():      # also when the client did not wait for the answer
+                self.finished.set()
             with self.lock:
                 if leased:
                     self.leases -= 1
@@ -312,9 +312,11 @@ class Owner:
         srv.settimeout(15)
         try:
             c = srv.accept()[0]
+            c.settimeout(5)
+            c.makefile('r', encoding='utf-8').readline()      # read the request first: closing with it unread resets the connection and loses the answer
             c.sendall(('error %s\n' % why).encode())
             c.close()
-        except socket.timeout:
+        except OSError:
             pass
 
 
@@ -331,8 +333,12 @@ def connect(tries=1):
 
 
 def ask(c, what):
-    c.sendall((json.dumps(what) + '\n').encode())
-    return c.makefile('r', encoding='utf-8').readline().strip() or 'error the owner of the display ended'
+    try:
+        c.sendall((json.dumps(what) + '\n').encode())
+        answer = c.makefile('r', encoding='utf-8').readline().strip()
+    except OSError:
+        answer = ''
+    return answer or 'error the owner of the display ended'
 
 
 def hold(a):

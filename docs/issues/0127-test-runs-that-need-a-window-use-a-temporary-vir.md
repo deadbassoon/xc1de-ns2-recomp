@@ -59,7 +59,7 @@ n/a (feature)
 - Window: before, 4 s on the primary screen (20261224-085052); after, only ever on the virtual one and never the foreground window (20261224-092632, sampled every 100 ms).
 - Monitors: before, the TV was listed as active while the display was up; after, only the user's two and the virtual one, and the same two after `stop`.
 - HDR: before, SDR (20261224-094440); after, run 20261224-094907 PASS on `\\.\DISPLAY5` (the virtual one): `wanted output hdr10`, swapchain hdr10. The refusal by a driver is not tested.
-- `tools/tests/test_virtual_display.py` (fake driver): 4 tests; the two on a failed Windows query fail on the first version, which could have switched the real monitors off.
+- `tools/tests/test_virtual_display.py` (fake driver): 5 tests; the two on a failed Windows query fail on the first version, which could have switched the real monitors off.
 - Speed (Gaur Plain cutscene, user's settings, grass x4): installed 3a56b98 115.5-116.0 fps, cut frame 33.8 ms (20261224-092732); dev plus this branch 115.5-116.0 fps, 35.3 ms (-093036).
 
 ## Diagnostics added
