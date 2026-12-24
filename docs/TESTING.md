@@ -65,6 +65,14 @@ Game runs are the slow, serial part (one machine-wide, minutes each). Spend them
 - **Short:** 1-3 minutes a run; long runs are for soak questions only.
 - DLSS and other upscalers only run in the sandbox if agent-run links them in (issue 0031); otherwise say the run had none.
 
+- **Where the window goes (issue 0127):** on a temporary virtual display beside the real ones, never on the user's screens, and without the keyboard focus
+  (`tools/test/virtual_display.py`, through the SudoVDA driver that Apollo installs; `-Desktop` for a real screen; `-Hdr` switches HDR on for the virtual one only).
+  - **Batch these runs:** plan them together and start them one after the other. The first one creates the display, the next ones reuse it, and it goes 5 minutes
+    after the last. End a batch with `py -3 tools\test\virtual_display.py stop`.
+  - vsync is off there: with a slower real monitor switched on, Windows paces the window to that one (60 fps on a virtual display that measured 120 Hz). The game's
+    limiter sets the rate, and `limiter wait` in the `hitch:` line is the real headroom. Compare only runs with the same `present mode` in the log.
+  - It says nothing about a real screen's vsync, G-Sync or HDR picture.
+
 ## Save fixtures (issue 0048)
 
 A test names a fixture (`agent-run.ps1 -Save <name>`), never the user's current saves. The catalogue is the committed manifest

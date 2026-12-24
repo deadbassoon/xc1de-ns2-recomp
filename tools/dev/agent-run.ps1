@@ -31,11 +31,12 @@
   the log are counted and listed, not judged: compare with a baseline run). With -Script the testtools verdict
   (result.json) decides.
   Window: a run has none unless it needs one (-Window, -Windowed, -Hdr, a script with a '# needs: window' line): nothing appears on the desktop and no monitor
-  is needed. Not covered without a window: swapchain, vsync, automatic HDR, frame generation, capture by OBS, frame rates to quote.
+  is needed. A window goes on a temporary virtual display (issue 0127; the driver that comes with Apollo), beside the real ones and without the keyboard focus;
+  -Desktop puts it on the real desktop. Not covered without a window: swapchain, vsync, automatic HDR, frame generation, capture by OBS, frame rates to quote.
   HDR: the sandbox gets the same [hdr] settings as play (controls.ini is copied, reference.ini has mode = auto), but the output is
-  decided by the display the borderless window opens on (the primary one): summary.json "output" quotes the runtime's HDR and swapchain
-  lines. With the user's HDR monitor off (only a virtual display) every run is SDR8 whatever the settings. -Hdr asks for HDR and adds
-  a "why" line when the run was SDR; it does not change the verdict. Turn the HDR monitor on (primary) first.
+  decided by the display the window opens on: summary.json "output" quotes the runtime's HDR and swapchain lines. -Hdr asks the game for HDR
+  and switches HDR on for the virtual display (never for a real one: with -Desktop, turn the HDR monitor on, as the primary one, first); it
+  adds a "why" line when the run was SDR all the same, without changing the verdict.
   -Strip N: frame strip (docs/DIAGNOSTICS.md): the run folder gets strip\strip.raw and the scan result in summary.json "strip";
   "strip_singles" counts isolated one-frame flags (small explosions, issue 0073), triplets in strip\singles; "strip_peaks" counts
   peaks (bursts included: >= 300 px and >= 2x both neighbours), per-frame counts and triplets in strip\peaks.
@@ -63,6 +64,7 @@ param(
     [int]$Wait = 0,    # seconds to wait for another run's lock and for a sandbox game to end (0: refuse at once)
     [switch]$Windowed,   # the sandbox controls.ini gets [display] window_mode = windowed, so [gfx] window_width/height size a real window (the install's borderless takes the desktop size)
     [int]$Strip = 0,     # [shot] strip = N: every Nth presented frame read back small without a GPU wait (issue 0091); scanned after the run by tools\dev\strip_scan.py
+    [switch]$Desktop,    # a run with a window puts it on the real desktop instead of a temporary virtual display (issue 0127)
     [switch]$Hdr,        # run with the user's HDR setup ([hdr] mode = auto); says so in the summary when the window did not land on an HDR display (issue 0091)
     [switch]$UserIni   # run on the install's nxrt.ini instead of tests\ini\reference.ini
 )
@@ -72,8 +74,8 @@ $scriptWindow = $Script -and (Test-Path -LiteralPath $Script) -and [bool](Select
 $needsWindow = $Window -or $Windowed -or $Hdr -or $scriptWindow
 if ($Headless -and ($Window -or $Windowed -or $Hdr)) { throw '-Headless does not go with -Window, -Windowed or -Hdr' }
 if (-not $needsWindow) { $Headless = $true }
-$display = if ($Headless) { 'none (headless)' } elseif ($scriptWindow -and -not ($Window -or $Windowed -or $Hdr)) { 'window (the script asks for it)' } else { 'window' }
-Write-Host "agent-run: display: $display"
+$virtual = (-not $Headless) -and (-not $Desktop)
+if ($Headless) { $display = 'none (headless)'; Write-Host "agent-run: display: $display" }
 
 if (-not $Build) { $Build = Join-Path $script:RepoRoot 'build\rt' }
 if (-not $Install) { $Install = $script:DefaultInstall }
@@ -159,6 +161,7 @@ while (Test-GameRunning) {
 $lock = Join-Path $sandRoot '.lock'
 $lastExit = Join-Path $sandRoot '.last-exit'
 $fs = $null
+$vd = $null
 while (-not $fs) {
     try { $fs = [System.IO.File]::Open($lock, 'OpenOrCreate', 'ReadWrite', 'None') }
     catch {
@@ -325,6 +328,29 @@ try {
         $envs['NXRT_TEST_SHOT_DIR'] = Join-Path $run 'shots'
     }
 
+    # A window goes on a temporary virtual display (tools\test\virtual_display.py), away from the user's screens and without taking their keyboard focus.
+    if (-not $Headless) {
+        $display = 'desktop'
+        if ($virtual) {
+            $vi = New-Object System.Diagnostics.ProcessStartInfo
+            $vi.FileName = 'py'; $vi.Arguments = ('-3 "{0}" hold{1}' -f (Join-Path $script:RepoRoot 'tools\test\virtual_display.py'), $(if ($Hdr) { ' --hdr' } else { '' }))
+            $vi.UseShellExecute = $false; $vi.CreateNoWindow = $true; $vi.RedirectStandardInput = $true; $vi.RedirectStandardOutput = $true; $vi.RedirectStandardError = $true
+            $vd = [System.Diagnostics.Process]::Start($vi)
+            $line = $vd.StandardOutput.ReadLine()
+            if ($line -match '^ready (\d+) (\S+) (-?\d+) (-?\d+) (\d+) (\d+) (\d+) ([\d.]+) (sdr|hdr)$') {
+                $monitor = $Matches[1]; $display = "virtual $($Matches[5])x$($Matches[6]) @ $($Matches[7]) Hz (measured $($Matches[8])), $($Matches[9].ToUpper())"
+                $ci = Join-Path $box 'controls.ini'
+                # no vsync here: with a slower real monitor on, Windows paces the window to that one (seen: 60 fps on a 120 Hz virtual display); the game's own limiter sets the rate
+                (Get-Content -LiteralPath $ci) -replace '^(\s*monitor\s*=).*$', "`$1 $monitor" -replace '^(\s*vsync\s*=).*$', '$1 0' | Set-Content -LiteralPath $ci
+                $envs['SDL_WINDOW_ACTIVATE_WHEN_SHOWN'] = '0'; $envs['NXRT_GFX_WINDOW_DISPLAY'] = $monitor
+            } else {
+                $why = $vd.StandardError.ReadToEnd().Trim(); $vd.WaitForExit(); $vd = $null
+                throw "no virtual display for the window ($why): use -Desktop to run on the real desktop"
+            }
+        }
+        Write-Host "agent-run: display: $display"
+    }
+
     $exefs = Join-Path $Install 'build\exefs-patched'
     if (-not ((Test-Path (Join-Path $exefs 'm3_state.json')) -and (Test-Path (Join-Path $exefs 'main')))) { $exefs = Join-Path $Install 'exefs' }
     $gfx = 'window'
@@ -363,6 +389,7 @@ try {
     Set-Content -LiteralPath (Join-Path $run 'stdout.txt') -Value $outTask.Result
     (Get-Date).ToString('o') | Set-Content -LiteralPath $lastExit
 } finally {
+    if ($vd) { $vd.StandardInput.Close(); if ($vd.WaitForExit(20000)) { Write-Host ('agent-run: virtual display ' + $vd.StandardOutput.ReadToEnd().Trim()) } else { Write-Warning 'the virtual display helper did not end' } }
     if ($fs) { $fs.Close() }
 }
 

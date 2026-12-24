@@ -38,7 +38,8 @@ A portable Lichii (Switch 2 emulator) under `F:\Games\XB\work\tools\lichii-731` 
   (called from `main+0x3bd28`). At that point our runtime serves the Switch 2 add-on 0100ff500e34b001 (`aoc: OpenDataStorageByDataId`), which Lichii does
   not have: it takes add-ons from an installed package, not from a loose folder. Without the add-on the game does not start, and its
   render settings and assets come from there (docs/re/render-settings.md).
-- **Blocked on the user:** the path of the original game package (.nup / .nsp) that holds the add-on, to install it into the portable copy only.
+- 2026-12-24: started on the user's original package (`XC1DE_LICHII_GAME`, read in place, nothing installed) it runs at 59-60 fps, over 13,000 frames. Open: pictures. `shot` gets
+  no frame while its window is hidden, so it needs a visible window: use the virtual display (0127).
 - build-731 (stable, 2026-12-20), sha256 checked against the release. Own `user\` folder: neither `%APPDATA%\lichii` nor the `eden` profile is used.
 - Lichii has open bugs in this game (textures, temporal AA), so a difference is not proof that ours is wrong.
 
