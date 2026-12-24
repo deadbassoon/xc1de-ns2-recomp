@@ -2,7 +2,7 @@
 id: 0127
 title: Test runs that need a window use a temporary virtual display
 type: feature
-status: in-progress
+status: resolved
 severity: S3
 area: tooling
 found_in: dev@3a56b98
@@ -71,3 +71,4 @@ n/a (tooling)
 ## History
 - 2026-12-24 09:03: new
 - 2026-12-24 09:34: status new -> in-progress
+- 2026-12-24 09:58: status in-progress -> resolved
