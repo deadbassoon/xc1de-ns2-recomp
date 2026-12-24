@@ -12,7 +12,7 @@ pushed or installed without a separate yes.
 | 5 | Scripted scenes, approved pictures, `compare.py` | 0007 | tools exist; scenes and references open |
 | 6 | The same scenes on upstream main and a PR branch | 0067 | after 5 |
 | 7 | Films against an ffmpeg decode | 0008 | open |
-| 8 | Lichii as a second renderer | 0117 | set up; needs the add-on's original package from the user |
+| 8 | Lichii as a second renderer | 0117 | runs the game from the user's package, muted, with pictures; same-scene comparisons are next |
 | 9 | Original ARM code in Unicorn against ours | 0122 | open |
 | 10 | Finished speed-ups on by default, one batch with OBS closed | 0113 | needs the user |
 | 11 | Grass range as one setting | 0056 | open |
@@ -36,6 +36,5 @@ dev panel and debug mode: ask in an issue first. Our issue files, agents and dev
 
 ## Needed from the user
 
-- The path of the original game package (.nup / .nsp), for Lichii (0117).
 - One sandbox run while the monitors are off (0116).
 - Saves in a battle, in Tephra Cave, and in a place with light shafts or cloud shadows on the console.

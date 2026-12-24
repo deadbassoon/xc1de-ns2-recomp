@@ -382,7 +382,25 @@ bool create_window(const WindowDesc& desc) {
     if (desc.resizable) flags |= SDL_WINDOW_RESIZABLE;
     if (desc.hidden || config_get_bool("gfx", "hidden", false)) flags |= SDL_WINDOW_HIDDEN;
 
-    g_window = SDL_CreateWindow(desc.title ? desc.title : "nxrt", desc.width, desc.height, flags);
+    // [gfx] window_display: open on that display at once, instead of on the primary one until play mode moves the window ([display] monitor)
+    int pos = SDL_WINDOWPOS_UNDEFINED;
+    if (const int number = static_cast<int>(config_get_int("gfx", "window_display", 0)); number > 0) {
+        int n = 0;
+        if (SDL_DisplayID* ids = SDL_GetDisplays(&n)) {
+            if (number <= n) pos = static_cast<int>(SDL_WINDOWPOS_CENTERED_DISPLAY(ids[number - 1]));
+            SDL_free(ids);
+        }
+        if (pos == static_cast<int>(SDL_WINDOWPOS_UNDEFINED)) NXLOG_W(kTag, "[gfx] window_display = %d: there are %d display(s), using the primary one", number, n);
+    }
+    const SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, desc.title ? desc.title : "nxrt");
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, pos);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, pos);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, desc.width);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, desc.height);
+    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, static_cast<Sint64>(flags));
+    g_window = SDL_CreateWindowWithProperties(props);
+    SDL_DestroyProperties(props);
     if (!g_window) {
         NXLOG_E(kTag, "SDL_CreateWindow failed: %s", SDL_GetError());
         return false;

@@ -166,6 +166,7 @@ struct Renderer::Impl {
     Device* dev = nullptr;
     RendererDesc desc;
     bool headless = false;
+    bool hdr_assumed = false;   // [hdr] assume_offered: Windows has HDR on for the monitor, the driver lists no HDR format for the surface
 
     PresentMode requested = PresentMode::Fifo, active = PresentMode::Fifo;
     std::vector<VkPresentModeKHR> supported_modes;
@@ -390,6 +391,12 @@ struct Renderer::Impl {
                 NXLOG_I(kTag, "HDR: surface offers HDR10 %s, scRGB %s; display %s: hdr %s, peak %.0f nits, SDR white %.0f nits (%s)", o10 ? "yes" : "no", osc ? "yes" : "no",
                         di.monitor, di.hdr_enabled ? "on" : "off", di.max_nits, di.sdr_white_nits, di.how);
             }
+            // a virtual display (issue 0127): the NVIDIA driver lists no HDR formats there but makes the swapchain when asked
+            hdr_assumed = !headless && !o10 && !osc && di.valid && di.hdr_enabled && config_get_bool("hdr", "assume_offered", false);
+            if (hdr_assumed) {
+                o10 = true;
+                NXLOG_I(kTag, "HDR: no HDR format listed, asking for HDR10 all the same ([hdr] assume_offered)");
+            }
             if (!headless && mode == extras::HdrMode::Auto && !(di.valid && di.hdr_enabled)) {
                 // the NVIDIA driver lists HDR10 and scRGB surface formats whether or not Windows HDR is on for the monitor, so "auto" needs Windows' own answer
                 if (o10 || osc) NXLOG_I(kTag, "HDR: the surface lists HDR formats but Windows does not report HDR on for this monitor (%s): SDR output (set [hdr] mode = on to force HDR)", di.how);
@@ -504,6 +511,7 @@ struct Renderer::Impl {
         vkGetPhysicalDeviceSurfaceFormatsKHR(pd, surf, &n, nullptr);
         std::vector<VkSurfaceFormatKHR> fmts(n);
         vkGetPhysicalDeviceSurfaceFormatsKHR(pd, surf, &n, fmts.data());
+        if (hdr_assumed) fmts.push_back({VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT});
         VkSurfaceFormatKHR chosen = fmts.empty() ? VkSurfaceFormatKHR{VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR} : fmts[0];
         extras::OutputKind got = extras::OutputKind::Sdr8;
         if (wanted != extras::OutputKind::Sdr8) {     // HDR: the first of the wanted flavour, then the other one, then SDR
@@ -596,6 +604,11 @@ struct Renderer::Impl {
             vk_gauge_swapchains().sub(1);
         }
         swapchain = VK_NULL_HANDLE;
+        if (r != VK_SUCCESS && hdr_assumed && got == extras::OutputKind::Hdr10) {
+            NXLOG_W(kTag, "HDR: the driver refused the HDR10 swapchain it does not list (%d): SDR", static_cast<int>(r));
+            hdr_assumed = false;
+            return recreate(want_w, want_h);
+        }
         if (r != VK_SUCCESS) {
             NXLOG_E(kTag, "vkCreateSwapchainKHR failed (%d)", static_cast<int>(r));
             return false;
