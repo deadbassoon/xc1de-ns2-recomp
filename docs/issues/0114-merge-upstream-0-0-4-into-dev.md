@@ -2,7 +2,7 @@
 id: 0114
 title: Merge upstream 0.0.4 into dev
 type: chore
-status: fix-ready
+status: verifying
 severity: S3
 area: runtime
 found_in: dev@3a56b98
@@ -59,3 +59,4 @@ None.
 - 2026-12-23 10:40: new
 - 2026-12-23 10:43: status new -> in-progress; type bug -> chore; area  -> runtime; branch  -> feature/upstream-004
 - 2026-12-23 12:25: status in-progress -> fix-ready
+- 2026-12-24 10:04: status fix-ready -> verifying

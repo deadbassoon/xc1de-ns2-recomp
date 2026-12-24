@@ -152,8 +152,8 @@ runtime readers that cached in function statics use it.
 - Tests: new `test_config_live` (no game). Smoke at 60 fps PASS.
 
 ## E1 - XC1 DE NS2: the film draws the newest completed slot of its picture ring
-**Next to post** (2026-12-23). Branch `pr/film-slot-r2` b479c0d, one commit on origin/main 2de47f0 (0.0.4). Replaces `pr/film-slot-mono`; that one's old
-base went upstream as #18. Not pushed. Title: the commit's line. Body:
+**Posted 2026-12-24 as upstream PR #32** (closing lines as in #18; it also says which game executable was measured). Branch `pr/film-slot-r2` b479c0d, one commit on origin/main 2de47f0 (0.0.4). Replaces `pr/film-slot-mono`; that one's old
+base went upstream as #18. Title: the commit's line. Body:
 
 > Should fix #27: pre-rendered films jitter (the picture jumps back and forth).
 >
@@ -178,7 +178,7 @@ base went upstream as #18. Not pushed. Title: the commit's line. Body:
 > **Not tested:** the chapter 17 scene from the report (I have no save there), AMD and Intel GPUs, any hardware other than Ryzen 9 7900X3D / RTX 4090 /
 > driver 610.88 / Windows 11.
 >
-> This change was written with an AI coding assistant (Claude) and reviewed and tested by me on the hardware above.
+> This change was written with an AI coding assistant (Claude), which also ran the tests above on my machine.
 
 - Runs: fix off `pr-film\runs\20261223-123157` (FAIL as expected), fix on `pr-film\runs\20261223-123751` (PASS); headless, fixture film-0027,
   `tests/tt/film_0027.tt`, DLL = the branch + the probe of 1381848 (throwaway worktree `pr-film-probe`), on our installed game exe.

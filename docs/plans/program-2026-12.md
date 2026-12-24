@@ -7,7 +7,7 @@ pushed or installed without a separate yes.
 |---|---|---|---|
 | 1 | Merge upstream 0.0.4 | 0114 | merged, install pending |
 | 2 | Every graphics option checked against the picture | 0115 | merged, install pending (needs Set up) |
-| 3 | Film fix as the next upstream PR (upstream #27) | 0027 | branch `pr/film-slot-r2`, measured (810 jumps back in 1766 frames, 0 with it); needs a yes to push and post |
+| 3 | Film fix as the next upstream PR (upstream #27) | 0027 | branch `pr/film-slot-r2`, measured (810 jumps back in 1766 frames, 0 with it); posted as upstream PR #32 |
 | 4 | Headless runs proven, then the default | 0116 | merged, the default; one run with the monitors off is open |
 | 5 | Scripted scenes, approved pictures, `compare.py` | 0007 | tools exist; scenes and references open |
 | 6 | The same scenes on upstream main and a PR branch | 0067 | after 5 |
