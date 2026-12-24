@@ -57,6 +57,10 @@ float16 promotion of the upscaler's output, `[nvn]` launch defaults (`mirror_cap
   settings otherwise) on `pr/xc1de-remove-xc2-code-r2` @ b611898. Build, 60 s smoke (0 errors, 60 fps) and log checks had
   all passed; the user found it by hand. Possibly upstream issue #1; cause not established when this was filed.
 - The artifact is intermittent (first captures: 1 of 8 frames, then 2 of 27), so a single screenshot is not a check: compare rates.
+- 2026-12-23: upstream measured our PR #18 costing 4 to 5 fps on an RTX 2000 Ada laptop, while this PC sat at the 60 fps cap and showed nothing. Frame rate here is not evidence of "no cost":
+  report GPU time and CPU busy per frame, or lift the cap.
+- Agreed (plan of 2026-12-23): upstream main and the branch on the same scenes; TAAU, DLSS and FSR at 1080p and 4K when shared rendering changes; the result goes into the pull request with a
+  list of what was not tested.
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
@@ -77,3 +81,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-15 15:39: new
 - 2026-12-17: Issue review: overlaps 0007 (golden images) and 0091 (frame strip); treat as a tier of 0007 rather than a separate tool.
+- 2026-12-24: approved plan details added; comes after 0007.

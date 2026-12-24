@@ -282,3 +282,4 @@ the pictures never shown and whether the last one was; films are split at a draw
 - 2026-12-12 02:20: status fix-ready -> fix-ready
 - 2026-12-12 04:30: status fix-ready -> verifying
 - 2026-12-12 17:10: status verifying -> resolved
+- 2026-12-24: the fix is offered upstream as https://github.com/MorpheusCode117/xc1de-ns2-recomp/pull/32 (branch `pr/film-slot-r2` b479c0d on their 2de47f0; 810 jumps back in 1766 film frames without it, 0 with it). For their issue #27; that it is the same fault is likely, not proven. Worktree `pr-film` stays for review comments.

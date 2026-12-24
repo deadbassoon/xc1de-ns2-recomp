@@ -39,6 +39,9 @@ Method: 0055's matrix (OBS and GameSentenceMiner closed, displays at the usual r
 hitch counts; then a one-line default change per key (code + `config/key-docs.tsv`) on one branch.
 
 ## Evidence
+- Agreed 2026-12-23: the speed-ups that pass go **on by default, with an off switch for one release; then the switch is removed**. None of them is a menu item.
+- The batch: pose blend, grass culling, memory tracking (`ww_hot_cold`, `vamm_run_reserve`), job waits; the threaded renderer stays a question of its own. The proof needs alternating runs (A/B/A/B), not one of each.
+- Needs the user: OBS and GameSentenceMiner closed, about one sitting.
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->

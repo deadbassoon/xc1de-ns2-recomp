@@ -36,6 +36,9 @@ Most accuracy checks compare our code with our own translated code. Run the game
 ## Evidence
 - The recompiler already checks single instructions against Unicorn (`third_party/fefw-recomp`), so the emulator is part of the toolchain.
 - Inputs and memory come from the game: they stay in `work\`, never in git.
+- What exists (read 2026-12-23, not run): `third_party/fefw-recomp/recomp/oracle/`: `difftest` (11,603 instruction shapes against Unicorn), `ka` (known answers), `e2e` (whole programs), `hooks`.
+  None of it is in our test tiers (docs/TESTING.md).
+- Checks that compare only with our own translated code: `native_blend_check`, `grass_cull_ab`, `grass_draw_ab`, `grass_place_ab`. An error of the translator itself passes all of them.
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->

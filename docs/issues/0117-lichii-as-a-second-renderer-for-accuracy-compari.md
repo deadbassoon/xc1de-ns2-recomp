@@ -43,6 +43,9 @@ A portable Lichii (Switch 2 emulator) under `F:\Games\XB\work\tools\lichii-731` 
   its process: 0). Open: the same save and place as our runs, then `compare.py`.
 - build-731 (stable, 2026-12-20), sha256 checked against the release. Own `user\` folder: neither `%APPDATA%\lichii` nor the `eden` profile is used.
 - Lichii has open bugs in this game (textures, temporal AA), so a difference is not proof that ours is wrong.
+- 2026-12-24, state for the next session: `$env:XC1DE_LICHII_GAME` = the user's package, then `lichii_ref.py start | shot | press | stop` (window on the virtual display, so batch it with other
+  runs that need one). Not done: a save. Copy a fixture's slot (`F:\Games\XB\work\fixtures\`) into the portable copy's own `user\` folder and see whether the game lists it; first scene Colony 9
+  (`colony9-shadow-tree`), then the same shot from our build with the same settings (no shadow, grass or distance extras, 60 fps).
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->

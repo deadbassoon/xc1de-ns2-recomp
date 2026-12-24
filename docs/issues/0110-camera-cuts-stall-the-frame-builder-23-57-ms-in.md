@@ -168,6 +168,8 @@ The texture-upload frame (22-28 ms at 143.35 s) is not grass: file it as its own
     (the game gets the lifted result): run `20261218-195714` -> PASS, 0 differ.
 - `cut <run> [max_ms]`: run with `-UserIni -Set nvn.frame_csv=<file>`; PASS = the 147.5-150.5 s cut frame under 40 ms.
   Before (`native_grass_place=0`, run 20261218-194025): 59.4 ms, FAIL. After (run 20261218-193730): 33.7 ms, PASS.
+- 2026-12-24, same route and settings on both builds, 120 Hz virtual display: cut frame 33.8 ms on 3a56b98 (run virtual-display 20261224-092732), 35.3 ms on dev 7dcdf92
+  (-093036); limit 40. Presented 115.5 to 116.0 fps on both.
 
 ## Diagnostics added
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
@@ -217,3 +219,4 @@ The texture-upload frame (22-28 ms at 143.35 s) is not grass: file it as its own
   bit 0 only at 0x6a3fcc. Runs: A/B 20261218-195414, native=0 A/B 20261218-195714, perf 20261218-200025 (reference-ish: -UserIni,
   grass_distance 4, test exe): cut frame 34.2 ms (limit 40), presented 1% low 115.8 fps, worst 34.2 ms.
 - 2026-12-23 10:43: status fix-ready -> verifying
+- 2026-12-24: verify step 1 holds: Set up ran after both installs (12-18 22:08, 12-24 10:07). Step 2: both `grass place: first ...` lines are in the user's play logs of 12-18 and 12-22; today's has the first one so far (the cell loop runs only when a grid is rebuilt). The fix has been active for the user since 12-18, not only since today (0128). Step 3 (a cutscene, by eye) is open.

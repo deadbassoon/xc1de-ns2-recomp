@@ -35,6 +35,12 @@ n/a.
 - `agent-run.ps1 -Script x.tt` sets `NXRT_TEST_SCRIPT`, `frame_source=tick`, `NXRT_TEST_OUT` and the shot dir.
 - Determinism risk: two identical `XC1DE_PRESS` runs ended thousands of draws apart (comment near `xc1de_boot.cpp`
   ~4572; wall-clock timing). The xc1de frame-rate hooks have their own timing (`[time]` keys do nothing for xc1de).
+- 2026-12-24, what exists now: `compare.py` (changed 8 x 8 blocks against the scene's own noise), `trace_diff.py` (GPU passes), `live.py` with `live_slot.tt` (settings changed inside one run),
+  windowless runs as the default (0116). Missing: scenes, references, `run-suite.ps1`, the probe table.
+- **Two runs of one build already differ by about 13 % of the blocks** (characters, clouds, time of day). A stored reference is therefore useless until the spike makes runs repeatable;
+  comparisons inside one run work today.
+- Method for the noise (Longshot's parity gates): play main, the branch, then main again. What differs between the two main runs is noise; only a difference above it counts.
+- Agreed scenes (plan of 2026-12-23): title, Colony 9, Gaur Plain, one cutscene. The suite must fail on a deliberately broken build before it is trusted.
 
 ## Root cause
 n/a (new capability).
@@ -65,3 +71,4 @@ The probe table (permanent, documented).
 
 ## History
 - 2026-12-11 10:50: new (user request 2026-12-11: analyse and automate testing); triaged
+- 2026-12-24: approved plan of 2026-12-23 and what this session measured added (docs/plans/program-2026-12.md).

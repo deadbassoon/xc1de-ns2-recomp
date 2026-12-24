@@ -36,6 +36,9 @@ Our lift keeps every ARM register in a memory structure. Longshot reports 56.5 t
 ## Evidence
 - `-O3` and profile-guided builds gave nothing reliable (0079 and sibling projects), so the shape of the generated code is what is left.
 - Speeds up every function on every device; matters most on 4 cores and the Steam Deck.
+- Their sources: Longshot #1576 `deb08f36` (guest registers as local variables in the 77,725 functions a play session ran, plus vector rewrites: 56.5 -> 61.1 fps in its market, game work per
+  frame 16.6 -> 14.3 ms, Ryzen 9 9900X) and #38 `02608169` (faster float code). HeyListen judged the translator to be the larger part of Longshot's gain in game code; that split is an inference.
+- Longshot is GPL-3.0 like this project: ported code needs credit in the commit and in `MODIFICATIONS.md`.
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->

@@ -38,6 +38,8 @@ section 3, `foliage_dense` / `grass_dense_radius`).
 - Actual: one setting for both.
 
 ## Evidence
+- Agreed 2026-12-23: one player setting, "Dense grass range", replaces `[xc1de] grass_dense_max` and `grass_extra_mb`, which exist only in the ini today (the user runs 2.5 and 96). The memory it needs is worked
+  out from the range, not asked for.
 
 ## Root cause
 Not a defect: a wish.

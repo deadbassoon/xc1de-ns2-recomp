@@ -47,6 +47,9 @@ out of video memory (4dc20f6: upstream revised its own earlier note, `MODIFICATI
 
 ## Regression check
 - Unit tests 171 of 171 on the branch. `perf_rotate` on film-0027, headless: PASS, 60.0 fps, no hitch over twice the median (run upstream-004 20261223-121134).
+- Speed against the build installed before (3a56b98; user's settings, grass x4, 120 fps, same display): grass field 115 to 116 against 116 fps, Gaur Plain cutscene 115.5 to 116.0 on both,
+  pictures of the grass alike. Four earlier runs of 2026-12-24 (090205, 090625, 091014, 091056) showed 60 fps and do not count: the user's 60 Hz TV had been switched on by Windows (0127).
+- First session on it (user, 2026-12-24): no error line in the log after 9 minutes, presented 1% low 114 fps.
 
 ## Diagnostics added
 None.
@@ -60,3 +63,4 @@ None.
 - 2026-12-23 10:43: status new -> in-progress; type bug -> chore; area  -> runtime; branch  -> feature/upstream-004
 - 2026-12-23 12:25: status in-progress -> fix-ready
 - 2026-12-24 10:04: status fix-ready -> verifying
+- 2026-12-24: installed as dev 7dcdf92 at 10:03; Set up ran at 10:07.

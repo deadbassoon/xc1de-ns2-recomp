@@ -43,6 +43,8 @@ next re-lift is the user's call. Also check what else the installed engine has t
 - Actual:
 
 ## Evidence
+- 2026-12-24: today's Set up log has `zig ... (-mcpu=znver4 -O2)`, but that is **not** the check this issue waits for: the install still runs its own Set up script of
+  2026-12-09 (`F:\Games\XB\app\engine\xc1de_setup.py`), 291 lines different from dev's. `install.ps1` copies the hook tables and sources (0072), not this script.
 
 ## Root cause
 Dev's `tools/setup/xc1de_setup.py` had `-O1` hard-coded in `ZIG_FLAGS` and in the boot-exe link, and `cpu_variant()` only (portable `x86_64+cx16+fma`); e2a10ba's `zig_opt()` / `build_cpu()` never reached dev. Diff against the installed engine also showed dev is otherwise AHEAD (per-flags object cache key replaces the installed `flags.txt` stamp; lean flags; boot_link_current; programs.bin extract), so nothing else is missing from dev.
@@ -67,3 +69,4 @@ None.
 - 2026-12-16 04:15: status in-progress -> fix-ready
 - 2026-12-17 15:07: status fix-ready -> verifying
 - 2026-12-17: Issue review: fix-ready -> verifying (merged, installed); dry-checked only, real check at the next Set up.
+- 2026-12-24: stays verifying until the installed Set up script comes from dev; whether `install.ps1` should copy it too is open.

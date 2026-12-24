@@ -36,6 +36,7 @@ Costly or risky options (grass at 6x and 8x, the threaded renderer, later ray tr
 ## Evidence
 - 6x / 8x grass is in the normal list today (0039).
 - Speed-ups that change nothing visible do not belong here: on by default with an off switch for one release (0113).
+- Agreed 2026-12-23: 6x / 8x grass, the threaded renderer, later ray tracing; each shows what it costs. The option changed last is the one a crash switches off, and the start says so.
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->

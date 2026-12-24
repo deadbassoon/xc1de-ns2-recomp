@@ -35,6 +35,7 @@ Merged issues kept their old status for days (8 on 2026-12-18). A script does th
 
 ## Evidence
 - 2026-12-23: 0114 and 0115 still needed five manual steps after their merges.
+- 2026-12-24: three more slips of the same kind: `INSTALLED.txt` (0128); empty worktree folders left behind (0133); 0110 and 0106 listed as fix-ready for days after their merge.
 
 ## Root cause
 <!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->

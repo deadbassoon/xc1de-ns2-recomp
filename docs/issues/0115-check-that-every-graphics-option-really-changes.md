@@ -76,6 +76,8 @@ All in headless runs at a standstill; pictures compared with `tools/test/compare
 - Unit: `romfs_generated_layer_over_add_on` (the add-on layer replaces, adds nothing, leaves the base alone), `a_scripted_config_reaches_the_config_sink`,
   `an_old_status_file_is_removed_at_the_start` (this one shown to fail without its fix; the other two test new functions).
 - In game: `tests/tt/live_slot.tt` with `tools/test/live.py`, `compare.py` and `trace_diff.py` (docs/DIAGNOSTICS.md, "Does a setting change the picture").
+- **User, 2026-12-24, installed dev 7dcdf92 after Set up: reflections work, seen in Satorl Marsh** (`ma0501`). The play log agrees: off, on, off, on between 204 and 227 s
+  (`work\logs\play-1798135677.log`), no error line.
 
 ## Diagnostics added
 - Kept: `agent-run.ps1 -SetIni sec.key=v` (a saved setting; `-Set` goes through the environment, which also beats a change made in play).
@@ -86,7 +88,7 @@ All in headless runs at a standstill; pictures compared with `tools/test/compare
 - Removed: a file-open probe in `fs_romfs.cpp`.
 
 ## Verify steps
-1. After the install (it re-lifts once): F1 > Advanced graphics, stand at the Colony 9 lake, reflections off: the mirror image on the water goes; on: it is back.
+1. DONE 2026-12-24 (user, Satorl Marsh). After the install (it re-lifts once): F1 > Advanced graphics, stand at the Colony 9 lake, reflections off: the mirror image on the water goes; on: it is back.
 2. Turn bloom off, quit, start again: bloom is still off (no glow around bright lights and the sky).
 
 ## History
@@ -94,3 +96,4 @@ All in headless runs at a standstill; pictures compared with `tools/test/compare
 - 2026-12-23 10:43: status new -> in-progress; severity S3 -> S2; area  -> gfx; branch  -> feature/gfx-options-check
 - 2026-12-23 12:25: status in-progress -> fix-ready
 - 2026-12-24 10:04: status fix-ready -> verifying
+- 2026-12-24: verify step 1 passed (user). Step 2, a setting that survives a restart, is still to be tried by the user; they expect it to work. Light shafts and cloud shadows continue in 0134.
