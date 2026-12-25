@@ -2,7 +2,7 @@
 id: 0056
 title: Dense grass ring: its own setting, separate from grass distance
 type: feature
-status: fix-ready
+status: verifying
 severity: S4
 area: gfx
 found_in: dev@477f590
@@ -169,3 +169,4 @@ Done on `feature/dense-grass-range` (a9140a9 and later). The order agreed 2026-1
   3. Unit tests 172 of 172 (a734318; after it only texts and the test changed), `check.ps1` ok.
   4. Open: the lifted fallback (review 1, point 2) has never been taken in a run; the other draws and the 16-bit count: 0141. The launcher shows the option only after it is rebuilt.
 - 2026-12-24 22:09: status fix-ready -> fix-ready
+- 2026-12-24 22:50: status fix-ready -> verifying
