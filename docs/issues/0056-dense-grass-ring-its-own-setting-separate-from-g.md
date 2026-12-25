@@ -2,7 +2,7 @@
 id: 0056
 title: Dense grass ring: its own setting, separate from grass distance
 type: feature
-status: in-progress
+status: fix-ready
 severity: S4
 area: gfx
 found_in: dev@477f590
@@ -89,7 +89,7 @@ Done on `feature/dense-grass-range` (a9140a9 and later). The order agreed 2026-1
 4. The setting `[xc1de] grass_dense`, "Dense grass range": `auto` (default: follows Grass distance up to 1.5x, nothing reserved), 1, 1.5, 2, 2.5, 3, 4, independent of Grass distance. `kGfxOptions` (F1 and the debug menu), launcher `settings.js` + `en.js` + `template.json`, `config/keys.tsv` / `key-docs.tsv`. `grass_dense_max` and `[memory] grass_extra_mb` are removed (also from `kDebugKeys`). The reservation is made at start from the value then; a larger one set later is capped at the reserved range until a restart (option text says so and what it costs); a smaller one applies live. `grass_dense_goal` / `grass_dense` in `gfx_ns2.cpp` section 3 keep 0037's rules (conversion when the factor applies, radius always written, 1 while a held load waits for the arena, re-level on bias change).
 5. Above 2.5x the host draw and cull must both have run (`xc1de_grass_draw::active()`, `xc1de_grass_cull::active()`); a range above 2.5 turns `native_grass_cull` on unless the ini sets it. Else the ring stays at 2.5x (log: `dense ring cap`); the grass watcher re-applies when they come up.
 - 4x is offered: it holds on both fixtures (Regression check). Frame time at 4x on Gaur Plain is the cost, see below.
-- Frame time, gaur-plain, `perf_rotate.tt` with a window (virtual 3840x2160 @ 120 Hz, DLSS, OBS and GameSentenceMiner running: not clean), settings: `xc1de.fps` 120, `xc1de.grass_distance` 4, `xc1de.grass_dense` N, the rest `tests/ini/reference.ini`; hitch windows inside PERF_MEASURE (mean fps, 1% low): 2.5x 96.5-105 / 60-67 (run 20261224-201940); 3x 99-100 / 62-65 (20261224-202252); 4x 62-63.5 / 22-39 (20261224-202912; the 200 s ended before PERF_END: no result.json, FAIL by script). Render thread per frame: replay 4.5 / 4.2 / 5.8 ms, idle 5.5 / 5.4 / 9.6: 4x costs about 4-5 ms on the game thread on Gaur Plain. The option text says so. Not split further (profile) here.
+- Frame time, gaur-plain (DISTURBED, see Review 1 point 7: the 4x run ran while the main session built; the main session measures 2.5x, 3x, 4x again),  `perf_rotate.tt` with a window (virtual 3840x2160 @ 120 Hz, DLSS, OBS and GameSentenceMiner running: not clean), settings: `xc1de.fps` 120, `xc1de.grass_distance` 4, `xc1de.grass_dense` N, the rest `tests/ini/reference.ini`; hitch windows inside PERF_MEASURE (mean fps, 1% low): 2.5x 96.5-105 / 60-67 (run 20261224-201940); 3x 99-100 / 62-65 (20261224-202252); 4x 62-63.5 / 22-39 (20261224-202912; the 200 s ended before PERF_END: no result.json, FAIL by script). Render thread per frame: replay 4.5 / 4.2 / 5.8 ms, idle 5.5 / 5.4 / 9.6: 4x costs about 4-5 ms on the game thread on Gaur Plain. The option text says so. Not split further (profile) here.
 - A/B: `grass_draw_ab` + `grass_cull_ab` on Gaur Plain at 2.5x (run 20261224-201425): 265 draw calls and 10476 / 13905 cull calls compared, 0 differ. The run ended at its time limit (A/B is slow), verdict FAIL by script only.
 
 ### Review 1 (2026-12-24, main session: all four checked in the source; to fix on this branch)
@@ -108,11 +108,20 @@ Done on `feature/dense-grass-range` (a9140a9 and later). The order agreed 2026-1
 7. The frame times above are not valid: the 4x run (20:32 to 20:35) ran while the main session built and ran the graphics unit tests. The main session measures 2.5x, 3x and 4x again when nothing builds: do not repeat them,
    mark the table as disturbed. The game lock is taken for a while by the 0136 runs: `-Wait 3600`.
 
+### Review 1 fixes (xc1de-feature, 2026-12-24, commit after f13d0cd)
+1. `foliage_write`: the materials' fade ends are scaled by `max(f, grass_dense(f))` (also under a held ring: same `cap` rule). Proof on `gaur-plain`, `dense_range.tt`, `grass_distance` 1: `grass_dense` 1 run `...\runs\20261224-204544`, `grass_dense` 4 run `...\runs\20261224-205525` (check PASS, largest list 86062, ring 200, group radii [30,100,120,200]). Same view only roughly (party members move): `dr_3.png` of the second shows grass texture out to the slope far behind, the first fades to flat meadow by mid distance; an edge-density band measure was not decisive (6.4 vs 6.6), judged by eye.
+2. `grass_draw.cpp` `hook`: when `run_native` says no, or the table is not filled, the hook calls the lifted function itself and then moves `[W+8]` on by `(bucket sum - u16 count) * 0x38` when the sum passes 65535 (only for a split list, count not 0). Not provoked in a run: the native draw took every list of the 4x run (a list with instances in list 1, the flag clear or a non-fitting call did not occur). Sibling draws (`0x6a8900`, `0x6a8dc4`, `0x6a9588`): they are the other group kinds (sparse groups at most x4 radius, 1/49 of the dense density per grass.md); I did not probe their counts, so "cannot pass 65535" is an estimate (the dense list is 49x denser per area), not a measurement. They keep the game's u16 advance.
+3. `grass_dense_cap`: the explicit range is limited by `grass_arena_max()` (same arena as the grass, f^2 x 128 KiB); one log line `grass_dense = N needs a K KiB effect arena`. Default arena 8 MiB: x8, so no change there.
+4. `grass_dense`: only a raise waits for the arena (`g_dense_up`, the last factor written while the arena was ready); a ring already raised stays.
+5. `xc1de/sites/sites-main.txt`: only a comment changed; `install.ps1` compares entry lines only (comments ignored, line 49-58) and `play.rs:230` filters `#` lines, so no re-lift is asked. File kept; the comment now names `grass_dense`, which is correct.
+6. Guards rerun with this build (settings off default: `xc1de.fps` 120, plus the run's own): `field_0037_boot` run `...\runs\20261224-210532` (`grass_distance` 4, `grass_probe` 1, `grass_hold_s` 120, debug): PASS; `field_0032` run `...\runs\20261224-210835` (`fps` 120, grass_distance unset): PASS; `ring_grass.tt` run `...\runs\20261224-211150` (`grass_distance` 4, window): agent-run PASS, shots only; `pool_grass.tt` run `...\runs\20261224-211532` (test exe, `grass_distance` 4, `grass_dense` 2.5, `grass_probe` 1, debug): `grass_pool_check` PASS (ring 125, pool never empty, least free 2712 of 10752 KiB, stream max 1987 KiB, largest list 29084). Gaur Plain runs also carry `grass_probe` 1 and debug 1; ini `tests/ini/reference.ini`. All ran with OBS / GameSentenceMiner capturing (agent-run warned): no timing taken from them.
+7. Frame-time table marked disturbed (above); not measured again here. Last build 20:43, unit tests (171 pass) ended 20:45 on 2026-12-24; no build after, so the main session's clean runs may start.
+
 ## Regression check
 `tests/tt/dense_range.tt` + `tests/tt/dense_range_check.py` (Gaur Plain at 4x, camera turned in six steps, shots `dr_*`): fails when a list passes 65535 and the stream did not advance by it, when the pool ran empty, or the ring never reached range x 50.
 - Before (the two count fixes reverted, the rest in: `sat16` wrapping, the draw's position by the u16 count): run `F:\Games\XB\work\sandbox\dense-grass-range\runs\20261224-195959`: check FAIL ("stream advanced by 69959 instances, less than the largest list (85982)"), the shots are garbage (screen-filling triangles, white).
 - After (a9140a9): run `...\runs\20261224-195146`: check PASS (largest list 86267, pool never empty, least free 4708 of 21504 KiB, stream max 5123 KiB of 12288 / 93695 records, ring radius 200), shots correct.
-- Glowing tendrils (ma2101, fixture `glowing-tendrils`, `... any`): run `...\runs\20261224-201126`: PASS, largest list 37166 (under the limit there), pool 18358 of 21504 KiB free at the least, shots correct.
+- Glowing tendrils (ma2101, fixture `glowing-tendrils`, `... any`): run `...\runs\20261224-201126`: the check says INCONCLUSIVE (no list passed 65535 there: largest 37166), not PASS; it shows only that the pool and stream hold with the fix in, pool 18358 of 21504 KiB free at the least, shots correct.
 - Settings of those runs (off their defaults): `xc1de.fps` 120, `xc1de.grass_distance` 4, `xc1de.grass_dense` 4, `xc1de.grass_probe` 1, `debug.enabled` 1; the ini `tests/ini/reference.ini`.
 - Unit: `fx_arena_rules_test` (`dense_range_sizing`: parse, blocks, stream), all 171 pass; `check.ps1` ok. The guards `field_0037_boot`, `field_0032`, `ring_grass.tt`, `pool_grass.tt` were not rerun (game-run budget): their `-Set`s changed (`grass_dense_max` -> `grass_dense`, `grass_extra_mb` gone) and `grass_pool_check.py` reads the new probe line.
 
@@ -143,3 +152,5 @@ Done on `feature/dense-grass-range` (a9140a9 and later). The order agreed 2026-1
 - 2026-12-24 20:38: status in-progress -> fix-ready
 - 2026-12-24 (main session): review 1: four findings and three gaps, listed under Fix. Next: a fresh xc1de-feature leg.
 - 2026-12-24 20:42: status fix-ready -> in-progress
+- 2026-12-24 (xc1de-feature): review 1 points 1-7 done, see Review 1 fixes; fix-ready.
+- 2026-12-24 21:23: status in-progress -> fix-ready
