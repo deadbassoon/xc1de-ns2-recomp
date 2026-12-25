@@ -128,6 +128,15 @@ float16 or 8-bit targets carry the steps to the screen. Findings 1, 2 and 5. The
 The format is the game's own choice, so the console most likely has the same bands [guess: no reference picture of this place].
 
 ## Fix
+**Scope of this branch (the user agreed, 2026-12-24): rows 1 and 2 of the table, together.** Rows 3 to 8 are not part of it; the main session files them as issues of their own.
+- On by default, in SDR and in HDR. One debug key may switch it off for before/after runs; list it under Diagnostics added.
+- Every way the picture takes: DLSS, the other upscalers, no upscaler (is the tone-map target read by something else then?), HDR on and off, `[picture]` on. Say which were run and which only read.
+- The noise must not touch the UI, and pure black and white stay as they are (as `tpdf_noise` in `gen_extras_shaders.py` does it).
+- When the float16 image cannot be made: the game's format, one log line, no failure.
+- Measure the GPU time of the change at 4K once, with `perf_rotate.tt`, window runs together at the end. Another agent builds and runs in the `dense-grass-range` worktree: use `-Wait`, and repeat a performance run
+  that a build may have disturbed.
+- Done when the regression check below fails on the old DLL and passes on the new one (blue step <= 1.6, SDR and HDR). If the calculated gain does not show up, stop and write down what was measured.
+
 Ranked. SDR and HDR share the first and the third.
 
 | # | output | what | gain | cost | risk |
@@ -160,3 +169,4 @@ None: existing keys only (`[nvn] trace_snap_fs`, `trace_snap_sampled`, `trace_co
 - 2026-12-24 15:19: new
 - 2026-12-24 18:48: status new -> in-progress; branch  -> feature/hdr-banding
 - 2026-12-24 19:30: investigated (xc1de-investigator): cause found, the tone-map target is R11G11B10F (4-code steps in blue), in SDR and in HDR; ranked improvements in Fix. No code changed. Next: fixes 1 and 2 (xc1de-feature)
+- 2026-12-24 (main session): the user agreed to rows 1 and 2; scope under Fix. Next: xc1de-feature.
