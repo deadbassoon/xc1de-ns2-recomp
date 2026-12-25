@@ -1057,10 +1057,10 @@ inline constexpr nxrt::play::GameOption kGfxOptions[] = {
     {"xc1_godray", "xc1de", "god_rays", "光束", "Light shafts", "穿过树木与云层的阳光光束。实时生效。",
      "Rays of sunlight through trees and clouds. Applies live.", kOffValues, kOffZh, kOffEn, 2, true},
     {"xc1_grass_distance", "xc1de", "grass_distance", "草地距离", "Grass distance",
-     "草、花与散落小石块延伸到离镜头更远处：身边茂密的高草从 1.5 倍起范围扩大一半，远处的稀疏草丛最多延伸到 4 倍；6 倍与 8 倍让远处的草叶在更远处"
+     "草、花与散落小石块延伸到离镜头更远处：身边茂密的高草从 1.5 倍起范围扩大一半，远处的稀疏草丛最多延伸到 4 倍，巨神胎内的发光茎草也随之延伸（最多 4 倍）；6 倍与 8 倍让远处的草叶在更远处"
      "保持原大小。越高越占用 CPU 与 GPU，草多的地方尤甚。实时生效：移动或转动镜头后，草会铺到新的距离；若区域以 1 倍载入，身边的茂密草地在下次载入区域时才扩大。",
      "Grass, flowers and small scattered rocks reach further from the camera: the dense, tall grass around you reaches half "
-     "again as far from 1.5x, the sparse tufts reach further up to 4x, and 6x / 8x keep far blades full-size further out. Higher costs CPU "
+     "again as far from 1.5x, the sparse tufts reach further up to 4x, as do the glowing stalks in Bionis' Interior, and 6x / 8x keep far blades full-size further out. Higher costs CPU "
      "and GPU time, most in grassy areas. Applies live: move or turn the camera and the grass fills out to the new distance (the "
      "dense grass widens from the next area load if the area was loaded at 1x).",
      kDistValues, kDistZh, kDistEn, 7, true},

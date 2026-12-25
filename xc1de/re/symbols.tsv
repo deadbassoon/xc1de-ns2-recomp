@@ -70,6 +70,9 @@
 0x71006c47e0	main	fn	map::StreamSlot8	M vtable slot 8, thunk to UnloadAll	0032
 0x71006c5a00	main	fn	map::StreamUpdate	map streaming object M vtable slot 2, per-frame update (game loop thread)	0032
 0x71006c6520	main	fn	map::StreamSlot3	M vtable slot 3, can stream out	0032
+0x71006cc500	main	fn	map::PropModelUnload	unloads one placed-prop model P of M (called in M's slots 0, 1, 2, 3, 8)	0137
+0x71006cc920	main	fn	map::PropModelsUnloadCheck	per frame: unloads prop models no longer wanted	0137
+0x71006ccb20	main	fn	map::PropModelsUpdate	per frame: every prop model in [M+0x1030]: cull and lists	0137
 0x71006ce890	main	fn	map::UnloadFoliage	unload one foliage model F, frees its block	0032
 0x71006ced60	main	fn	map::FoliageFrame	per-frame foliage update, calls the material builder	0037
 0x71006d0e50	main	fn	map::FoliageLoadDone	foliage chunk load-complete callback (table 0xbf5580 entry 3)	0032
@@ -87,9 +90,18 @@
 0x710070b040	main	fn	dynres::Consumer	per-view consumer of the dynamic-resolution scale	0035
 0x710070b5d0	main	fn	render::ReflectionsDrawn	are reflections drawn for this view (entry hook site)	0115
 0x7100715d90	main	fn	render::ReflectionPasses	screen-space reflection passes	0115
+0x71007242a0	main	fn	render::InstanceConstants_ctor	V = [ctx+0x40]: 8192 pointers, 768 blocks, 512 KiB a frame, no checks	0137
+0x71007243c0	main	fn	render::InstanceConstants_FrameReset	V: blocks [V+8] and bytes [V+0xc] to 0	0137
 0x710072b660	main	fn	grass::FadeTrackGet	per-item fade tracker: find or take the item's entry, s0 = its alpha, mark fading in/out	0108
 0x710072b740	main	fn	grass::FadeTrackSnap	per-item fade tracker: find or take the item's entry, alpha 1.0/0.0 at once	0108
 0x710072fb40	main	fn	map::StreamPoolFree	frees a block into M's stream pool	0032
+0x7100739f20	main	fn	map::PropModelSetup	P from a loaded .te chunk: prop table [P+0x30], LOD table [P+0x38]	0137
+0x710073b3e0	main	fn	map::PropModelCull	P's per-frame cull and list build	0137
+0x710073c4a0	main	fn	map::PropModelBuildLists	P's per-model instance lists	0137
+0x710073d920	main	fn	map::PropPositionsStream	loads and unloads P's position chunks (.et)	0137
+0x710073e6c0	main	fn	map::PropNodeCull	position chunk's culling node: out when distance^2 > [node+0x10]	0137
+0x710073e7c0	main	fn	map::PropLodSelect	first LOD entry of the prop that reaches the camera's distance	0137
+0x710073f0c0	main	fn	map::PropNodeInstances	the instances of a culling node	0137
 0x7100742660	main	fn	grass::FoliageInit	foliage model grass setup, stores chunk buffer at [F+0x30]	0032
 0x7100742a40	main	fn	grass::FoliageTeardown	counterpart of FoliageInit	0032
 0x7100742de0	main	fn	grass::LayerVisit	per-frame layer visit, returns [F+0x48]	0037

@@ -14,6 +14,7 @@ size is fine; a hex dump of code or data is not.
 | [app-components.md](app-components.md) | process / framework / app / component chain, the owner O, renderer, ctx, S, W (one of each per process) |
 | [renderer-fx-arena.md](renderer-fx-arena.md) | the per-ctx object X, its 128 KiB fx arena, the instance stream, the grass cell pool |
 | [grass.md](grass.md) | grass / foliage: the dense group draw, record layout, map chunk decompressors, distance options |
+| [props.md](props.md) | placed map props: distance tables, placement chunks and their culling nodes, limits (0137) |
 | [memory-heaps.md](memory-heaps.md) | the game's heaps and allocators (survey in progress, issue 0066) |
 | [render-settings.md](render-settings.md) | lib_nx.ini, the settings object S, the post-effect slots P, who reads which effect switch (0115), the tone map and the formats around it (0136) |
 | [framerate.md](framerate.md) | frame limiter, 120 fps guard, UI lerp, dynamic resolution |
