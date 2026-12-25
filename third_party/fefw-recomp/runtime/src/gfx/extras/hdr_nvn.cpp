@@ -32,6 +32,17 @@ VkFormat hdr_promote_target(VkFormat chosen, int flags, bool is_2d, uint32_t lev
     return VK_FORMAT_R16G16B16A16_SFLOAT;
 }
 
+VkComponentMapping packed_alpha_one(VkComponentMapping m) {
+    const auto one = [](VkComponentSwizzle s, VkComponentSwizzle ident) {
+        return (s == VK_COMPONENT_SWIZZLE_IDENTITY ? ident : s) == VK_COMPONENT_SWIZZLE_A ? VK_COMPONENT_SWIZZLE_ONE : s;
+    };
+    m.r = one(m.r, VK_COMPONENT_SWIZZLE_R);
+    m.g = one(m.g, VK_COMPONENT_SWIZZLE_G);
+    m.b = one(m.b, VK_COMPONENT_SWIZZLE_B);
+    m.a = one(m.a, VK_COMPONENT_SWIZZLE_A);
+    return m;
+}
+
 bool hdr_tonemap_variant(const std::vector<uint32_t>& words, const std::string& hash, std::vector<uint32_t>& out) {
     if (!hdr_scene_active()) return false;
     static std::mutex mu;

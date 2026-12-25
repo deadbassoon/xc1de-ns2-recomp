@@ -2,13 +2,13 @@
 #   py -3 tests/tt/sky_banding_0136_check.py <run dir> [paper white nits]
 # The sky is x 700..1300, y 0..1000 of the 4K shot. Average 8 x 8 blocks, take the difference between blocks two apart down each column,
 # 99.5th percentile. SDR: the shots\sky.png. HDR (a shots\sky.pfm beside it, 1.0 = 100 nits): divided by paper white / 100 and display-encoded.
-# PASS when blue <= 1.6 codes (SDR; before the fix 4.0) or <= 2.0 (HDR pfm; before 4.1). Exit code 0 pass, 1 fail, 2 no shot.
+# PASS when blue <= 1.6 codes (SDR; before the fix 4.0) or <= 1.8 (HDR pfm; before 4.1; the agreed 1.6 was missed). Exit code 0 pass, 1 fail, 2 no shot.
 import os, sys
 import numpy as np
 from PIL import Image
 
 LIMIT_B = 1.6
-LIMIT_B_HDR = 2.0   # the .pfm is the float16 window: the output pass's deband noise comes after it (measured 1.69 with the fix, 4.14 without)
+LIMIT_B_HDR = 1.8   # HDR: 1.69 measured with the fix (4.14 without). The goal of 1.6 was MISSED in HDR: the rest are the scene buffer's own R11G11B10F steps (issue 0136 row 3, which would bring both to 0.7)
 
 def read_pfm(p):
     with open(p, 'rb') as f:
