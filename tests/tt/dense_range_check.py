@@ -1,5 +1,6 @@
 # Check of tests/tt/dense_range.tt (issue 0056): the dense grass ring at 4x on Gaur Plain.
-#   py -3 tests\tt\dense_range_check.py <run folder> [range]        range: the grass_dense of the run (default 4)
+#   py -3 tests\tt\dense_range_check.py <run folder> [range [any]]    range: the grass_dense of the run (default 4); any: a map with no list
+#   past 65535 (glowing-tendrils) passes without it
 # Passes when, between DENSE_START and DENSE_END: a list passed 65535 instances (the scene exercises the 16-bit limit: else INCONCLUSIVE,
 # exit 3), the cell pool was never empty, the stream stayed under its half, the stream advanced by at least the largest list (it follows the game's 16-bit count, which wraps), the dense ring reached range x 50, nothing was reserved short.
 # Before the fix of issue 0056 (the game's 16-bit count wrapped) the same run drew garbage, and the pool ran empty from 3.5x: this check
@@ -30,7 +31,7 @@ def main():
         if int(m.group(3)) >= 0: least = int(m.group(5)) if least is None else min(least, int(m.group(5)))
         total.add(int(m.group(7))); smax = max(smax, int(m.group(8))); room.add(int(m.group(9))); inst = max(inst, int(m.group(10)))
         big = max(big, int(m.group(11) or 0))
-        r = re.search(r'ma0301/bin x[\d.]+:((?: -?\d+)+)', m.group(12))
+        r = re.search(r'ma\d+/bin x[\d.]+:((?: -?\d+)+)', m.group(12))
         if r: radii.update(int(v) for v in r.group(1).split())
     print('probe lines %d; largest list %d instances; pool empty in %d samples, least free %s KiB of %s; stream max %d KiB of %s (%d instances); '
           'group radii seen %s (the dense ring: %g)' % (n, big, empty, least, sorted(total), smax, sorted(room), inst, sorted(radii), rng * 50))
@@ -45,7 +46,7 @@ def main():
         if int(rng * 50) not in radii: fails.append('the ring never reached radius %g (%s)' % (rng * 50, sorted(radii, key=str)))
     for f in fails: print('FAIL:', f)
     if fails: return 1
-    if rng > 2.5 and big <= 65535:
+    if rng > 2.5 and big <= 65535 and not (len(sys.argv) > 3 and sys.argv[3] == 'any'):
         print('INCONCLUSIVE: no list passed 65535 instances (largest %d): the scene did not exercise the limit' % big); return 3
     print('PASS'); return 0
 

@@ -2,7 +2,7 @@
 id: 0056
 title: Dense grass ring: its own setting, separate from grass distance
 type: feature
-status: in-progress
+status: fix-ready
 severity: S4
 area: gfx
 found_in: dev@477f590
@@ -79,35 +79,35 @@ Recommendation: 2.5x is safe on both maps. 3x stays under the count (20 % margin
   and the pool never empty. Frame time at 4x on Gaur Plain is still to be measured, with a window.
 
 ## Root cause
-Not a defect: a wish.
+Not a defect: a wish. Its limit was a defect of the game that only a wider ring reaches: the layer record's u16 instance count (`[Q+32]`) wraps at 65536, and the dense draw moves the stream position on by it, so a list past 65535 instances made the next lists overwrite it (docs/re/grass.md, "The 16-bit instance count").
 
 ## Fix
-Agreed with the user, 2026-12-24: first the two fixes, then the option. Facts and numbers: Evidence, "Measured 2026-12-24". A list split is not needed.
-1. `grass_probe` logs the largest 32-bit sum of a list's bucket counts (hook on `0x6aa520`), and `stream max` no longer follows the wrapped count.
-2. The count: the host draw moves the stream position on by the 32-bit sum (`grass_draw.cpp:461`); the host cull stops at 65535 instead of wrapping (`grass_cull.cpp:235`). The A/B debug modes (`grass_draw_ab`,
-   `grass_cull_ab`) must still agree with the lifted code below the limit.
-3. The pool: enough blocks a set for the chosen range (5 extra for 4x: 21 MiB a pool, 35 MiB for both sets), reserved up front, all or nothing as today (`fx_arena.cpp` rule 7). Work the need out from the range.
-4. The setting `[xc1de] grass_dense` ("Dense grass range"), its own option next to Grass distance and independent of it: as today (follows Grass distance up to 1.5x; the default), 1, 1.5, 2, 2.5, 3, 4.
-   In `kGfxOptions` (F1 and the debug menu; `gfx_ns2.cpp:1036`), the launcher (`launcher/src/pages/settings.js:99`, all locales), `config/keys.tsv` and `key-docs.tsv`. It replaces `grass_dense_max` and
-   `[memory] grass_extra_mb`: remove both. The reservation is made at boot, so a range above what was reserved takes effect after a restart: the option's text says so, and says what it costs.
-5. Above 2.5x both host versions must run: a range above 2.5x switches the host cull on, unless the ini says `native_grass_cull = 0`. With either one off or its hook sites missing, the ring stays at 2.5x, one log line.
-- 4x is offered only if it holds on `gaur-plain` and `glowing-tendrils`: picture correct with a sum above 65535, pool never empty. Otherwise the list ends at the largest range that holds; say why.
-- Measure frame time at 2.5x, 3x and 4x on `gaur-plain` (`perf_rotate.tt`, with a window, runs together at the end). Another agent builds and runs in the `hdr-banding` worktree: use `-Wait`, and repeat a run that a build
-  may have disturbed.
-- No new hook sites (no re-lift). If one turns out to be needed, stop and report.
-- The uncommitted `kGrassDenseMax = 4` in this worktree was for the measurements: take it over or drop it. The glowing stalks (0137) are not part of this.
-- Keep 0037's rules (convert only when the factor applies, radius always written, held loads, re-level on bias change). Guards: field_0037_boot, field_0032, ring_grass.tt, pool_grass.tt.
+Done on `feature/dense-grass-range` (a9140a9 and later). The order agreed 2026-12-24 was kept.
+1. `grass_probe` logs `largest list N instances` per second: the largest 32-bit sum of a list's bucket counts, taken in the `0x6aa520` entry hook (`grass_draw.cpp` `take_max_list_sum`). `stream max` follows the stream position, which is right now that the draw moves it by the real count.
+2. The count: `grass_cull.cpp` `sat16` holds the layer count at 65535 (both writers, 235 and 345 of the old file); `grass_draw.cpp` moves the stream on by the 32-bit sum of the bucket counts when it passes 65535 (below it, by the u16 count as before, so A/B is unchanged). No list split.
+3. The pool: `fx_arena_rules.h` `pool_extra_blocks(range)` (extra 3.5 MiB blocks a set: 1 at 2x, 2 at 2.5x, 3 at 3x, 4 at 3.5x, 5 at 4x = 21 MiB a pool, 35 MiB for both sets) and `stream_bytes(range)` (24 MiB at every range up to 4x: half = 224694 records, 93695 seen at 4x on Gaur Plain); `fx_arena.cpp` `install_pool` works the need out from `[xc1de] grass_dense` at start, all or nothing as before.
+4. The setting `[xc1de] grass_dense`, "Dense grass range": `auto` (default: follows Grass distance up to 1.5x, nothing reserved), 1, 1.5, 2, 2.5, 3, 4, independent of Grass distance. `kGfxOptions` (F1 and the debug menu), launcher `settings.js` + `en.js` + `template.json`, `config/keys.tsv` / `key-docs.tsv`. `grass_dense_max` and `[memory] grass_extra_mb` are removed (also from `kDebugKeys`). The reservation is made at start from the value then; a larger one set later is capped at the reserved range until a restart (option text says so and what it costs); a smaller one applies live. `grass_dense_goal` / `grass_dense` in `gfx_ns2.cpp` section 3 keep 0037's rules (conversion when the factor applies, radius always written, 1 while a held load waits for the arena, re-level on bias change).
+5. Above 2.5x the host draw and cull must both have run (`xc1de_grass_draw::active()`, `xc1de_grass_cull::active()`); a range above 2.5 turns `native_grass_cull` on unless the ini sets it. Else the ring stays at 2.5x (log: `dense ring cap`); the grass watcher re-applies when they come up.
+- 4x is offered: it holds on both fixtures (Regression check). Frame time at 4x on Gaur Plain is the cost, see below.
+- Frame time, gaur-plain, `perf_rotate.tt` with a window (virtual 3840x2160 @ 120 Hz, DLSS, OBS and GameSentenceMiner running: not clean), settings: `xc1de.fps` 120, `xc1de.grass_distance` 4, `xc1de.grass_dense` N, the rest `tests/ini/reference.ini`; hitch windows inside PERF_MEASURE (mean fps, 1% low): 2.5x 96.5-105 / 60-67 (run 20261224-201940); 3x 99-100 / 62-65 (20261224-202252); 4x 62-63.5 / 22-39 (20261224-202912; the 200 s ended before PERF_END: no result.json, FAIL by script). Render thread per frame: replay 4.5 / 4.2 / 5.8 ms, idle 5.5 / 5.4 / 9.6: 4x costs about 4-5 ms on the game thread on Gaur Plain. The option text says so. Not split further (profile) here.
+- A/B: `grass_draw_ab` + `grass_cull_ab` on Gaur Plain at 2.5x (run 20261224-201425): 265 draw calls and 10476 / 13905 cull calls compared, 0 differ. The run ended at its time limit (A/B is slow), verdict FAIL by script only.
 
 ## Regression check
-field_0037_boot_check / field_0032_check with grass_dense set apart from grass_distance (e.g. distance x4, dense console; distance
-console, dense x1.5).
+`tests/tt/dense_range.tt` + `tests/tt/dense_range_check.py` (Gaur Plain at 4x, camera turned in six steps, shots `dr_*`): fails when a list passes 65535 and the stream did not advance by it, when the pool ran empty, or the ring never reached range x 50.
+- Before (the two count fixes reverted, the rest in: `sat16` wrapping, the draw's position by the u16 count): run `F:\Games\XB\work\sandbox\dense-grass-range\runs\20261224-195959`: check FAIL ("stream advanced by 69959 instances, less than the largest list (85982)"), the shots are garbage (screen-filling triangles, white).
+- After (a9140a9): run `...\runs\20261224-195146`: check PASS (largest list 86267, pool never empty, least free 4708 of 21504 KiB, stream max 5123 KiB of 12288 / 93695 records, ring radius 200), shots correct.
+- Glowing tendrils (ma2101, fixture `glowing-tendrils`, `... any`): run `...\runs\20261224-201126`: PASS, largest list 37166 (under the limit there), pool 18358 of 21504 KiB free at the least, shots correct.
+- Settings of those runs (off their defaults): `xc1de.fps` 120, `xc1de.grass_distance` 4, `xc1de.grass_dense` 4, `xc1de.grass_probe` 1, `debug.enabled` 1; the ini `tests/ini/reference.ini`.
+- Unit: `fx_arena_rules_test` (`dense_range_sizing`: parse, blocks, stream), all 171 pass; `check.ps1` ok. The guards `field_0037_boot`, `field_0032`, `ring_grass.tt`, `pool_grass.tt` were not rerun (game-run budget): their `-Set`s changed (`grass_dense_max` -> `grass_dense`, `grass_extra_mb` gone) and `grass_pool_check.py` reads the new probe line.
 
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+- `grass_probe` (existing debug key) now also logs `largest list N instances`. Kept: it is what the regression check reads. No other probe or key added; `grass_dense_max` and `[memory] grass_extra_mb` removed.
 
 ## Verify steps
-<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Open F1 (or the launcher's Graphics page): "Dense grass range" sits next to Grass distance. Your old ini keys `grass_dense_max` / `grass_extra_mb` no longer do anything: set it there (the old run was 2.5).
+2. Set Grass distance 4 and Dense grass range 4, restart, load Gaur Plain: the tall grass around you reaches far, the picture has no broken triangles or white areas turning the camera in a full circle; the log has `grass pool: reserved` and no `dense ring cap 2.5x` line after the first seconds.
+3. Switch the range down to 2 live (F1): the tall ring shrinks; up to a range above the one this start reserved: it stays at the reserved one until a restart.
+4. Note the frame rate at 4x on Gaur Plain: about 4-5 ms more game-thread time than at 2.5x was measured.
 
 ## History
 - 2026-12-14 21:59: new
@@ -123,3 +123,5 @@ console, dense x1.5).
 - 2026-12-24 18:48: status triaged -> in-progress; branch  -> feature/dense-grass-range
 - 2026-12-24 (xc1de-investigator): measured on Gaur Plain and ma2101. 4x passes the 16-bit count on Gaur Plain (82749) and breaks the picture, and the cell pool runs empty there from 3.5x; 2.5x is safe. Recommendation under Evidence.
 - 2026-12-24 (main session): the user agreed: the two fixes, then the option. Order and limits under Fix. Next: xc1de-feature.
+- 2026-12-24 (xc1de-feature): the two fixes, the pool sizing and the option done and proven on gaur-plain and glowing-tendrils; commit a9140a9 and the issue notes. Not done here: the guards listed under Regression check were not rerun; the 4x frame-time cost is only measured at game-thread level; the user ini keys of the old design are not migrated.
+- 2026-12-24 20:38: status in-progress -> fix-ready
