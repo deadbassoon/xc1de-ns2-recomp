@@ -2,11 +2,11 @@
 id: 0137
 title: Glowing tendrils in ma2101: check which distance setting moves the point where they appear
 type: bug
-status: triaged
+status: in-progress
 severity: S4
 area: gfx
 found_in: dev@7dcdf92
-branch: feature/dense-grass-range
+branch: feature/prop-distance
 plan:
 reports: []
 soak:
@@ -70,6 +70,21 @@ Needs the user's decision: leave it as on the console, or let these props follow
 If wanted (xc1de-feature): the `.te` prop table comes through the same chunk reader the grass uses (hooks `main+0x982c40` / `0x982de0`); issue 0032 had `scale_prop_lods` there and removed it because it changed nothing
 visible in Colony 9. Scale only small ground props (last distance up to about 300), by Grass distance, at most x4. Read first what limits the number of props drawn: the grass showed that such limits have no check.
 
+**Decided by the user, 2026-12-24: the glowing stalks follow Grass distance.** Scope (main session):
+1. Which props: an explicit list, not a rule by distance. A scan of all maps (`F:\Games\XB\work\props_scan_0137.py`, reads the game's files) finds 853 props with a last distance up to 300 in 30 maps, many of them single objects in towns: these
+   stay as they are. The list starts with `ma2101`, `/seamwork/inst/out/00001.te`, prop 19 (distances 57 and 228, 849 placed). Look at `ma2501` `00002.te` prop 19 (57 / 114 / 171, 484 placed): add it only if it is the same plant
+   (same model or textures). Report other candidates, do not add them.
+2. Factor: `grass_distance`, 1 to 4 (as `kGrassSparseMax`); both distances scaled (57 -> 228, 228 -> 912 at 4x). An entry is written only when the table has the expected distances; else left alone with one log line.
+3. How: the same chunk hooks as the grass (`gfx_ns2.cpp:1178`, header comment from `:1154`). The table's layout and a checked scaler are in the code removed by 08b1816 (`git show 08b1816 -- xc1de/src`, `scale_prop_lods`): u32 at 24 = table;
+   there +4 / +8 = prop count / offset (8 bytes: first entry & 0xfffffff, count), +12 / +16 = distance count / offset (12 bytes each, f32 distance at +4). Entries can be shared by several props: if prop 19's are, say so and stop.
+4. Live change if the table is read every frame from this buffer and its owner is known to be alive (the grass checks this with `foliage_owned`); else at the next area load. The F1 and launcher text of Grass distance must say what is true.
+5. Read first what limits the number of props drawn and of model instances a frame (lists, arenas, 16-bit counts) and write it to `docs/re/`. The grass had three such limits without a check. At 4x up to 849 full stalks (3 draws each)
+   can be in range against about 28 now. If a limit can be reached, lower the factor and say so.
+6. Proof: the traced frame under Regression check at 1x and 4x; pictures at the save from one camera, 1x and 4x, each loaded with its value (cells and lists may only change when the camera moves: 0056's first live test was fooled by that);
+   frame rate there at 1x and 4x with `perf_rotate.tt` or a short script (OBS is normally running: compare, do not quote alone). A virtual display that is not ours may be active (Apollo): then agent-run refuses a window; use
+   `-DisplayMode 3840x2160@120` when it is free, else report the frame rate as not measured.
+7. Out of bounds: other props, terrain and far scenery, `grass_dense`, the menu's list of values.
+
 ## Regression check
 <!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
@@ -79,8 +94,8 @@ If the props get a setting: a traced frame on `glowing-tendrils` at x1 and x4, c
 <!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
 
 ## Verify steps
-<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Load the save in Kyoshin tainai (slot 3 of 2026-12-24) with Grass distance 4x: the glowing stalks stand far into the cave; walking on, they no longer pop up close by.
+2. The same at 1x: as on the console.
 
 ## History
 - 2026-12-24 18:31: new
@@ -88,3 +103,5 @@ If the props get a setting: a traced frame on `glowing-tendrils` at x1 and x4, c
 - 2026-12-24 (xc1de-investigator): the glowing stalks are map props with their own fixed distances (57 / 228), not grass; no setting moves them. Waits for the user: leave or add a setting. 0056 measured in the same runs.
 - 2026-12-24 (main session): cause known, set aside until 0056 is done. Proposed to the user: let these props follow Grass distance up to 4x, after reading what limits their number; not decided yet.
 - 2026-12-24 19:35: status in-progress -> triaged
+- 2026-12-24 (main session): the user decided: they follow Grass distance. Scope under Fix. Next: xc1de-feature.
+- 2026-12-24 22:51: status triaged -> in-progress; branch feature/dense-grass-range -> feature/prop-distance
