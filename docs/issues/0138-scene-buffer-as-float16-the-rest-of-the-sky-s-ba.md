@@ -115,3 +115,4 @@ With the review fixes (2beb558), key on, runs in `F:\Games\XB\work\sandbox\scene
 - 2026-12-25 (xc1de-feature): built behind `[gfx] scene_float` (default off), measured (Implementation, Measurements). Left unmeasured: GPU time of the frame, a clean memory delta, glowing-tendrils picture, FSR / built-in upscaler inputs.
 - 2026-12-25 02:13: status in-progress -> fix-ready
 - 2026-12-25 (main session): reviewed, fixed (2beb558), runs repeated (Review, Measurements). Ready to merge; the user decides about the default. Recommended: on, since the cost at 4K is not measurable.
+- 2026-12-25 (main session): the user decided: on by default, merge, install. Default changed (398330c), the sky check's limit is 0.7 codes: it fails the recorded off runs (1.44, 1.67) and passes the on runs. Run with no key set (`20261225-075715`): blue step 0.38, both scene buffers promoted, no guard lines.
