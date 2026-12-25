@@ -588,9 +588,9 @@ bool g_trace_snap_read = false;
 std::vector<std::string> g_trace_snap_fs;
 bool g_trace_snap_sampled = false;           // [nvn] trace_snap_sampled = 1: a snapshot draw also copies the textures that draw samples
 std::vector<Texture*> g_trace_sampled;       // textures sampled by the last traced draw
-// [gfx] scene_float (issue 0138, debug key, default off): the game's linear scene buffer is kept as float16 (scene_float_for_draw).
+// [gfx] scene_float (issue 0138, debug key, default on): the game's linear scene buffer is kept as float16 (scene_float_for_draw).
 bool scene_float_on() {
-    static const bool on = nxrt::config_get_bool("gfx", "scene_float", false);
+    static const bool on = nxrt::config_get_bool("gfx", "scene_float", true);
     return on;
 }
 
@@ -5110,7 +5110,7 @@ void temporal_for_draw(const ProgLayout& pl) {
     }
 }
 
-// Issue 0138, [gfx] scene_float (default off): the linear scene buffer, an R11G11B10F texture the game's tone map samples, is kept as float16 (steps of
+// Issue 0138, [gfx] scene_float (default on): the linear scene buffer, an R11G11B10F texture the game's tone map samples, is kept as float16 (steps of
 // one code in smooth skies). Found by its role: a 2D packed-float texture the tone-map fragment shader (hdr_is_tonemap, structural, the same in SDR
 // and HDR) samples, that the GPU renders, and that no storage binding, resolve or copy uses in a way float16 breaks: it is watched for some
 // draws of the tone map first (tex_scene_float_ready). Then it is promoted at such a draw: the pass ends, the content is blitted over (this one frame keeps

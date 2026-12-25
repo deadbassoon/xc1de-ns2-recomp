@@ -45,6 +45,8 @@ The linear scene buffer is the game's R11G11B10F texture (6/6/5 bit mantissa); i
 1. Behind a key, off by default; measure GPU time with `perf_rotate.tt` at 4K, nothing else building or running.
 2. Default on only if the cost is small; the user decides otherwise.
 
+**Decided by the user, 2026-12-25: on by default.** `[gfx] scene_float = 0` (with `[debug] enabled = 1`) turns it off. The scope and the notes below were written while the default was off.
+
 **Scope (main session, 2026-12-25): build it behind a key, off by default, and measure the cost. The default stays off: the user decides with the numbers.** Read 0136 first (Evidence 1 to 5, the table's row 3, "Done", the review
 follow-up in its History): this is the same mechanism on another texture.
 1. Key `[gfx] scene_float` (0 / 1, default 0), read at start; a debug key (`kDebugKeys`, `config/keys.tsv`, `key-docs.tsv`); no menu entry. With 0 nothing may change: same images, formats and pipelines as dev.
@@ -75,7 +77,7 @@ Key `[gfx] scene_float` (default 0, debug key: needs `[debug] enabled = 1`; `key
   opening cutscene); no blend into the buffer subtracts. The code does not clamp: if black or flickering pixels are ever seen with the key on, look here first. Not traced: battles, the second small view.
 
 ## Regression check
-`sky_banding_0136_check.py` with the limit 0.7 for SDR and HDR (0136, Regression check). Not changed (limit 1.6 / 1.8 stay in the script; this issue's goal 0.7 is met by the on runs, the script's limits are 0136's).
+`sky_banding_0136_check.py` with the limit 0.7 for SDR and HDR (0136, Regression check). Since the default is on, the script's limit is 0.7 for both (it was 0136's 1.6 / 1.8), so a run with `gfx.scene_float=0` fails it.
 Satorl fixture, headless 4K, `-DebugMode`, settings off default: `gfx.scene_float` (and for HDR `hdr.mode=on, hdr.peak_nits=1015, hdr.paper_white_nits=240`; `xc1de.fps=120`).
 - SDR off `work\sandbox\scene-float\runs\20261225-010146`: R 1.23 G 0.84 **B 1.44**. SDR on `...010411`: R 0.50 G 0.53 **B 0.38** (goal 0.7 met).
 - HDR off `...010803`: R 1.18 G 0.80 **B 1.67**. HDR on `...011030`: R 0.57 G 0.48 **B 0.48** (goal met).
@@ -83,7 +85,7 @@ Satorl fixture, headless 4K, `-DebugMode`, settings off default: `gfx.scene_floa
 golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
 
 ## Diagnostics added
-`[gfx] scene_float`: the feature's own key (debug, default off), kept until the user decides about a default. No other probes.
+`[gfx] scene_float`: the feature's own switch (debug, default on), kept as an A/B switch like `[gfx] banding_fix`. No other probes.
 
 ## Measurements
 All with the OBS / GameSentenceMiner capture running (agent-run warned): frame pacing and the numbers are not clean. Runs `...20261225-012911` to `-015240`, `perf_rotate.tt`, `-Window -DisplayMode 3840x2160@120`, `xc1de.fps=120`, `am.resolution` 3840x2160 (the ini), order off/on/off/on per fixture.
@@ -101,10 +103,10 @@ With the review fixes (2beb558), key on, runs in `F:\Games\XB\work\sandbox\scene
 - Negative values: `-023355`, `-023648`, `-024002`, `-024317`, `-024736` (scripts `tests/tt/scene_float_trace_0138.tt`, `scene_float_cutscene_0138.tt`). Unit tests 172 of 172, `check.ps1` ok. The frame rates above were not measured again.
 
 ## Verify steps
-1. Needs debug mode: `[debug] enabled = 1`, `[gfx] scene_float = 1`, restart.
+1. Nothing to set: it is on by default.
 2. In Satorl Marsh look at open sky (SDR, then `[hdr] mode = on`): the faint bands left after 0136 should be gone.
-3. Play a few minutes (field, a cutscene): no wrong colours, no flicker, no missing glow; frame rate the same as with 0 (the cost measured below is small).
-4. Say whether it should become the default.
+3. Play a few minutes (field, a cutscene): no wrong colours, no flicker, no missing glow; frame rate as before.
+4. Fight a few battles: no black or flickering pixels (battles were not traced for negative values). If there are any: `[debug] enabled = 1`, `[gfx] scene_float = 0`, restart, and say so here.
 
 ## History
 - 2026-12-24 21:09: new
