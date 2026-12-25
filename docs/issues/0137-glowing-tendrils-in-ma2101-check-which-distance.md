@@ -2,7 +2,7 @@
 id: 0137
 title: Glowing tendrils in ma2101: check which distance setting moves the point where they appear
 type: bug
-status: fix-ready
+status: verifying
 severity: S4
 area: gfx
 found_in: dev@7dcdf92
@@ -144,3 +144,4 @@ a window and standing still at the save, OBS running: 115 to 116 fps (the cap) a
   unloaded area stayed and made the next change search every prop list for 1200 updates. Now a record is bound to its map object (searched for every 17th update while unbound), written by that map's updates only and dropped at its teardown; 8 at
   most. Test repeated with that DLL: PASS, 20 / 69 at 1x and 99 / 209 at 4x, loaded and live (runs 20261224-234849, -235149); bound within 0.2 s of the load. Not run: a teardown with records (no script leaves the area).
   Pictures of the hall behind the passage (-233739 at 1x, -234034 at 4x, `pw_6`): one patch of the far side has 4 stalks at 1x and 9 at 4x. Ready to merge; the frame rate with a window is still to be measured.
+- 2026-12-24 23:58: status fix-ready -> verifying
