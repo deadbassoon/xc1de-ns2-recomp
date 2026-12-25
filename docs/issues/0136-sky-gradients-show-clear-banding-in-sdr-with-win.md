@@ -2,11 +2,11 @@
 id: 0136
 title: Sky gradients show clear banding in SDR with Windows Auto HDR, and probably with the game's HDR on
 type: bug
-status: new
+status: in-progress
 severity: S3
 area: gfx
 found_in: dev@7dcdf92
-branch:
+branch: feature/hdr-banding
 plan:
 reports: []
 soak:
@@ -47,6 +47,20 @@ From the code and old logs only: the user was playing, so nothing was run and no
   virtual-display 20261224-091534 log `window texture RGBA8 is display-referred float16 with the game's highlights`; the first frames still take the old, stretched path.
 - So if this save still bands with the game's HDR on, the steps come from before the window, or the noise of `[hdr] deband` (on in the user's settings) does not hide them. Open.
 
+- The user, 2026-12-24 evening: "banding is slightly better maybe with hdr on, but still present"; wants the present HDR implementation investigated for improvements. Which HDR that was is not known:
+  neither of the day's sessions (play-1798135677, play-1798166221) had the game's own HDR on (`HDR: mode 0`, every swapchain sdr8, `controls.ini` `[hdr] mode = off`, and turning it on needs a restart,
+  `play_ui.cpp:1318`). It may have been Windows HDR with Auto HDR (`AutoHDREnable=1`) or an older session.
+
+Scope (the user, 2026-12-24): the banding in SDR and in the game's HDR, and what would make the HDR implementation better. Questions beyond the three below:
+- Does the game have an HDR output of its own on the Switch 2, and does it reach us? `[hdr] mode = native` (`extras_state.cpp:218`, `vk_renderer.cpp:339,374,416`; F1 offers it only when the game declares
+  its levels, `play_ui.cpp:1317`) uses what the game declares. Does XC1 DE NS2 declare anything, or can it be made to? The user suspects we put HDR on the SDR output instead of getting it from the game.
+- What does the patched tone map (`hdr_tonemap_patch`, `spirv_hdr_tonemap_scene`) keep and lose against the scene buffer it reads: buffer format, the grading volume's size and format, where it goes back to the game's curve?
+- Which targets between the scene and the window are still 8-bit (or 10/11-bit) with HDR on?
+- Result wanted: a ranked list of improvements (what, gain, cost, risk), SDR and HDR apart, each with its evidence.
+
+Runs: the DLL in the main checkout's `build\rt` is dev's code (same bytes as the install), so `agent-run.ps1 -Build C:\Users\user\source\xc1de-ns2-recomp\build\rt` needs no build. `-Hdr` for HDR runs, with
+`[hdr] peak_nits=1015` and `paper_white_nits=240` (the user's screen). Runs with a window go together (one virtual display). Another investigation (0137) shares the game lock: use `-Wait`.
+
 To find out, with the fixture:
 1. HDR run: is the sky stepped in the float window itself (count the distinct values along a column of sky), and in which pass do the steps first appear?
 2. SDR run: are the bands exactly one 8-bit code apart (the limit of 8 bits), or wider (steps made earlier)?
@@ -70,3 +84,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-24 15:19: new
+- 2026-12-24 18:48: status new -> in-progress; branch  -> feature/hdr-banding
