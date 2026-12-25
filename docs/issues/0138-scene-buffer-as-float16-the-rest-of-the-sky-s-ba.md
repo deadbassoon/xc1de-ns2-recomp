@@ -2,7 +2,7 @@
 id: 0138
 title: Scene buffer as float16: the rest of the sky's bands, in SDR and HDR
 type: feature
-status: fix-ready
+status: verifying
 severity: S4
 area: gfx
 found_in: dev@7dcdf92
@@ -116,3 +116,5 @@ With the review fixes (2beb558), key on, runs in `F:\Games\XB\work\sandbox\scene
 - 2026-12-25 02:13: status in-progress -> fix-ready
 - 2026-12-25 (main session): reviewed, fixed (2beb558), runs repeated (Review, Measurements). Ready to merge; the user decides about the default. Recommended: on, since the cost at 4K is not measurable.
 - 2026-12-25 (main session): the user decided: on by default, merge, install. Default changed (398330c), the sky check's limit is 0.7 codes: it fails the recorded off runs (1.44, 1.67) and passes the on runs. Run with no key set (`20261225-075715`): blue step 0.38, both scene buffers promoted, no guard lines.
+- 2026-12-25 08:00: status fix-ready -> verifying
+- 2026-12-25 08:00 (main session): merged (45a703b) and installed; the user verifies.

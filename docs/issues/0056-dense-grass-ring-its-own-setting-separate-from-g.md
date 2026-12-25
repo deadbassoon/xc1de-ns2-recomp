@@ -172,3 +172,4 @@ Done on `feature/dense-grass-range` (a9140a9 and later). The order agreed 2026-1
 - 2026-12-24 22:50: status fix-ready -> verifying
 - 2026-12-25 (main session): frame rate measured again with dev b47119f, nothing else running but OBS and GameSentenceMiner; gaur-plain, `perf_rotate.tt`, virtual 3840x2160 @ 120 Hz, `grass_distance` 4, mean / 1% low of the last 10 s: 2.5x 115.5 / 100.2
   and 115.2 / 101.9, 3x 114.9 / 96.5, 4x 102.6 / 81.7 and 101.7 / 82.9 (runs 20261225-002018, -003343, -002651, -002323, -003015 in `F:\Games\XB\work\sandbox\night\runs`). So 3x costs nothing measurable, 4x about 13 fps in open grass.
+- 2026-12-25 (main session): the user's `nxrt.ini` still has the old `grass_dense_max = 2.5` and `[memory] grass_extra_mb` (ignored since a9140a9) and no `grass_dense`, so the installed game runs `auto` (1.5x) until Dense grass range is set. The user was told to set it before verifying.
