@@ -1790,6 +1790,7 @@ inline void map_slot3(::Ctx *c) {
 // Slots 0, 1, 8: M unloads every foliage model and its pool goes. Its chunks are dropped first (a write in progress holds g_fol_mu,
 // so this waits for it), and again afterwards (in case one was bound during the teardown).
 inline void map_drop(uint64_t m, int slot, bool before) {   // g_fol_mu held
+    xc1de_prop_distance::drop(m);
     bool changed = false;
     for (auto it = g_fol.begin(); it != g_fol.end();) {
         if (it->m == m) {

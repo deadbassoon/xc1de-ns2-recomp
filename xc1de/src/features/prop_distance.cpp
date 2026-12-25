@@ -14,7 +14,10 @@
 //   P in the list [M+0x1030] (next [P+8]), loaded ([P+0x48]); its block B = [P+0x108], buffer [B+0x18] = [P+0x20] = the .te;
 //   placement k of [te+0x3c]: Q = [P+0x118] + 0x88 (k + 1), its block [Q+0x50], buffer [block+0x18] = the .et,
 //   its instance states [Q+0x48] (40 bytes each, u32 [Q+0x74] of them; written by the same traversal).
-// A chunk without an owner is not written: it is not attached yet (asked again at the next updates) or gone (dropped after kTries).
+// A chunk is bound to the map object whose list first has it; only that map's updates write it, and that map's teardown drops it. An
+// unbound one is not written: it is not attached yet, and every kAskEvery updates (of any map) the updating map is searched for it. It
+// is never given up: it goes when another chunk takes its buffer, or as the oldest of more than kMaxChunks. A bound one that its map no
+// longer has when it is to be written was streamed out: dropped.
 // The number of props drawn has limits the game does not check; docs/re/props.md has them, and the listed prop stays far below at x4.
 #include "features/prop_distance.h"
 
@@ -38,12 +41,14 @@ struct Chunk {
     const Prop *prop = nullptr;
     bool table = false;   // the .te, else the .et
     uint64_t dest = 0, size = 0;
+    uint64_t m = 0;       // the map object that has it; 0: none found yet
     std::vector<rules::Value> values;
     float factor = 1.f;
-    int tries = 0;        // updates that wanted to write it and found no owner
+    uint32_t asked = 0;   // map updates seen while unbound
     std::string name;
 };
-constexpr int kTries = 1200;
+constexpr uint32_t kAskEvery = 17;   // a prime: with several maps updating in turn, each of them gets asked
+constexpr size_t kMaxChunks = 8;     // two a listed prop's map
 constexpr int kMaxModels = 256;
 
 std::mutex g_mu;                       // the list below; never held across game code
@@ -138,6 +143,7 @@ void loaded(const char *name, uint64_t dest, uint64_t size, float f) {
     NXLOG_I("xc1de", "graphics: prop distance: %s of %s: prop %u x%.2g: %d of %d %s raised", name, c.prop->map, c.prop->prop,
             static_cast<double>(f), n, static_cast<int>(c.values.size()), c.table ? "distance(s)" : "culling node distance(s)");
     std::lock_guard<std::mutex> lk(g_mu);
+    if (g_chunks.size() >= kMaxChunks) g_chunks.erase(g_chunks.begin());
     g_chunks.push_back(std::move(c));
     g_count.store(static_cast<int>(g_chunks.size()));
 }
@@ -149,16 +155,30 @@ void forget(uint64_t dest, uint64_t size) {
     g_count.store(static_cast<int>(g_chunks.size()));
 }
 
+void drop(uint64_t m) {
+    if (!g_count.load(std::memory_order_relaxed)) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    const size_t n = std::erase_if(g_chunks, [&](const Chunk &c) { return c.m == m; });
+    if (n) NXLOG_I("xc1de", "graphics: prop distance: %d record(s) dropped at teardown of map 0x%llx", static_cast<int>(n), static_cast<unsigned long long>(m));
+    g_count.store(static_cast<int>(g_chunks.size()));
+}
+
 void apply(uint64_t m, float f) {
     if (!g_count.load(std::memory_order_relaxed)) return;
     std::lock_guard<std::mutex> lk(g_mu);
     for (auto it = g_chunks.begin(); it != g_chunks.end();) {
         Chunk &c = *it;
-        if (c.factor == f) { ++it; continue; }
+        if (c.m ? c.m != m || c.factor == f : c.asked++ % kAskEvery != 0) { ++it; continue; }
         const uint64_t own = owner(m, c.dest, c.table);
-        if (!own && ++c.tries < kTries) { ++it; continue; }
+        if (!c.m) {
+            if (!own) { ++it; continue; }
+            c.m = m;
+            NXLOG_I("xc1de", "graphics: prop distance: %s of %s at 0x%llx belongs to map 0x%llx: applies live", c.name.c_str(), c.prop->map,
+                    static_cast<unsigned long long>(c.dest), static_cast<unsigned long long>(m));
+            if (c.factor == f) { ++it; continue; }
+        }
         if (!own || !rules::unchanged(reinterpret_cast<const uint8_t *>(c.dest), c.values)) {
-            NXLOG_I("xc1de", "graphics: prop distance: %s of %s at 0x%llx has no owner any more: record dropped", c.name.c_str(), c.prop->map,
+            NXLOG_I("xc1de", "graphics: prop distance: %s of %s at 0x%llx was streamed out or rewritten: record dropped", c.name.c_str(), c.prop->map,
                     static_cast<unsigned long long>(c.dest));
             it = g_chunks.erase(it);
             continue;
@@ -166,7 +186,7 @@ void apply(uint64_t m, float f) {
         const int n = rules::write(reinterpret_cast<uint8_t *>(c.dest), &c.values, f);
         NXLOG_I("xc1de", "graphics: prop distance: %s of %s: prop %u x%.2g -> x%.2g live: %d %s changed", c.name.c_str(), c.prop->map, c.prop->prop,
                 static_cast<double>(c.factor), static_cast<double>(f), n, c.table ? "distance(s)" : "culling node distance(s)");
-        c.factor = f, c.tries = 0;
+        c.factor = f;
         uint32_t states = 0;
         const uint64_t st = c.table ? 0 : ptr(own + 0x48);
         if (st && read(own + 0x74, &states, 4) && states == c.prop->et_count && nxrt::mem::is_mapped(st, rules::kStateSize * states))
