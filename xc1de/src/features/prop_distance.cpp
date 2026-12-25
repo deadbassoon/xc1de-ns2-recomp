@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// RE notes for this area (addresses, layouts, limits): docs/re/props.md
+// Issue 0137: a few placed map props look like grass but have distances of their own, so [xc1de] grass_distance did not move them. The
+// props listed in prop_distance_rules.h (kProps: an explicit list, by map and prop number) follow it, up to x4 as the sparse grass.
+//
+// What the game does with them (P = a prop model of the map object M; both chunks come through the chunk reader gfx_ns2.cpp hooks):
+//  - the prop chunk /seamwork/inst/out/<n>.te has the distance table: per prop a run of {radius, distance, model}, near to far. Every frame
+//    fn 0x73e7c0 takes the first one that reaches the camera's distance, straight from the chunk ([P+0x30] props, [P+0x38] distances);
+//  - the placement chunk /seamwork/inst/pos/<n>.et has the placements (112 bytes) and a tree of culling nodes (32 bytes: centre, radius,
+//    largest distance squared at +16). fn 0x73e6c0 leaves out a node beyond that distance, so it has to grow with the table.
+// So both are written: at load (before the game parses the chunk) and live, by M's own update (vtable slot 2) before the game's part of it.
+// Every way to unload a prop model or a placement chunk (fn 0x6cc500, 0x73d920 -> 0x6c3ed0) is inside M's slots 0, 1, 2, 3 and 8, which
+// gfx_ns2.cpp wraps, so nothing goes away meanwhile. Before a write the owner is looked up from M's own list:
+//   P in the list [M+0x1030] (next [P+8]), loaded ([P+0x48]); its block B = [P+0x108], buffer [B+0x18] = [P+0x20] = the .te;
+//   placement k of [te+0x3c]: Q = [P+0x118] + 0x88 (k + 1), its block [Q+0x50], buffer [block+0x18] = the .et.
+// A chunk without an owner is not written: it is not attached yet (asked again at the next updates) or gone (dropped after kTries).
+// The number of props drawn has limits the game does not check; docs/re/props.md has them, and the listed prop stays far below at x4.
+#include "features/prop_distance.h"
+
+#include "features/prop_distance_rules.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <mutex>
+#include <string>
+
+#include "nxrt/log.h"
+#include "nxrt/memory.h"
+
+namespace xc1de_prop_distance {
+namespace {
+
+using rules::Prop;
+
+struct Chunk {
+    const Prop *prop = nullptr;
+    bool table = false;   // the .te, else the .et
+    uint64_t dest = 0, size = 0;
+    std::vector<rules::Value> values;
+    float factor = 1.f;
+    int tries = 0;        // updates that wanted to write it and found no owner
+    std::string name;
+};
+constexpr int kTries = 1200;
+constexpr int kMaxModels = 256;
+
+std::mutex g_mu;                       // the list below; never held across game code
+std::vector<Chunk> g_chunks;
+std::atomic<int> g_count{0};
+std::atomic<bool> g_armed{false};
+
+bool ends_with(const char *name, const char *dir, const char *file) {
+    const size_t d = std::strlen(dir);
+    return !std::strncmp(name, dir, d) && !std::strcmp(name + d, file);
+}
+const Prop *find(const char *name, uint64_t size, bool *table) {
+    for (const Prop &p : rules::kProps) {
+        if (size == p.te_size && ends_with(name, "/seamwork/inst/out/", p.te)) return *table = true, &p;
+        if (size == p.et_size && ends_with(name, "/seamwork/inst/pos/", p.et)) return *table = false, &p;
+    }
+    return nullptr;
+}
+
+bool read(uint64_t a, void *out, size_t n) {   // fails instead of faulting
+    SIZE_T got = 0;
+    return a && ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<LPCVOID>(a), out, n, &got) && got == n;
+}
+uint64_t ptr(uint64_t a) {
+    uint64_t v = 0;
+    return read(a, &v, 8) ? v : 0;
+}
+
+// Does a loaded prop model of m hold the buffer dest (as its table, or as one of its placement chunks)?
+bool owned(uint64_t m, uint64_t dest, bool table) {
+    uint64_t p = ptr(m + 0x1030);
+    for (int i = 0; p && i < kMaxModels; ++i, p = ptr(p + 8)) {
+        const uint64_t te = ptr(p + 0x48) ? ptr(p + 0x20) : 0;
+        if (!te || ptr(ptr(p + 0x108) + 0x18) != te) continue;
+        if (table) {
+            if (te == dest) return true;
+            continue;
+        }
+        uint32_t n = 0;
+        const uint64_t q = ptr(p + 0x118);
+        if (!q || !read(te + 0x3c, &n, 4) || n > 1024) continue;
+        for (uint32_t k = 1; k <= n; ++k) {
+            const uint64_t block = ptr(q + 0x88ull * k + 0x50);
+            if (block && ptr(block + 0x18) == dest) return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+bool install(uint64_t main_base) {
+    struct Word { uint64_t off; uint32_t word; };
+    static constexpr Word kCheck[] = {
+        {0x73e7ec, 0xa9436409},   // ldp x9, x25, [x0, #0x30]: the prop table and the distance table
+        {0x73e8a4, 0xbc5fc329},   // ldur s9, [x25, #-4]: a distance
+        {0x73e70c, 0xbd401282},   // ldr s2, [x20, #0x10]: a node's largest distance squared
+        {0x6ccb4c, 0xf9481815},   // ldr x21, [x0, #0x1030]: M's prop models
+        {0x73da3c, 0xf9402901},   // ldr x1, [x8, #0x50]: a placement chunk's block
+    };
+    for (const Word &w : kCheck) {
+        uint32_t v = 0;
+        if (!nxrt::mem::is_mapped(main_base + w.off, 4) || !read(main_base + w.off, &v, 4) || v != w.word) {
+            NXLOG_W("xc1de", "graphics: prop distance: main+0x%llx is 0x%08x, not the expected code (another build?): the listed props keep the "
+                    "console's distances", static_cast<unsigned long long>(w.off), v);
+            return false;
+        }
+    }
+    g_armed.store(true);
+    return true;
+}
+
+bool listed(const char *name, uint64_t size) {
+    bool table = false;
+    return g_armed.load(std::memory_order_relaxed) && find(name, size, &table) != nullptr;
+}
+
+void loaded(const char *name, uint64_t dest, uint64_t size, float f) {
+    Chunk c;
+    c.prop = find(name, size, &c.table);
+    if (!c.prop) return;
+    auto *d = reinterpret_cast<uint8_t *>(dest);
+    const rules::Plan plan = c.table ? rules::plan_table(d, size, *c.prop, &c.values) : rules::plan_nodes(d, size, *c.prop, &c.values);
+    if (plan != rules::Plan::Ok) {
+        NXLOG_W("xc1de", "graphics: prop distance: %s has the size of %s's but %s: left alone (prop %u keeps the console's distances)", name,
+                c.prop->map, rules::plan_text(plan), c.prop->prop);
+        return;
+    }
+    c.dest = dest, c.size = size, c.name = name;
+    const int n = rules::write(d, &c.values, f);
+    c.factor = f;
+    NXLOG_I("xc1de", "graphics: prop distance: %s of %s: prop %u x%.2g: %d of %d %s raised", name, c.prop->map, c.prop->prop,
+            static_cast<double>(f), n, static_cast<int>(c.values.size()), c.table ? "distance(s)" : "culling node distance(s)");
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_chunks.push_back(std::move(c));
+    g_count.store(static_cast<int>(g_chunks.size()));
+}
+
+void forget(uint64_t dest, uint64_t size) {
+    if (!g_count.load(std::memory_order_relaxed)) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    std::erase_if(g_chunks, [&](const Chunk &c) { return dest < c.dest + c.size && c.dest < dest + size; });
+    g_count.store(static_cast<int>(g_chunks.size()));
+}
+
+void apply(uint64_t m, float f) {
+    if (!g_count.load(std::memory_order_relaxed)) return;
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (auto it = g_chunks.begin(); it != g_chunks.end();) {
+        Chunk &c = *it;
+        if (c.factor == f) { ++it; continue; }
+        const bool mine = owned(m, c.dest, c.table);
+        if (!mine && ++c.tries < kTries) { ++it; continue; }
+        if (!mine || !rules::unchanged(reinterpret_cast<const uint8_t *>(c.dest), c.values)) {
+            NXLOG_I("xc1de", "graphics: prop distance: %s of %s at 0x%llx is no longer loaded: record dropped", c.name.c_str(), c.prop->map,
+                    static_cast<unsigned long long>(c.dest));
+            it = g_chunks.erase(it);
+            continue;
+        }
+        const int n = rules::write(reinterpret_cast<uint8_t *>(c.dest), &c.values, f);
+        NXLOG_I("xc1de", "graphics: prop distance: %s of %s: prop %u x%.2g -> x%.2g live: %d %s changed", c.name.c_str(), c.prop->map, c.prop->prop,
+                static_cast<double>(c.factor), static_cast<double>(f), n, c.table ? "distance(s)" : "culling node distance(s)");
+        c.factor = f, c.tries = 0;
+        ++it;
+    }
+    g_count.store(static_cast<int>(g_chunks.size()));
+}
+
+}  // namespace xc1de_prop_distance

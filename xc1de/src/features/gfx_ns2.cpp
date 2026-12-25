@@ -16,7 +16,7 @@
 //    the next start.
 //
 // 3. [xc1de] grass_distance: the map's own grass distances, scaled as each area loads (entry hooks on the chunk decompressors) and
-//    live when the setting changes (see section 3).
+//    live when the setting changes (see section 3). The few map props listed in prop_distance.cpp follow it (issue 0137).
 //
 // 4. The sun-shadow resolve's filter constants under [gfx] shadow_scale 2 / 4 (issue 0046, section 4).
 //
@@ -28,6 +28,7 @@
 #include "features/fx_arena_rules.h"
 #include "features/grass_cull.h"
 #include "features/grass_draw.h"
+#include "features/prop_distance.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1174,7 +1175,8 @@ inline void arm_live(uint64_t main_base) {
 //   The F1 page and the watcher only post the wanted factor (g_grass_want + g_grass_gen); g_fol_mu is never held across game code.
 //   [xc1de] grass_distance = 1 .. 8  how far grass, flowers and scattered rocks are drawn
 // (draw_distance and lod_distance, the prop LOD tables of /seamwork/inst/out/*.te, were removed in issue 0032: no visible effect, the
-// far scenery is terrain and map models they did not reach.)
+// far scenery is terrain and map models they did not reach. The culling nodes of the placement chunks keep the console's distances too,
+// which 0032 did not know: prop_distance.cpp writes both, for the few props it lists.)
 constexpr uint64_t kChunkInflate = 0x982c40, kChunkZstd = 0x982de0;
 constexpr uint64_t kGrassLevelObj = 0xc0fd10;   // fn 0x675bb0 returns [main+0xc0fd10]; fn 0x69fc60 adds its [+0x3b18] to each level
 constexpr uint64_t kMapVtable = 0xbbaef8;       // M's vtable (slots 0, 1, 2, 3, 8: 0x6c4450, 0x6c45e0, 0x6c5a00, 0x6c6520, 0x6c47e0)
@@ -1472,6 +1474,9 @@ inline void busy_done(uint64_t m) {   // g_fol_mu held
 
 inline bool g_grass_live_armed() { return g_grass_live.load(std::memory_order_relaxed); }
 
+// The factor of the listed props (prop_distance.cpp): the setting, at most x4. Not held for the effect arena: their instances do not use it.
+inline float prop_factor(float want) { return (std::min)(want, kGrassSparseMax); }
+
 // Posts the setting for the game thread (any thread: the F1 page, the watcher). Nothing is written here.
 inline void grass_post() {
     g_grass_want.store(grass_setting(), std::memory_order_relaxed);
@@ -1760,6 +1765,7 @@ inline void map_update(::Ctx *c) {   // slot 2
         MapState &st = map_of(m);   // grass_apply leaves g_maps alone
         const uint64_t gen = g_grass_gen.load(std::memory_order_acquire);
         if (st.busy == 0 && gen != st.done && g_fol_bound.load(std::memory_order_relaxed)) grass_apply(m), st.done = gen;
+        if (st.busy == 0) xc1de_prop_distance::apply(m, prop_factor(g_grass_want.load(std::memory_order_relaxed)));   // nothing to do: one load
         ++st.busy;
     }
     g_map_orig[2](c);
@@ -1866,8 +1872,15 @@ inline int chunk_hook(::Ctx *c, uint64_t, void *) {
             std::lock_guard<std::mutex> lk(g_fol_mu);
             foliage_forget(dest, size);
         }
-        return 0;
+        xc1de_prop_distance::forget(dest, size);
+        if (!size || !xc1de_prop_distance::listed(name, size) || !nxrt::mem::is_mapped(dest, size)) return 0;
+        t_in_chunk = true;
+        fn(c);
+        t_in_chunk = false;
+        if (static_cast<uint32_t>(c->x[0]) == 0) xc1de_prop_distance::loaded(name, dest, size, prop_factor(grass_setting()));
+        return 1;
     }
+    xc1de_prop_distance::forget(dest, size);
     if (!size || !nxrt::mem::is_mapped(dest, size)) return 0;
     check_ssr_site();   // section 2: an area load comes after the title's 3D scene
     if (!g_chunk_seen.exchange(true))
@@ -1913,6 +1926,7 @@ struct GrassProbe {
     int min_free = -1, max_free = -1;
     uint64_t min_bytes = ~0ull, max_bytes = 0, min_largest = ~0ull;   // issue 0037: free bytes ([node+0x1c], u32) and the largest node
     uint32_t stream_max = 0, stream_room = 0;   // issue 0057: the frame instance stream W, most bytes written in a frame / a frame's room
+    uint32_t inst_blocks = 0, inst_bytes = 0;   // issue 0137: the model instances' per-frame constants, most in a frame (room: 768 blocks, 512 KiB)
     std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
 };
 inline void grass_probe_tick(GrassProbe &p) {
@@ -1937,6 +1951,13 @@ inline void grass_probe_tick(GrassProbe &p) {
         uint32_t w[3] = {};   // size, a frame's half, bytes written this frame
         const uint64_t sw = xc1de_fx_arena::last_stream();
         if (sw && guest_read(sw, w, sizeof w) && w[1] == w[0] / 2) p.stream_max = (std::max)(p.stream_max, w[2]), p.stream_room = w[1];
+    }
+    {   // issue 0137: the model instances' per-frame constants (V = [[renderer+0x88]+0x40]: +8 blocks, +0xc bytes; unchecked by the game)
+        uint64_t r = 0, ctx = 0, v = 0;
+        uint32_t n[2] = {};
+        if (guest_read(g_grass_main + kGrassLevelObj, &r, 8) && r && guest_read(r + 0x88, &ctx, 8) && ctx && guest_read(ctx + 0x40, &v, 8) &&
+            v && guest_read(v + 8, n, sizeof n))
+            p.inst_blocks = (std::max)(p.inst_blocks, n[0]), p.inst_bytes = (std::max)(p.inst_bytes, n[1]);
     }
     if (p.samples % 100 == 1) {   // count the free nodes now and then
         int n = 0;
@@ -1971,16 +1992,17 @@ inline void grass_probe_tick(GrassProbe &p) {
     }
     const bool counted = p.walks != 0;
     NXLOG_I("xc1de", "grass probe: X 0x%llx: pool empty in %llu of %llu samples, free nodes %d..%d, free KiB %llu..%llu of %llu, "
-            "largest free node KiB >= %llu (%llu counts); stream max %u KiB of %u (%u instances); largest list %u instances; radii%s",
+            "largest free node KiB >= %llu (%llu counts); model constants %u of 768 blocks, %u KiB of 512; stream max %u KiB of %u (%u instances); largest list %u instances; radii%s",
             static_cast<unsigned long long>(p.x), static_cast<unsigned long long>(p.empty), static_cast<unsigned long long>(p.samples),
             p.min_free, p.max_free, static_cast<unsigned long long>(counted ? p.min_bytes >> 10 : 0),
             static_cast<unsigned long long>(p.max_bytes >> 10), static_cast<unsigned long long>(xc1de_fx_arena::pool_bytes(p.x) >> 10),
             static_cast<unsigned long long>(counted ? p.min_largest >> 10 : 0),
-            static_cast<unsigned long long>(p.walks), p.stream_max >> 10, p.stream_room >> 10, p.stream_max / 0x38, xc1de_grass_draw::take_max_list_sum(), radii.empty() ? " (no chunk)" : radii.c_str());
+            static_cast<unsigned long long>(p.walks), p.inst_blocks, p.inst_bytes >> 10, p.stream_max >> 10, p.stream_room >> 10, p.stream_max / 0x38, xc1de_grass_draw::take_max_list_sum(),
+            radii.empty() ? " (no chunk)" : radii.c_str());
     p.samples = p.empty = p.walks = 0;
     p.min_free = p.max_free = -1;
     p.min_bytes = p.min_largest = ~0ull, p.max_bytes = 0;
-    p.stream_max = 0;
+    p.stream_max = p.inst_blocks = p.inst_bytes = 0;
 }
 
 // Posts config changes for the game thread (the F1 page posts itself; this also catches config_set from the dev panel or a test
@@ -2084,6 +2106,7 @@ inline void arm_map_distances(uint64_t main_base) {
     nxrt::hook_add_entry(main_base + kChunkInflate, chunk_hook<0>);
     nxrt::hook_add_entry(main_base + kChunkZstd, chunk_hook<1>);
     const bool live = arm_grass_live(main_base);
+    xc1de_prop_distance::install(main_base);   // the listed props follow the setting (without the live part: at the next area load)
     if (const int64_t hold = nxrt::config_get_int("xc1de", "grass_hold_s", 0); hold > 0) {
         g_grass_hold_end = std::chrono::steady_clock::now().time_since_epoch().count() +
                            std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::seconds(hold)).count();

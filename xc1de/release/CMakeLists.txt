@@ -75,6 +75,7 @@ add_library(xc1de_rt SHARED
     "${XC1DE_ROOT}/xc1de/src/features/input.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/pose_blend.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/prompts.cpp"
+    "${XC1DE_ROOT}/xc1de/src/features/prop_distance.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/shader_prepare.cpp"
     "${XC1DE_ROOT}/xc1de/src/features/ui_lerp.cpp"
     "${XC1DE_ROOT}/xc1de/src/opus301.cpp"
@@ -131,6 +132,12 @@ add_test(NAME xc1de_fx_arena_rules COMMAND xc1de_fx_arena_rules_test)
 add_executable(xc1de_grass_draw_rules_test EXCLUDE_FROM_ALL "${XC1DE_ROOT}/xc1de/tests/grass_draw_rules_test.cpp")
 target_include_directories(xc1de_grass_draw_rules_test PRIVATE "${XC1DE_ROOT}/xc1de/src")
 add_test(NAME xc1de_grass_draw_rules COMMAND xc1de_grass_draw_rules_test)
+
+# No-game test of the listed props' distance tables and culling nodes (features/prop_distance_rules.h, header-only; issue 0137):
+#   cmake --build <build> --target xc1de_prop_distance_rules_test && ctest --test-dir <build> -R xc1de_prop_distance_rules
+add_executable(xc1de_prop_distance_rules_test EXCLUDE_FROM_ALL "${XC1DE_ROOT}/xc1de/tests/prop_distance_rules_test.cpp")
+target_include_directories(xc1de_prop_distance_rules_test PRIVATE "${XC1DE_ROOT}/xc1de/src")
+add_test(NAME xc1de_prop_distance_rules COMMAND xc1de_prop_distance_rules_test)
 
 # No-game equivalence test of the host pose blend against the lifted function (features/pose_blend_core.h; issue 0075). The lifted
 # function is copied out of the local lift at build time (never committed); without a lift the test prints SKIPPED and passes:
