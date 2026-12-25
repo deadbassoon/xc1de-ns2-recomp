@@ -1,0 +1,31 @@
+# Issue 0056: the dense grass range on its own ([xc1de] grass_distance = 1), one camera, changed live. Gaur Plain loads while grass is
+# held ([xc1de] grass_hold_s, debug: as if the enlarged effect arena came late), so the ring starts at the console's 50 and grows to
+# 200 once the hold ends; then the option goes 1x and back to 4x. dl_held and dl_1x show the near ring only, dl_4x and dl_4x_again the
+# far grass (same view: compare them). Radii from the log: tests\tt\dense_live_check.py.
+#   powershell -File tools\dev\agent-run.ps1 -Save gaur-plain -Script tests\tt\dense_live.tt -Seconds 240 -DebugMode -Set xc1de.fps=120,xc1de.grass_distance=1,xc1de.grass_dense=4,xc1de.grass_hold_s=160
+#   py -3 tests\tt\dense_live_check.py <run folder>
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 45000
+@log DENSE_LIVE held
+@shot dl_held
+@sleep 40000
+@log DENSE_LIVE 4x
+@shot dl_4x
+@config xc1de grass_dense 1
+@sleep 8000
+@log DENSE_LIVE 1x
+@shot dl_1x
+@config xc1de grass_dense 4
+@sleep 8000
+@log DENSE_LIVE 4x again
+@shot dl_4x_again
+@sleep 3000
+@pass

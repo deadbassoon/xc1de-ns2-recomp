@@ -1398,20 +1398,14 @@ inline float grass_dense_goal(float f) {
     if (s <= 0.0) return (std::clamp)(f, 1.f, kGrassDenseConsolePool);
     return (std::clamp)(static_cast<float>(s), 1.f, (std::max)(1.f, (std::min)(static_cast<float>(s), grass_dense_cap())));
 }
-// What is written now: the same, but 1 while the enlarged arena is not ready for a ring of its own (a held load).
-// Only a raise waits (fx_arena.cpp rule 5: grass once raised stays raised): g_dense_up is the last ring factor written while the arena
-// was ready, and without it the ring is at most that.
-inline std::atomic<float> g_dense_up{1.f};
-inline float grass_dense(float f) {
-    const float goal = grass_dense_goal(f);
-    if (grass_dense_setting() <= 0.0 || goal <= 1.f) return goal;
-    if (grass_arena_ready()) {
-        g_dense_up.store(goal, std::memory_order_relaxed);
-        return goal;
-    }
-    return (std::min)(goal, g_dense_up.load(std::memory_order_relaxed));
+// The radius a converted dense group gets now, cur being the one it has. A ring of its own ([xc1de] grass_dense) grows only while the
+// enlarged effect arena is in place (fx_arena.cpp rule 5); without it a raised ring stays and a new chunk's starts at the console's 50.
+// The hold is per chunk: an area loaded while the arena is late must not take over the ring of the one before it.
+inline float grass_dense_radius(float f, float cur) {
+    const float r = kGrassDenseRadius * grass_dense_goal(f);
+    if (grass_dense_setting() <= 0.0 || r <= kGrassDenseRadius || grass_arena_ready()) return r;
+    return (std::min)(r, (std::max)(cur, kGrassDenseRadius));
 }
-inline float grass_dense_radius(float f) { return kGrassDenseRadius * grass_dense(f); }
 static_assert(kGrassDenseRadius * kGrassDenseMax <= kGrassGridMax, "the dense ring must fit the grid cap");
 
 // A material's fade end (issue 0037): scaled by the full factor (up to 300); a (0, 0) record means the game's 7000/8000 default and
@@ -1522,7 +1516,7 @@ inline bool grass_relevel_due(const FoliageChunk &c, int bias) {
 // A converted dense group's radius is not the one factor f gives now (the dense cap changed, fx_arena.cpp rule 8): grass_apply rewrites it.
 inline bool grass_dense_due(const FoliageChunk &c, float f) {
     for (uint64_t i = 0; i < c.lay.groups; ++i)
-        if (c.dense[i] == kDenseConverted && c.radius_now[i] != grass_dense_radius(f)) return true;
+        if (c.dense[i] == kDenseConverted && c.radius_now[i] != grass_dense_radius(f, c.radius_now[i])) return true;
     return false;
 }
 inline void foliage_write(FoliageChunk &c, float f, bool live, int bias, GrassWrite *w) {
@@ -1551,7 +1545,7 @@ inline void foliage_write(FoliageChunk &c, float f, bool live, int bias, GrassWr
                 } else
                     ++w->held, ++relevel_skipped;   // out of range: left as it is (counted with the held groups)
             }
-            const float r = grass_dense_radius(f);
+            const float r = grass_dense_radius(f, cur);
             if (r != cur) chunk_put(d, c.lay.recs + 12 * i + 8, r), c.radius_now[i] = r, ++w->groups, w->dense_from = cur, w->dense_to = r;
             continue;
         }
@@ -1566,9 +1560,11 @@ inline void foliage_write(FoliageChunk &c, float f, bool live, int bias, GrassWr
     // while any group is held the ends are capped at the largest radius in effect (the material -> group link is not known).
     // bias0 moves only when every converted group took the new bias; a skipped one keeps the chunk due (grass_relevel_due).
     if (live && bias >= 0 && w->relevel && !relevel_skipped) c.bias0 = bias;
-    // The materials' fade ends follow the larger reach: the grass factor or the dense ring's (issue 0056 review: a ring of 200 faded at
-    // the console's 20 to 80 shows nothing of its far grass).
-    const float fm = (std::max)(f, grass_dense(f));
+    // The materials' fade ends follow the larger reach: the grass factor or that of the dense ring as it is now (issue 0056 review: a
+    // ring of 200 faded at the console's 20 to 80 shows nothing of its far grass). Without a converted ring they follow f alone.
+    float fm = f;
+    for (uint64_t i = 0; i < c.lay.groups; ++i)
+        if (c.dense[i] == kDenseConverted) fm = (std::max)(fm, c.radius_now[i] / kGrassDenseRadius);
     float cap = 0.f;
     if (nheld)
         for (uint64_t i = 0; i < c.lay.groups; ++i) cap = (std::max)(cap, c.radius_now[i]);
@@ -1610,7 +1606,7 @@ inline void foliage_forget(uint64_t a, uint64_t n) {
 // The dense groups (kind 3, cell select +5 neither 1 nor 2: 5-unit cells, radius forced to 50) of a chunk the game has not parsed yet:
 // converted to 10-unit cells when the setting's dense factor is above 1 and it can be applied (the enlarged effect arena can come:
 // held loads convert too, the arena is only late), else kept. On 10-unit cells fn 0x6a3ba0 reads the data radius (10 on the maps
-// read), so a converted group's radius is always ours: foliage_record writes grass_dense_radius(f) right after (50 while held).
+// read), so a converted group's radius is always ours: foliage_write puts grass_dense_radius there right after (50 while held).
 // The record is {u8 level, u8 kind, .., u8 cell select at +5, .., f32 radius at +8}; fn 0x69fc60 adds the level bias and caps the sum at 60, so the level is
 // set to 2 x (level + bias) - bias: twice the samples a side on twice the cell, the console's spacing. Returns the converted count;
 // *why says why none was (no dense group: nullptr).
@@ -1671,7 +1667,8 @@ inline void foliage_record(uint64_t dest, uint64_t size, const FoliageLayout &la
     foliage_write(c, f, false, 0, &w);   // also at f = 1: a converted dense group gets radius 50 (x1 leaves everything else as it is)
     char dense[160] = "none";
     if (dn) std::snprintf(dense, sizeof dense, "radius %.0f (%d group(s) to 10-unit cells, level %d -> %d at bias %d, console 50)",
-                          static_cast<double>(grass_dense_radius(f)), dn, lv_from, lv_to, c.bias0);
+                          static_cast<double>(c.radius_now[static_cast<size_t>(std::find(c.dense.begin(), c.dense.end(), static_cast<uint8_t>(kDenseConverted)) - c.dense.begin())]),
+                          dn, lv_from, lv_to, c.bias0);
     else if (kept) std::snprintf(dense, sizeof dense, "%s", kept);
     NXLOG_I("xc1de", "graphics: grass: %s: x%.2g: %d of %d grid radius(es), %d of %d fade distance(s) raised, %d of %d material fade end(s) raised; "
             "dense ring: %s; setting x%.2g%s", name, static_cast<double>(f), w.groups, static_cast<int>(lay.groups), w.layers,
