@@ -691,10 +691,23 @@ NGD_FMA int hook(::Ctx *c, uint64_t, void *) {
         uint32_t cur = g_max_sum.load(std::memory_order_relaxed);
         while (sum > cur && !g_max_sum.compare_exchange_weak(cur, sum, std::memory_order_relaxed)) {}
     }
-    if (g_table.load(std::memory_order_acquire) != 2 && !fill_table(c)) return 0;
-    if (g_ab) return run_ab(c);
+    const bool ready = g_table.load(std::memory_order_acquire) == 2 || fill_table(c);
+    if (ready && g_ab) return run_ab(c);
     Counts k;
-    return run_native(c, &k) ? 1 : 0;
+    if (ready && run_native(c, &k)) return 1;
+    if (!g_orig) return 0;
+    // The lifted function runs, and the game's stream cursor moves on by the list's u16 count: past 65535 it is short by the wrap
+    // (issue 0056). A split list is laid out by the bucket counts, so the cursor is corrected by their 32-bit sum.
+    const uint64_t L = c->x[1], W = c->x[3];
+    uint32_t sum = 0;
+    const uint32_t cnt = rd<uint16_t>(L + 0x20);
+    if (cnt && (rd<uint16_t>(L + 0x22) & 4)) {
+        const uint64_t A = rd<uint64_t>(L), B = rd<uint64_t>(L + 0x10);
+        for (uint32_t i = 0; i < kBuckets; ++i) sum += rd<uint16_t>(A + i * 2) + rd<uint16_t>(B + i * 2);
+    }
+    call_lifted(c);
+    if (sum > 0xffffu && sum > cnt) wr<uint32_t>(W + 8, rd<uint32_t>(W + 8) + (sum - cnt) * kSlot);
+    return 1;
 }
 
 __attribute__((target("xsave"))) bool cpu_has_fma() {

@@ -1374,6 +1374,16 @@ inline float grass_dense_cap() {
     double cap = reserved > kGrassDenseConsolePool ? reserved : kGrassDenseConsolePool;
     if (!host && cap > 2.5) cap = 2.5;
     cap = (std::min)(cap, static_cast<double>(kGrassDenseMax));
+    // The ring's lists take the same effect arena as the grass (an instance is 8 bytes of it, grass_arena_max): the explicit range is
+    // limited by it as grass_setting() is.
+    const double arena = (std::max)(1.0, static_cast<double>(grass_arena_max()));
+    if (cap > arena) {
+        static std::atomic<bool> told_a{false};
+        if (!told_a.exchange(true))
+            NXLOG_W("xc1de", "graphics: [xc1de] grass_dense = %.3g needs a %u KiB effect arena ([xc1de] fx_arena_kb): x%.3g with this one",
+                    cap, static_cast<unsigned>(cap * cap * 128.0), arena);
+        cap = arena;
+    }
     static std::atomic<int> told{-1};
     static std::atomic<int> lines{0};
     const int code = static_cast<int>(cap * 100.0);
@@ -1389,8 +1399,17 @@ inline float grass_dense_goal(float f) {
     return (std::clamp)(static_cast<float>(s), 1.f, (std::max)(1.f, (std::min)(static_cast<float>(s), grass_dense_cap())));
 }
 // What is written now: the same, but 1 while the enlarged arena is not ready for a ring of its own (a held load).
+// Only a raise waits (fx_arena.cpp rule 5: grass once raised stays raised): g_dense_up is the last ring factor written while the arena
+// was ready, and without it the ring is at most that.
+inline std::atomic<float> g_dense_up{1.f};
 inline float grass_dense(float f) {
-    return grass_dense_setting() > 0.0 && grass_dense_goal(f) > 1.f && !grass_arena_ready() ? 1.f : grass_dense_goal(f);
+    const float goal = grass_dense_goal(f);
+    if (grass_dense_setting() <= 0.0 || goal <= 1.f) return goal;
+    if (grass_arena_ready()) {
+        g_dense_up.store(goal, std::memory_order_relaxed);
+        return goal;
+    }
+    return (std::min)(goal, g_dense_up.load(std::memory_order_relaxed));
 }
 inline float grass_dense_radius(float f) { return kGrassDenseRadius * grass_dense(f); }
 static_assert(kGrassDenseRadius * kGrassDenseMax <= kGrassGridMax, "the dense ring must fit the grid cap");
@@ -1547,12 +1566,15 @@ inline void foliage_write(FoliageChunk &c, float f, bool live, int bias, GrassWr
     // while any group is held the ends are capped at the largest radius in effect (the material -> group link is not known).
     // bias0 moves only when every converted group took the new bias; a skipped one keeps the chunk due (grass_relevel_due).
     if (live && bias >= 0 && w->relevel && !relevel_skipped) c.bias0 = bias;
+    // The materials' fade ends follow the larger reach: the grass factor or the dense ring's (issue 0056 review: a ring of 200 faded at
+    // the console's 20 to 80 shows nothing of its far grass).
+    const float fm = (std::max)(f, grass_dense(f));
     float cap = 0.f;
     if (nheld)
         for (uint64_t i = 0; i < c.lay.groups; ++i) cap = (std::max)(cap, c.radius_now[i]);
     for (uint64_t i = 0; i < c.lay.nmats; ++i) {
         if (!c.mok[i]) continue;
-        float v = grass_mat_end(c.mstart[i], c.mend0[i], f);
+        float v = grass_mat_end(c.mstart[i], c.mend0[i], fm);
         if (nheld && v > c.mend0[i]) v = (std::max)(c.mend0[i], (std::min)(v, cap));
         if (v != c.mend_now[i]) chunk_put(d, c.lay.mats + 0x34 * i + 0x1c, v), c.mend_now[i] = v, ++w->mats;
     }
