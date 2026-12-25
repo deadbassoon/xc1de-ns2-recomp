@@ -7673,10 +7673,9 @@ void do_copy_texture_texture(const P_CopyTexTex& p) {
     const VkImageAspectFlags sa = tex_aspect(s), da = tex_aspect(d);
     const bool same_size = sr.w == dr.w && sr.h == dr.h && sr.d == dr.d;
     const bool same_fmt = tex_vk_format(s) == tex_vk_format(d);
-    if (!same_fmt && tex_promoted_packed(s) && d->fmt && d->fmt->vk != VK_FORMAT_B10G11R11_UFLOAT_PACK32) {   // issue 0136: the float16 image's alpha is not the NVN texture's (1)
-        log_once("copy-promoted-alpha", "CopyTextureToTexture from a texture kept as float16 into one with alpha: skipped");
-        return;
-    }
+    // issue 0136: the colour is right (the blit below converts); the alpha that arrives is the one the game's shader wrote, not the 1 of an R11G11B10F texture
+    if (!same_fmt && tex_promoted_packed(s) && d->fmt && d->fmt->vk != VK_FORMAT_B10G11R11_UFLOAT_PACK32)
+        log_once("copy-promoted-alpha", "CopyTextureToTexture from a texture kept as float16 into one with alpha: alpha is the shader's, not 1");
     // MIRROR_X/Y/Z: the 2D engine writes the region reversed along that axis (a blit with the destination corners swapped)
     const uint32_t mirror = p.flags & (NVN_COPY_FLAGS_MIRROR_X_BIT | NVN_COPY_FLAGS_MIRROR_Y_BIT | NVN_COPY_FLAGS_MIRROR_Z_BIT);
     if (mirror) log_once("copy-mirror", "CopyTextureToTexture with mirror flags: copied as a mirrored blit");
@@ -7724,7 +7723,10 @@ void do_downsample(const P_Downsample& p) {
     if (!s || !d || !tex_gpu(s) || !tex_gpu(d)) return;
     end_pass();
     if (tex_is_depth(s)) { note_unsupported("Downsample of a depth texture"); return; }
-    if (tex_vk_format(s) != tex_vk_format(d)) { log_once("downsample-format", "Downsample between textures of different image formats (one kept as float16): skipped"); return; }
+    if (tex_vk_format(s) != tex_vk_format(d) && (tex_promoted(s) || tex_promoted(d))) {   // issue 0136: a resolve needs one format; other pairs go on as before
+        log_once("downsample-format", "Downsample between a texture kept as float16 and one that is not: skipped");
+        return;
+    }
     tex_transition(s, *F, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     tex_transition(d, *F, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     tex_mark_gpu_written(d);
