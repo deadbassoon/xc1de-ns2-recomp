@@ -1859,7 +1859,7 @@ bool tex_promote_float(Texture* t, Frame& f, const char* why, bool packed_only) 
         g->float_tried = true;   // not tried again
         return false;
     }
-    NXLOG_I(kTag, "texture %u: %s %ux%u now float16 for the HDR scene (%s)", t->id, g->fmt ? g->fmt->name : "?", s.base.width, s.base.height, why);
+    NXLOG_I(kTag, "texture %u: %s %ux%u now float16 (%s)", t->id, g->fmt ? g->fmt->name : "?", s.base.width, s.base.height, why);
     swap_image(t, g, f, s, ni, kFloat);
     g->format = kFloat;
     g->promoted = true;
