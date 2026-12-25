@@ -1065,10 +1065,10 @@ inline constexpr nxrt::play::GameOption kGfxOptions[] = {
      kDistValues, kDistZh, kDistEn, 7, true},
     {"xc1_grass_dense", "xc1de", "grass_dense", "茂密草地范围", "Dense grass range",
      "身边茂密高草的范围，与草地距离无关：「随草地距离」时它最多跟到 1.5 倍；其余选项固定为所选倍数。超过 1.5 倍时游戏启动时会预留更多内存（2 倍约 +29 MB，"
-     "4 倍约 +57 MB 内存），因此要调到比本次启动时更大的范围需重启；更小的范围实时生效。范围越大越占用 CPU 与 GPU，草多的地方尤甚。",
+     "4 倍约 +57 MB 内存），因此要调到比本次启动时更大的范围需重启；更小的范围随移动生效。范围越大越占用 CPU 与 GPU，草多的地方尤甚。",
      "How far the dense, tall grass around you reaches, independent of Grass distance: Auto follows it up to 1.5x, the other steps are "
      "fixed. Past 1.5x the game reserves more memory as it starts (about 29 MB more at 2x, 57 MB at 4x), so a range larger than this "
-     "start's needs a restart; a smaller one applies live. A larger range costs more CPU and GPU time, most in grassy areas.",
+     "start's needs a restart; a smaller one applies as you move. A larger range costs more CPU and GPU time, most in grassy areas.",
      kDenseValues, kDenseZh, kDenseEn, 7, true},
     {"xc1_cloud_shadows", "xc1de", "cloud_shadows", "云影", "Cloud shadows", "地面上移动的云影。重启后生效。",
      "Moving cloud shadows on the ground. Takes effect after a restart.", kOffValues, kOffZh, kOffEn, 2, false},
@@ -1099,7 +1099,7 @@ inline void option_saved(const nxrt::play::GameOption &o, const char *value) {
         return;
     }
     if (!std::strcmp(o.key, "grass_dense")) {
-        NXLOG_I("xc1de", "graphics: grass_dense = %s: %s", value, g_grass_live_armed() ? "applies live; a range above the one reserved at start waits for a restart"
+        NXLOG_I("xc1de", "graphics: grass_dense = %s: %s", value, g_grass_live_armed() ? "applies live (as the camera moves); a range above the one reserved at start waits for a restart"
                                                                                        : "applies at the next area load");
         grass_post();
         return;
