@@ -1,0 +1,79 @@
+# Issue 0138: the same over the opening cutscene (Event Theater, no save needed), 14 traced frames with effects.
+#   powershell -File tools\dev\agent-run.ps1 -Script tests\tt\scene_float_cutscene_0138.tt -Seconds 360 -DebugMode -Set xc1de.fps=120,gfx.scene_float=1,diag.watchdog_seconds=90,nvn.trace_targets=279
+# Picture cs09 is black with the key off too (the game fades out before a flash).
+@timeout 0
+@sleep 45000
+press A for 12
+@sleep 6000
+press DOWN for 12
+@sleep 800
+press DOWN for 12
+@sleep 800
+press A for 12
+@sleep 4000
+press A for 12
+@sleep 3000
+press A for 12
+@sleep 3000
+press DOWN for 12
+@sleep 800
+press A for 12
+@log neg0138: cutscene picked
+@sleep 25000
+@shot cs00
+@sleep 400
+@shot nvntrace_cs00
+@sleep 14000
+@shot cs01
+@sleep 400
+@shot nvntrace_cs01
+@sleep 14000
+@shot cs02
+@sleep 400
+@shot nvntrace_cs02
+@sleep 14000
+@shot cs03
+@sleep 400
+@shot nvntrace_cs03
+@sleep 14000
+@shot cs04
+@sleep 400
+@shot nvntrace_cs04
+@sleep 14000
+@shot cs05
+@sleep 400
+@shot nvntrace_cs05
+@sleep 14000
+@shot cs06
+@sleep 400
+@shot nvntrace_cs06
+@sleep 14000
+@shot cs07
+@sleep 400
+@shot nvntrace_cs07
+@sleep 14000
+@shot cs08
+@sleep 400
+@shot nvntrace_cs08
+@sleep 14000
+@shot cs09
+@sleep 400
+@shot nvntrace_cs09
+@sleep 14000
+@shot cs10
+@sleep 400
+@shot nvntrace_cs10
+@sleep 14000
+@shot cs11
+@sleep 400
+@shot nvntrace_cs11
+@sleep 14000
+@shot cs12
+@sleep 400
+@shot nvntrace_cs12
+@sleep 14000
+@shot cs13
+@sleep 400
+@shot nvntrace_cs13
+@sleep 14000
+@pass
