@@ -19,8 +19,9 @@ VkFormat hdr_promote_target(VkFormat chosen, int nvn_texture_flags, bool is_2d, 
 VkComponentMapping packed_alpha_one(VkComponentMapping m);
 
 // Issue 0138: the blend factor for an attachment that was R11G11B10F and is kept as RGBA16F: the NVN format has no alpha, so its destination alpha is 1
-// (the image's stored alpha is whatever was written): DST_ALPHA becomes ONE, ONE_MINUS_DST_ALPHA becomes ZERO; other factors stay.
-VkBlendFactor packed_dst_alpha_one(VkBlendFactor f);
+// (the image's stored alpha is whatever was written): DST_ALPHA becomes ONE, ONE_MINUS_DST_ALPHA and the colour factor SRC_ALPHA_SATURATE become ZERO; other
+// factors stay. `alpha`: a factor of the alpha equation.
+VkBlendFactor packed_dst_alpha_one(VkBlendFactor f, bool alpha);
 
 // SPIR-V of the HDR variant of the fragment shader `words` (hash for the log), or false when it is not the tone-map shader / the HDR scene is off.
 bool hdr_tonemap_variant(const std::vector<uint32_t>& words, const std::string& hash, std::vector<uint32_t>& out);

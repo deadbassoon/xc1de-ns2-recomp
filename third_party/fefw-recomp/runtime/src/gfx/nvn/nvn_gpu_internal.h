@@ -269,6 +269,7 @@ struct ViewRequest {
     VkComponentMapping swizzle = {};                  // identity when all IDENTITY
     bool depth_aspect = true;                         // depth/stencil images: sample depth (true) or stencil (false)
     uint8_t component = 0;                            // the shader's sampled type: 0 unknown, 1 float, 2 sint, 3 uint (raw-bit aliases of 32-bit formats)
+    bool storage = false;                             // a storage image binding: the swizzle must stay the identity
 };
 // Creates the VkImage if needed and returns it (null when the format cannot be created: logged once; callers then bind
 // the dummy). Does not upload.
@@ -329,6 +330,12 @@ bool tex_promoted_packed(Texture* t);
 // Remakes an 8-bit RGBA UNORM render target as float16 (content blitted over), so it keeps HDR highlights above 1. No render pass open.
 // packed_only: only an R11G11B10F target (the tone map's, issue 0136), not an RGBA8 one.
 bool tex_promote_float(Texture* t, Frame& f, const char* why, bool packed_only = false);
+// Issue 0138, [gfx] scene_float. An R11G11B10F texture used as `what` (storage image, resolve, copy to or from a buffer, copy into a texture that keeps
+// alpha) needs its NVN format: it is never made a float16 scene buffer. Nothing happens for other formats.
+void tex_note_packed_use(Texture* t, const char* what);
+// Called at each draw of the tone map that samples t: true once it may be kept as float16, i.e. the GPU renders it (no CPU upload) and no such use was
+// seen for several frames.
+bool tex_scene_float_ready(Texture* t);
 // Records an upload when the texture's memory was not yet uploaded or the CPU wrote it since (and the GPU did not render it).
 // Must be called with no render pass open on `f.cb`. Leaves the image in SHADER_READ_ONLY_OPTIMAL after an upload.
 void tex_ensure_current(Texture* t, Frame& f);

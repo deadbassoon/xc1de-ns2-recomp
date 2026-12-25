@@ -588,6 +588,12 @@ bool g_trace_snap_read = false;
 std::vector<std::string> g_trace_snap_fs;
 bool g_trace_snap_sampled = false;           // [nvn] trace_snap_sampled = 1: a snapshot draw also copies the textures that draw samples
 std::vector<Texture*> g_trace_sampled;       // textures sampled by the last traced draw
+// [gfx] scene_float (issue 0138, debug key, default off): the game's linear scene buffer is kept as float16 (scene_float_for_draw).
+bool scene_float_on() {
+    static const bool on = nxrt::config_get_bool("gfx", "scene_float", false);
+    return on;
+}
+
 std::vector<Ref<Texture>> g_trace_targets;   // the colour and depth targets drawn to in the traced frame, in order of first use
 int64_t g_trace_frame = -2;
 std::vector<int64_t> g_trace_extra;   // more frames to trace
@@ -3775,8 +3781,10 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
             TexResolved tmp_img;
             const TexResolved& r = resolve_image_ref(d, tmp_img);
             if (r.tex && tex_gpu(r.tex) && tex_has_storage(r.tex)) {
+                if (scene_float_on()) tex_note_packed_use(r.tex, "a storage image");
                 ViewRequest q = make_request(b, r);
                 q.swizzle = {};
+                q.storage = true;
                 if (shader_fmt != VK_FORMAT_UNDEFINED) q.format = shader_fmt;
                 q.format = tex_storage_format(r.tex, q.format);
                 ii.imageView = tex_sampled_view(r.tex, q);
@@ -4177,12 +4185,6 @@ void bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp) {
 // ---- draws -------------------------------------------------------------------------------------------------------------------
 const ShaderInfo* tcs_now();   // the program's control shader, or the generated pass-through one (below)
 bool fs_list_matches(const char* key);   // defined with the dynamic state below
-// [gfx] scene_float (issue 0138, debug key, default off): the game's linear scene buffer is kept as float16 (scene_float_for_draw).
-bool scene_float_on() {
-    static const bool on = nxrt::config_get_bool("gfx", "scene_float", false);
-    return on;
-}
-
 bool build_key(GraphicsKey& key, VkPrimitiveTopology topo) {
     std::memset(&key, 0, sizeof key);
     key.stage[0] = S.stage[kVertex];
@@ -4269,10 +4271,10 @@ bool build_key(GraphicsKey& key, VkPrimitiveTopology topo) {
         key.blend_src_a[i] = b.src_a ? vk_blend_factor(b.src_a) : VK_BLEND_FACTOR_ONE;
         key.blend_dst_a[i] = b.dst_a ? vk_blend_factor(b.dst_a) : VK_BLEND_FACTOR_ZERO;
         if (scene_float_on() && tex_promoted_packed(S.color_tex[i].get()) && !(P.color_fmt[i] == VK_FORMAT_B10G11R11_UFLOAT_PACK32)) {   // issue 0138: blends that read destination alpha
-            key.blend_src_rgb[i] = extras::packed_dst_alpha_one(static_cast<VkBlendFactor>(key.blend_src_rgb[i]));
-            key.blend_dst_rgb[i] = extras::packed_dst_alpha_one(static_cast<VkBlendFactor>(key.blend_dst_rgb[i]));
-            key.blend_src_a[i] = extras::packed_dst_alpha_one(static_cast<VkBlendFactor>(key.blend_src_a[i]));
-            key.blend_dst_a[i] = extras::packed_dst_alpha_one(static_cast<VkBlendFactor>(key.blend_dst_a[i]));
+            key.blend_src_rgb[i] = extras::packed_dst_alpha_one(static_cast<VkBlendFactor>(key.blend_src_rgb[i]), false);
+            key.blend_dst_rgb[i] = extras::packed_dst_alpha_one(static_cast<VkBlendFactor>(key.blend_dst_rgb[i]), false);
+            key.blend_src_a[i] = extras::packed_dst_alpha_one(static_cast<VkBlendFactor>(key.blend_src_a[i]), true);
+            key.blend_dst_a[i] = extras::packed_dst_alpha_one(static_cast<VkBlendFactor>(key.blend_dst_a[i]), true);
         }
         key.blend_op_rgb[i] = b.eq_rgb ? vk_blend_op(b.eq_rgb) : VK_BLEND_OP_ADD;
         key.blend_op_a[i] = b.eq_a ? vk_blend_op(b.eq_a) : VK_BLEND_OP_ADD;
@@ -5110,7 +5112,8 @@ void temporal_for_draw(const ProgLayout& pl) {
 
 // Issue 0138, [gfx] scene_float (default off): the linear scene buffer, an R11G11B10F texture the game's tone map samples, is kept as float16 (steps of
 // one code in smooth skies). Found by its role: a 2D packed-float texture the tone-map fragment shader (hdr_is_tonemap, structural, the same in SDR
-// and HDR) samples. It is promoted at the first tone-map draw that samples it: the pass ends, the content is blitted over (this one frame keeps
+// and HDR) samples, that the GPU renders, and that no storage binding, resolve or copy uses in a way float16 breaks: it is watched for some
+// draws of the tone map first (tex_scene_float_ready). Then it is promoted at such a draw: the pass ends, the content is blitted over (this one frame keeps
 // the quantised content), and every later frame writes it as float16 from the start. A new texture after a change of resolution is found the same way.
 void scene_float_for_draw(const ProgLayout& pl) {
     if (!scene_float_on()) return;
@@ -5130,7 +5133,7 @@ void scene_float_for_draw(const ProgLayout& pl) {
         if (view_type_for(b) != VK_IMAGE_VIEW_TYPE_2D) continue;
         TexResolved r = resolve_texture(d);
         if (!r.tex || !tex_gpu(r.tex) || tex_vk_format(r.tex) != VK_FORMAT_B10G11R11_UFLOAT_PACK32) continue;
-        if (shares_image(r.tex, S.depth_tex.get())) continue;
+        if (shares_image(r.tex, S.depth_tex.get()) || !tex_scene_float_ready(r.tex)) continue;
         end_pass();   // the copy cannot run inside a render pass
         if (tex_promote_float(r.tex, *F, "the scene buffer", true)) {
             tex_ensure_current(r.tex, *F);
@@ -7573,6 +7576,7 @@ void do_copy_buffer_texture(const P_CopyBufTex& p, bool to_texture) {
         }
     }
     if (!t || !tex_gpu(t)) return;
+    if (scene_float_on()) tex_note_packed_use(t, "a copy to or from a buffer");
     if (tex_promoted(t)) {   // the image is RGBA16F: its bytes are not the NVN texels the guest memory holds (issue 0136)
         log_once("copy-buf-tex-promoted", "CopyBufferToTexture/CopyTextureToBuffer skipped: the texture is kept as float16");
         return;
@@ -7718,7 +7722,9 @@ void do_copy_texture_texture(const P_CopyTexTex& p) {
     const bool same_size = sr.w == dr.w && sr.h == dr.h && sr.d == dr.d;
     const bool same_fmt = tex_vk_format(s) == tex_vk_format(d);
     // issue 0136: the colour is right (the blit below converts); the alpha that arrives is the one the game's shader wrote, not the 1 of an R11G11B10F texture
-    if (!same_fmt && tex_promoted_packed(s) && d->fmt && d->fmt->vk != VK_FORMAT_B10G11R11_UFLOAT_PACK32)
+    const bool dst_not_packed = d->fmt && d->fmt->vk != VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    if (scene_float_on() && dst_not_packed) tex_note_packed_use(s, "a copy into a texture that keeps alpha");
+    if (tex_promoted_packed(s) && dst_not_packed)   // also when both images are RGBA16F: a plain copy takes the alpha along
         log_once("copy-promoted-alpha", "CopyTextureToTexture from a texture kept as float16 into one with alpha: alpha is the shader's, not 1");
     // MIRROR_X/Y/Z: the 2D engine writes the region reversed along that axis (a blit with the destination corners swapped)
     const uint32_t mirror = p.flags & (NVN_COPY_FLAGS_MIRROR_X_BIT | NVN_COPY_FLAGS_MIRROR_Y_BIT | NVN_COPY_FLAGS_MIRROR_Z_BIT);
@@ -7767,6 +7773,10 @@ void do_downsample(const P_Downsample& p) {
     if (!s || !d || !tex_gpu(s) || !tex_gpu(d)) return;
     end_pass();
     if (tex_is_depth(s)) { note_unsupported("Downsample of a depth texture"); return; }
+    if (scene_float_on()) {
+        tex_note_packed_use(s, "the source of a resolve");
+        tex_note_packed_use(d, "the target of a resolve");
+    }
     if (tex_vk_format(s) != tex_vk_format(d) && (tex_promoted(s) || tex_promoted(d))) {   // issue 0136: a resolve needs one format; other pairs go on as before
         log_once("downsample-format", "Downsample between a texture kept as float16 and one that is not: skipped");
         return;
