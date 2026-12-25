@@ -82,12 +82,21 @@ Recommendation: 2.5x is safe on both maps. 3x stays under the count (20 % margin
 Not a defect: a wish.
 
 ## Fix
-Order (2026-12-24): (1) measure instances per list at x3 and x4 on `gaur-plain` and `glowing-tendrils`; (2) if x4 can pass 65535, split the list (0064 evidence 7) rather than cap or guard it at run time;
-(3) the setting "Dense grass range" in `kGfxOptions` (F1) and `launcher/src/pages/settings.js`, the reservation derived from it, both ini keys retired. The reservation is made at boot, so going past
-1.5x takes effect after a restart; the option has to say so.
-
-xc1de-feature, after 0057 says how far the ring can go (its range is the new key's range). Keep 0037's rules (convert only when the
-factor applies, radius always written, held loads, re-level on bias change). Guards: field_0037_boot, field_0032, ring_grass.tt.
+Agreed with the user, 2026-12-24: first the two fixes, then the option. Facts and numbers: Evidence, "Measured 2026-12-24". A list split is not needed.
+1. `grass_probe` logs the largest 32-bit sum of a list's bucket counts (hook on `0x6aa520`), and `stream max` no longer follows the wrapped count.
+2. The count: the host draw moves the stream position on by the 32-bit sum (`grass_draw.cpp:461`); the host cull stops at 65535 instead of wrapping (`grass_cull.cpp:235`). The A/B debug modes (`grass_draw_ab`,
+   `grass_cull_ab`) must still agree with the lifted code below the limit.
+3. The pool: enough blocks a set for the chosen range (5 extra for 4x: 21 MiB a pool, 35 MiB for both sets), reserved up front, all or nothing as today (`fx_arena.cpp` rule 7). Work the need out from the range.
+4. The setting `[xc1de] grass_dense` ("Dense grass range"), its own option next to Grass distance and independent of it: as today (follows Grass distance up to 1.5x; the default), 1, 1.5, 2, 2.5, 3, 4.
+   In `kGfxOptions` (F1 and the debug menu; `gfx_ns2.cpp:1036`), the launcher (`launcher/src/pages/settings.js:99`, all locales), `config/keys.tsv` and `key-docs.tsv`. It replaces `grass_dense_max` and
+   `[memory] grass_extra_mb`: remove both. The reservation is made at boot, so a range above what was reserved takes effect after a restart: the option's text says so, and says what it costs.
+5. Above 2.5x both host versions must run: a range above 2.5x switches the host cull on, unless the ini says `native_grass_cull = 0`. With either one off or its hook sites missing, the ring stays at 2.5x, one log line.
+- 4x is offered only if it holds on `gaur-plain` and `glowing-tendrils`: picture correct with a sum above 65535, pool never empty. Otherwise the list ends at the largest range that holds; say why.
+- Measure frame time at 2.5x, 3x and 4x on `gaur-plain` (`perf_rotate.tt`, with a window, runs together at the end). Another agent builds and runs in the `hdr-banding` worktree: use `-Wait`, and repeat a run that a build
+  may have disturbed.
+- No new hook sites (no re-lift). If one turns out to be needed, stop and report.
+- The uncommitted `kGrassDenseMax = 4` in this worktree was for the measurements: take it over or drop it. The glowing stalks (0137) are not part of this.
+- Keep 0037's rules (convert only when the factor applies, radius always written, held loads, re-level on bias change). Guards: field_0037_boot, field_0032, ring_grass.tt, pool_grass.tt.
 
 ## Regression check
 field_0037_boot_check / field_0032_check with grass_dense set apart from grass_distance (e.g. distance x4, dense console; distance
@@ -113,3 +122,4 @@ console, dense x1.5).
 - 2026-12-24 (main session): the user wants it now: no longer waiting. Limits re-read from 0064's runs, order of work under Fix. Nothing built or run (the user was playing).
 - 2026-12-24 18:48: status triaged -> in-progress; branch  -> feature/dense-grass-range
 - 2026-12-24 (xc1de-investigator): measured on Gaur Plain and ma2101. 4x passes the 16-bit count on Gaur Plain (82749) and breaks the picture, and the cell pool runs empty there from 3.5x; 2.5x is safe. Recommendation under Evidence.
+- 2026-12-24 (main session): the user agreed: the two fixes, then the option. Order and limits under Fix. Next: xc1de-feature.

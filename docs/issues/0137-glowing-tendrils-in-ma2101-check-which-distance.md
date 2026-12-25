@@ -2,7 +2,7 @@
 id: 0137
 title: Glowing tendrils in ma2101: check which distance setting moves the point where they appear
 type: bug
-status: in-progress
+status: triaged
 severity: S4
 area: gfx
 found_in: dev@7dcdf92
@@ -86,3 +86,5 @@ If the props get a setting: a traced frame on `glowing-tendrils` at x1 and x4, c
 - 2026-12-24 18:31: new
 - 2026-12-24 18:48: status new -> in-progress; branch  -> feature/dense-grass-range
 - 2026-12-24 (xc1de-investigator): the glowing stalks are map props with their own fixed distances (57 / 228), not grass; no setting moves them. Waits for the user: leave or add a setting. 0056 measured in the same runs.
+- 2026-12-24 (main session): cause known, set aside until 0056 is done. Proposed to the user: let these props follow Grass distance up to 4x, after reading what limits their number; not decided yet.
+- 2026-12-24 19:35: status in-progress -> triaged
