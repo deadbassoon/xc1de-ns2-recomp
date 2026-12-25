@@ -49,6 +49,35 @@ section 3, `foliage_dense` / `grass_dense_radius`).
     measured above that. If it grows as Colony 9 did, x4 is about 57000 there: under the limit, but too close to ship on an estimate.
   - ma2101 (fixture `glowing-tendrils`) has a floor full of dense grass and was never measured.
 
+### Measured 2026-12-24 (xc1de-investigator): 4x is not safe, on Gaur Plain it breaks the picture
+Runs `F:\Games\XB\work\sandbox\dense-grass-range\runs\20261224-185121` (ma2101) and `20261224-191311` (Gaur Plain, ma0301), live sessions without a window, DLL 1c77eb0 + `kGrassDenseMax` = 4. Off their
+defaults: `grass_distance` 4 (ini), `grass_dense_max` 4, `grass_extra_mb` 96, `grass_probe` 1, `fps` 120, the rest `tests/ini/reference.ini`. The smaller rings were set by writing the group's radius, as the port
+does live. Counts are read from the list itself (the 16-bit count and the per-bucket counts behind it). Scripts: `F:\Games\XB\work\measure\dense-0056`. Frame rates were not measured (no window).
+
+| ring | Gaur Plain: most in the dense list | Gaur Plain: least free of the 10752 KiB cell pool, once settled | ma2101: most in the dense list | a full flat floor, one view (computed) |
+|---|---|---|---|---|
+| 2.5x (125) | 36511 | 3530 KiB | 6152 (save only) | 33908 |
+| 3x (150) | 52371 | 128 KiB | 14900 (save only) | 49588 |
+| 3.5x (175) | 59036, held down by the pool | 0, empty in 99 % of the samples | - | - |
+| 4x (200) | **82749** | 0, empty | 40472 (a dozen places) | 82124 |
+
+1. [measured] At 4x the count passes 65535 right after loading `gaur-plain`: it read 8115 with 56270 instances drawn, and adding up the placed cells in view gives 73651 = 65536 + 8115.
+2. [measured] The picture is then garbage (screen-filling triangles, white areas): shots `gaur_x4`, `wrap_1`, `wrap_2`. Same session and settings, turned to a direction under the limit (33180 and 10947): correct (`nowrap_1`, `nowrap_2`).
+3. [read] Why: the count is used for two things only, "is it zero" and how far the stream position moves on after the list (`0x6aa754`; `grass_draw.cpp:461` in the host version). The draws use the per-bucket counts.
+   After a wrap the position is 65536 records short, so the next lists overwrite this list's records.
+4. [measured] Memory is a limit too, against the first bullet above (Colony 9 only): on Gaur Plain the cell pool is empty at 3.5x and 4x and all but full at 3x. An empty pool also keeps the list small, so a 4x run can
+   look fine by luck (58648 after stepping the ring up from 3.5x).
+5. [measured] The instance stream has room: about 94500 instances (5 of 12 MiB) at 4x. The probe's `stream max` follows the wrapped count, so it reads too low past 65535 (69759 here).
+6. [measured] ma2101 is fine at 4x: at most 42286 instances in a frame, 6421 KiB of the pool free.
+
+Recommendation: 2.5x is safe on both maps. 3x stays under the count (20 % margin) but needs a larger pool. 4x needs both of these first:
+- The count. A list split is not needed: (a) the host draw moves the stream position on by the 32-bit sum of the bucket counts it already adds up; (b) the host cull (`grass_cull.cpp:235`) stops at 65535 instead of
+  wrapping, because a count of exactly 65536 reads as "empty" and drops the grass for a frame. (b) needs `native_grass_cull`, off by default today. With either host version off, keep the ring at 2.5x.
+- The pool. A full floor at 4x takes about 16.1 MiB (329476 instances, 51.2 bytes each) plus about 1.5 MiB for the other groups; there are 10.5 MiB. Five extra 3.5 MiB blocks a set instead of two give 21 MiB
+  (35 MiB reserved for both sets instead of 14; the kernel region has 4016 MiB left).
+- First step: have `grass_probe` log the largest 32-bit sum of a list's bucket counts, taken in the `0x6aa520` hook. Then `gaur-plain` at 4x is the regression check: garbage before, correct after with a sum above 65535
+  and the pool never empty. Frame time at 4x on Gaur Plain is still to be measured, with a window.
+
 ## Root cause
 Not a defect: a wish.
 
@@ -83,3 +112,4 @@ console, dense x1.5).
 - 2026-12-17: Issue review: depends on 0064 (verifying) and 0066 (heap mechanism); blocked until the user wants it.
 - 2026-12-24 (main session): the user wants it now: no longer waiting. Limits re-read from 0064's runs, order of work under Fix. Nothing built or run (the user was playing).
 - 2026-12-24 18:48: status triaged -> in-progress; branch  -> feature/dense-grass-range
+- 2026-12-24 (xc1de-investigator): measured on Gaur Plain and ma2101. 4x passes the 16-bit count on Gaur Plain (82749) and breaks the picture, and the cell pool runs empty there from 3.5x; 2.5x is safe. Recommendation under Evidence.
