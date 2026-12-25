@@ -154,3 +154,10 @@ Done on `feature/dense-grass-range` (a9140a9 and later). The order agreed 2026-1
 - 2026-12-24 20:42: status fix-ready -> in-progress
 - 2026-12-24 (xc1de-feature): review 1 points 1-7 done, see Review 1 fixes; fix-ready.
 - 2026-12-24 21:23: status in-progress -> fix-ready
+- 2026-12-24 (main session): review 2 of the fixes for review 1, changed on this branch:
+  1. Point 4's fix kept the raised ring in one global (`g_dense_up`): an area loaded while the effect arena is late would have started at the full ring, which rule 5 of `fx_arena.cpp` forbids. The hold is now per loaded
+     area (`grass_dense_radius(f, cur)`): a raised ring stays, a new area starts at 50.
+  2. Point 1's fade ends follow the ring in effect of that area, not the setting: maps without a converted ring keep the ends of `grass_distance`.
+  3. `sat16` logs once per layer when a count passes 65535.
+  4. "The other draws cannot pass 65535" was an estimate and does not hold: by the map files some layers could at `grass_distance` 4, with or without this option. Own issue on dev.
+  5. New test `tests/tt/dense_live.tt` with `dense_live_check.py`: one camera, `grass_distance` 1, the ring held, 4x, 1x, 4x. The two runs of review 1 (1x and 4x) have different views, so they do not show the difference.
