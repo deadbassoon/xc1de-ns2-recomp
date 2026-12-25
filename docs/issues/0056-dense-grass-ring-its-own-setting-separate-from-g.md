@@ -2,7 +2,7 @@
 id: 0056
 title: Dense grass ring: its own setting, separate from grass distance
 type: feature
-status: fix-ready
+status: in-progress
 severity: S4
 area: gfx
 found_in: dev@477f590
@@ -92,6 +92,22 @@ Done on `feature/dense-grass-range` (a9140a9 and later). The order agreed 2026-1
 - Frame time, gaur-plain, `perf_rotate.tt` with a window (virtual 3840x2160 @ 120 Hz, DLSS, OBS and GameSentenceMiner running: not clean), settings: `xc1de.fps` 120, `xc1de.grass_distance` 4, `xc1de.grass_dense` N, the rest `tests/ini/reference.ini`; hitch windows inside PERF_MEASURE (mean fps, 1% low): 2.5x 96.5-105 / 60-67 (run 20261224-201940); 3x 99-100 / 62-65 (20261224-202252); 4x 62-63.5 / 22-39 (20261224-202912; the 200 s ended before PERF_END: no result.json, FAIL by script). Render thread per frame: replay 4.5 / 4.2 / 5.8 ms, idle 5.5 / 5.4 / 9.6: 4x costs about 4-5 ms on the game thread on Gaur Plain. The option text says so. Not split further (profile) here.
 - A/B: `grass_draw_ab` + `grass_cull_ab` on Gaur Plain at 2.5x (run 20261224-201425): 265 draw calls and 10476 / 13905 cull calls compared, 0 differ. The run ended at its time limit (A/B is slow), verdict FAIL by script only.
 
+### Review 1 (2026-12-24, main session: all four checked in the source; to fix on this branch)
+1. `gfx_ns2.cpp:1555` (`foliage_write`): the ring's radius follows `grass_dense`, the materials' fade ends only the `grass_distance` factor. At `grass_distance` 1 with `grass_dense` 4 the grass is placed to 200 units
+   and faded out at the console's 20 to 80: full cost, almost nothing to see. Scale the ends by the larger of the two factors, live changes too. Prove it with two runs on `gaur-plain`: `grass_distance` 1 with
+   `grass_dense` 1 and 4, same view, far grass visible in the second. Every run so far had `grass_distance` 4.
+2. `grass_draw.cpp:690-697` (`hook`): when `run_native` returns false (list 1 not empty, split flag clear, `fits` false: lines 376, 381, 426) or the table is not filled yet, the game's own code draws the list and moves the
+   stream on by the u16 count: the garbage again, past 65535. In that case call the lifted function from the hook and correct `[W+8]` by the 32-bit bucket sum. Say in the issue whether the sibling draws
+   (`0x6a8900`, `0x6a8dc4`, `0x6a9588`) can get such a list.
+3. `gfx_ns2.cpp:1389` (`grass_dense_goal`): an explicit range is not limited by the effect arena's size, as `grass_setting()` is through `grass_arena_max()` (`:1228`, `:1247`). Clamp it the same way (log line), or show in
+   the code that the dense group's lists never use that arena.
+4. `gfx_ns2.cpp:1393` (`grass_dense`): returns 1 whenever `grass_arena_ready()` is false, so a ring already raised collapses to 50 and grows back during play. Hold back a raise only; a raised ring stays
+   (the rule in `grass_apply` and `fx_arena.cpp` rule 5).
+5. `sites-main.txt`: only a comment changed. If that makes `install.ps1` or Set up ask for a re-lift, put the file back as it was and note the stale comment in the issue.
+6. Not run yet: `field_0037_boot`, `field_0032`, `ring_grass.tt`, `pool_grass.tt`. Run them. `dense_range_check.py` says INCONCLUSIVE for ma2101 (largest list 37166), not PASS: correct the text here.
+7. The frame times above are not valid: the 4x run (20:32 to 20:35) ran while the main session built and ran the graphics unit tests. The main session measures 2.5x, 3x and 4x again when nothing builds: do not repeat them,
+   mark the table as disturbed. The game lock is taken for a while by the 0136 runs: `-Wait 3600`.
+
 ## Regression check
 `tests/tt/dense_range.tt` + `tests/tt/dense_range_check.py` (Gaur Plain at 4x, camera turned in six steps, shots `dr_*`): fails when a list passes 65535 and the stream did not advance by it, when the pool ran empty, or the ring never reached range x 50.
 - Before (the two count fixes reverted, the rest in: `sat16` wrapping, the draw's position by the u16 count): run `F:\Games\XB\work\sandbox\dense-grass-range\runs\20261224-195959`: check FAIL ("stream advanced by 69959 instances, less than the largest list (85982)"), the shots are garbage (screen-filling triangles, white).
@@ -125,3 +141,5 @@ Done on `feature/dense-grass-range` (a9140a9 and later). The order agreed 2026-1
 - 2026-12-24 (main session): the user agreed: the two fixes, then the option. Order and limits under Fix. Next: xc1de-feature.
 - 2026-12-24 (xc1de-feature): the two fixes, the pool sizing and the option done and proven on gaur-plain and glowing-tendrils; commit a9140a9 and the issue notes. Not done here: the guards listed under Regression check were not rerun; the 4x frame-time cost is only measured at game-thread level; the user ini keys of the old design are not migrated.
 - 2026-12-24 20:38: status in-progress -> fix-ready
+- 2026-12-24 (main session): review 1: four findings and three gaps, listed under Fix. Next: a fresh xc1de-feature leg.
+- 2026-12-24 20:42: status fix-ready -> in-progress
