@@ -164,8 +164,8 @@ Pool and stream memory: [renderer-fx-arena.md](renderer-fx-arena.md). Open: a li
   10-unit cells (+5 = 1), level doubled (same 0.71 spacing), radius 50 x d; live, only the radius changes (a live cell-size change would leave 5-unit cells outside the bitmap). Limits: lifted draw time (before 0060), cell pool 0x380000 (fixed by fx_arena sets), the 3 MiB instance stream, the u16 count (below). [read, measured] (0037, 0057, 0064)
 - Draw / LOD distance (prop `.te` tables) was removed in 0032: far props 6060..90060 / 2060..5060 are never reached; only 91 small props have usable distances; the far scenery is terrain and map models they do not touch. [measured on layouts]
 - ma2101: the white tendrils are the dense group (group 4, layer 4), the red-topped stalks other grass layers; the **glowing stalks are props**, prop 19 of `inst/out/00001.te` (849 placed in `inst/pos/00000.et`): full model to
-  57 units, a single triangle to 228. Grass distance does not move them. [read + measured] (0137)
-- Placed props: `inst/pos/*.et` = u32 count, u32 offset, records of 112 bytes: 4x4 matrix, position +64, radius +76, centre +80, prop index u32 +92. [read] (0137)
+  57 units, a single triangle to 228. The game's grass data does not reach them; the port scales their own tables with Grass distance: [props.md](props.md). [read + measured] (0137)
+- Placed props: `inst/pos/*.et` = u32 count, u32 offset, records of 112 bytes: 4x4 matrix, position +64, radius +76, centre +80, prop index u32 +92. [read] (0137) The LOD distance is measured to the matrix translation at +48, and the culling nodes in the same chunk limit it too: [props.md](props.md). [read] (0137)
 - Conflicts: 0037's first round said the material fade end (+0x1c) was the dense ring (poke at ma0101 materials, run 20261213-215656, softened the edge); the reopened round (user: ring unchanged at x8) found the ring is the hard-coded 50 (`0x6a3c6c`), the material ends only soften
   what lies inside and beyond. Both observations hold; the second is the cause of the ring. 0057 described list 2 as "the fading cells"; 0060 measured all instances sit in list 2.
 

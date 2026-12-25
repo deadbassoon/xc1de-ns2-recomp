@@ -228,7 +228,7 @@ export const en = {
     'settings.grassDense.auto': 'Auto (follows Grass distance)',
     'settings.grassDense.hint': 'How far the dense, tall grass around you reaches, apart from Grass distance. Auto follows Grass distance up to 1.5x; the other steps are fixed. Past 1.5x the game reserves more memory as it starts (about 29 MB more at 2x, 57 MB at 4x), so a range larger than the one this start used needs a restart; a smaller one applies as you move. A larger range costs more CPU and GPU time, most in grassy areas.',
     'settings.grassDist.label': 'Grass distance',
-    'settings.grassDist.hint': 'Grass, flowers and small scattered rocks reach further from the camera: the dense, tall grass around you reaches half again as far from 1.5x, the sparse tufts reach further up to 4x, and 6x / 8x keep far blades full-size further out. Higher costs CPU and GPU time, most in grassy areas. Applies live in game as you move or turn the camera (the dense grass widens from the next area load if the area was loaded at 1x).',
+    'settings.grassDist.hint': 'Grass, flowers and small scattered rocks reach further from the camera: the dense, tall grass around you reaches half again as far from 1.5x, the sparse tufts reach further up to 4x, as do the glowing stalks in Bionis\' Interior, and 6x / 8x keep far blades full-size further out. Higher costs CPU and GPU time, most in grassy areas. Applies live in game as you move or turn the camera (the dense grass widens from the next area load if the area was loaded at 1x).',
     'settings.dist.x1_5': '1.5x',
     'settings.dist.x2': '2x',
     'settings.dist.x2_5': '2.5x',
