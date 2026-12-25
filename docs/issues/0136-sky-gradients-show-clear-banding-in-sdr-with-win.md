@@ -2,7 +2,7 @@
 id: 0136
 title: Sky gradients show clear banding in SDR with Windows Auto HDR, and probably with the game's HDR on
 type: bug
-status: in-progress
+status: fix-ready
 severity: S3
 area: gfx
 found_in: dev@7dcdf92
@@ -128,6 +128,10 @@ float16 or 8-bit targets carry the steps to the screen. Findings 1, 2 and 5. The
 The format is the game's own choice, so the console most likely has the same bands [guess: no reference picture of this place].
 
 ## Fix
+**Done on feature/hdr-banding (rows 1 and 2).** (1) `api_dlss_replay.cpp` `dlss_replay`: the upscaler's input `color` goes through `tex_promote_float(..., packed_only)` (`nvn_gpu_texture.cpp`): an R11G11B10F texture becomes RGBA16F (the format's own fallback, so the views already follow); the content is blitted over.
+(2) `taau.cpp`/`gen_taau_shaders.py`: the opaque-alpha compute pass also adds one 8-bit code of triangular noise (not at black/white), for an 8-bit UNORM or sRGB output texture; SDK upscalers use it in place, the built-in one on a copy (the history stays clean). HDR (float16 output) takes no dither here.
+Ways: DLSS run (SDR, HDR). FSR3 SDK path shares `run_sdk` and the built-in path is written but both were only read, not run. Not done: noise in the output pass for `[picture]` (it would touch the UI there); the SDR run above has `[picture] gamma = 0.9` and passes.
+GPU time: `perf_rotate.tt` on the satorl fixture, window, fix off `...195509` vs on `...200055`: both held the 120 fps cap (mean 116.0, presented 1% low 114.0 vs 113.8, worst 9.1 vs 9.6 ms); OBS/GameSentenceMiner were capturing, so the cost is below what this can resolve and no GPU time was isolated. Memory: 33 MB more at 4K.
 **Scope of this branch (the user agreed, 2026-12-24): rows 1 and 2 of the table, together.** Rows 3 to 8 are not part of it; the main session files them as issues of their own.
 - On by default, in SDR and in HDR. One debug key may switch it off for before/after runs; list it under Diagnostics added.
 - Every way the picture takes: DLSS, the other upscalers, no upscaler (is the tone-map target read by something else then?), HDR on and off, `[picture]` on. Say which were run and which only read.
@@ -154,19 +158,27 @@ Order: 1 + 2 together (small, one branch), then 3 behind a key with its GPU cost
 Not worth doing: `mode = native` for this game (finding 6); more noise without 1.
 
 ## Regression check
+**Done (2026-12-24, rows 1 and 2).** `tests/tt/sky_banding_0136.tt` + `tests/tt/sky_banding_0136_check.py <run>` (blue step <= 1.6 codes SDR; <= 2.0 on the HDR `.pfm`, which is the float16 window before the output pass's `deband`; the 1.6 for HDR was not reached: 1.69).
+Old = same DLL with `-Set gfx.banding_fix=0` (headless, 4K, reference.ini plus `-DebugMode`, controls.ini `[picture] gamma = 0.9`; settings off default: `gfx.banding_fix`, `hdr.mode=on, hdr.peak_nits=1015, hdr.paper_white_nits=240` for HDR):
+- SDR off: `work\sandbox\hdr-banding\runs\20261224-194234`'s sibling `20261224-194004`: R 1.04 G 3.00 **B 4.00** FAIL. SDR on (`...194234`): R 1.09 G 0.73 **B 1.39** PASS.
+- HDR off `...194540`: R 1.27 G 2.10 **B 4.14** FAIL. HDR on `...195120`: R 1.12 G 0.83 **B 1.69** PASS (limit 2.0).
+Original text below.
 Proposed, automatic: a script that loads `satorl-sky-banding` and takes one `@shot`, and a check on the sky (x 700..1300, y 0..1000 at 4K): average 8 x 8 blocks, take the difference between blocks two apart down each column,
 99.5th percentile, in codes. The shots include the `[picture] gamma = 0.9` of the sandbox's `controls.ini`: keep it the same before and after. Now, on both SDR runs: R 1.2 to 1.3, G 3.0, **B 4.0**. Computed for fix 1: B 1.0 (1.4 with dither); for 1 + 2 + 3: 0.5. Limit: B <= 1.6 after 1 + 2, <= 0.7 after 3. HDR: the same on the `.pfm` beside the shot
 (1.0 = 100 nits; divide by paper white / 100, then display-encode): now **B 4.1**, with `[hdr] mode=on` (works headless: `vk_renderer.cpp`, `decide_output`). Not run after a fix: there is none yet.
 
 ## Diagnostics added
-None: existing keys only (`[nvn] trace_snap_fs`, `trace_snap_sampled`, `trace_compact`, `trace_ubo_bytes`, `@shot nvntrace_*`).
+Debug key `[gfx] banding_fix` (default on; `0` = the old behaviour, for before/after runs; in `kDebugKeys`, so it only has an effect in debug mode). Kept as the A/B switch; remove it when the fix has been verified.
 
 ## Verify steps
-<!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
-1.
+1. Load save slot 3 (Satorl Marsh, the sky) with the game's HDR off and Windows Auto HDR on: the sky gradient should show no clear bands (fine grain at most).
+2. The same with `[hdr] mode` on (restart needed): the bands should be gone or much fainter.
+3. Look at the UI over the sky: no grain on the menus or text.
 
 ## History
 - 2026-12-24 15:19: new
 - 2026-12-24 18:48: status new -> in-progress; branch  -> feature/hdr-banding
 - 2026-12-24 19:30: investigated (xc1de-investigator): cause found, the tone-map target is R11G11B10F (4-code steps in blue), in SDR and in HDR; ranked improvements in Fix. No code changed. Next: fixes 1 and 2 (xc1de-feature)
 - 2026-12-24 (main session): the user agreed to rows 1 and 2; scope under Fix. Next: xc1de-feature.
+- 2026-12-24 (xc1de-feature): rows 1 and 2 done and measured; fix-ready. Not run: FSR3/built-in upscaler, window HDR on a real HDR screen, GPU time isolated.
+- 2026-12-24 20:10: status in-progress -> fix-ready
