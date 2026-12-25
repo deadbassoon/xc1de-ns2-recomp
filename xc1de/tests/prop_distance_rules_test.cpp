@@ -25,7 +25,7 @@ void f(std::vector<uint8_t> &d, uint64_t o, float v) { std::memcpy(d.data() + o,
 
 // Three props (2 + 2 + 1 distances); prop 1 is the listed one. Five nodes: 0 {1, 2}, 1 a leaf node with two of the prop, 2 {3, 4}, 3 one of
 // the prop and one other, 4 only others.
-constexpr Prop kP{"test", "t.te", 0x200, 3, 5, 1, 2, {57.f, 228.f}, "t.et", 0x800, 6, 5, 3};
+constexpr Prop kP{"test", "t.te", {0x200, 0x240}, 3, 5, 1, 2, {57.f, 228.f}, "t.et", 0x800, 6, 5, 3};
 constexpr uint64_t kTab = 0x40, kPropsAt = 0x20, kLodsAt = 0x40;
 
 std::vector<uint8_t> table() {

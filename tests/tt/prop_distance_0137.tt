@@ -1,9 +1,10 @@
 # Regression check of issue 0137: the glowing stalks of Bionis' Interior (ma2101, prop 19 of inst/out/00001.te) follow Grass distance.
 # One place, one camera: as loaded, then the option live to 4x, then live to 1x; a traced frame and a picture of each. Run it twice, loaded
 # with 1x and with 4x (-SetIni, not -Set: a value from -Set wins over the changes made here), and check both:
-#   powershell -File tools\dev\agent-run.ps1 -Save glowing-tendrils -Script tests\tt\prop_distance_0137.tt -Seconds 260 -DebugMode -Set xc1de.fps=120,xc1de.grass_probe=1 -SetIni xc1de.grass_distance=1
+#   powershell -File tools\dev\agent-run.ps1 -Save glowing-tendrils -Script tests\tt\prop_distance_0137.tt -Seconds 280 -DebugMode -Set xc1de.fps=120,xc1de.grass_probe=1,diag.watchdog_seconds=90,nvn.trace_targets=1 -SetIni xc1de.grass_distance=1
 #   the same with -SetIni xc1de.grass_distance=4
 #   py -3 tests\tt\prop_distance_0137_check.py <run at 1x> <run at 4x>
+# The trace writes its targets on the render thread: without trace_targets it takes over 10 s, which the watchdog calls a freeze.
 @timeout 0
 @sleep 75000
 press A for 12

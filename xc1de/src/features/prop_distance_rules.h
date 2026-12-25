@@ -15,11 +15,13 @@ constexpr float kFactorMax = 4.f;        // as the sparse grass (gfx_ns2.cpp kGr
 constexpr uint32_t kMaxLods = 4;
 
 // A listed prop: its distance table's chunk (/seamwork/inst/out/<te>) and the chunk that places it (/seamwork/inst/pos/<et>). The chunk
-// names are the same on every map, so the sizes and counts say which map it is (no other map has a table chunk of this size: 0137).
+// names are the same on every map, so the sizes and counts say which map it is (no other map has a table chunk of these sizes: 0137).
+// The Switch 2 add-on has its own copy of the map files, with other sizes for the table chunk; the game reads that one when it is there.
 struct Prop {
     const char *map;
     const char *te;
-    uint32_t te_size, te_props, te_lods;
+    uint32_t te_size[2];                 // the add-on's, the base game's
+    uint32_t te_props, te_lods;
     uint32_t prop;
     uint32_t lods;
     float dist[kMaxLods];                // the console's distances, near to far
@@ -29,7 +31,7 @@ struct Prop {
 
 inline constexpr Prop kProps[] = {
     // The glowing stalks of Bionis' Interior (issue 0137): the full stalk to 57 units, one far triangle to 228.
-    {"ma2101", "00001.te", 839680, 32, 54, 19, 2, {57.f, 228.f}, "00000.et", 247820, 1973, 452, 849},
+    {"ma2101", "00001.te", {782336, 839680}, 32, 54, 19, 2, {57.f, 228.f}, "00000.et", 247820, 1973, 452, 849},
 };
 
 inline uint32_t u32(const uint8_t *d, uint64_t o) { uint32_t v; std::memcpy(&v, d + o, 4); return v; }

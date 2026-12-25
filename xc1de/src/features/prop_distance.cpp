@@ -8,7 +8,7 @@
 //    fn 0x73e7c0 takes the first one that reaches the camera's distance, straight from the chunk ([P+0x30] props, [P+0x38] distances);
 //  - the placement chunk /seamwork/inst/pos/<n>.et has the placements (112 bytes) and a tree of culling nodes (32 bytes: centre, radius,
 //    largest distance squared at +16). fn 0x73e6c0 leaves out a node beyond that distance, so it has to grow with the table.
-// So both are written: at load (before the game parses the chunk) and live, by M's own update (vtable slot 2) before the game's part of it.
+// So both are written (the nodes alone: no stalk more; run 20261224-230553): at load (before the game parses the chunk) and live, by M's own update (vtable slot 2) before the game's part of it.
 // Every way to unload a prop model or a placement chunk (fn 0x6cc500, 0x73d920 -> 0x6c3ed0) is inside M's slots 0, 1, 2, 3 and 8, which
 // gfx_ns2.cpp wraps, so nothing goes away meanwhile. Before a write the owner is looked up from M's own list:
 //   P in the list [M+0x1030] (next [P+8]), loaded ([P+0x48]); its block B = [P+0x108], buffer [B+0x18] = [P+0x20] = the .te;
@@ -56,7 +56,7 @@ bool ends_with(const char *name, const char *dir, const char *file) {
 }
 const Prop *find(const char *name, uint64_t size, bool *table) {
     for (const Prop &p : rules::kProps) {
-        if (size == p.te_size && ends_with(name, "/seamwork/inst/out/", p.te)) return *table = true, &p;
+        if ((size == p.te_size[0] || size == p.te_size[1]) && ends_with(name, "/seamwork/inst/out/", p.te)) return *table = true, &p;
         if (size == p.et_size && ends_with(name, "/seamwork/inst/pos/", p.et)) return *table = false, &p;
     }
     return nullptr;
@@ -157,7 +157,7 @@ void apply(uint64_t m, float f) {
         const bool mine = owned(m, c.dest, c.table);
         if (!mine && ++c.tries < kTries) { ++it; continue; }
         if (!mine || !rules::unchanged(reinterpret_cast<const uint8_t *>(c.dest), c.values)) {
-            NXLOG_I("xc1de", "graphics: prop distance: %s of %s at 0x%llx is no longer loaded: record dropped", c.name.c_str(), c.prop->map,
+            NXLOG_I("xc1de", "graphics: prop distance: %s of %s at 0x%llx has no owner any more: record dropped", c.name.c_str(), c.prop->map,
                     static_cast<unsigned long long>(c.dest));
             it = g_chunks.erase(it);
             continue;

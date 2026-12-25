@@ -26,7 +26,9 @@ limit); the other users of the LOD tables below.
 - Instance, 112 bytes: 4x4 matrix, translation `+0x30` (**the LOD distance is measured from the camera to this**), radius `+0x4c`, centre `+0x50`, prop index u32 `+0x5c`, condition u16 `+0x62`. [read] (0137)
 - Culling node, 32 bytes: centre, radius `+0xc`, **largest draw distance squared f32 `+0x10`**, u16 child list offset `+0x14`, u32 instance list offset `+0x18`, u16 counts `+0x1c` / `+0x1e`. The baked value is about
   (radius + the furthest LOD distance below it)^2: 289.8 = 61.8 + 228 for a node with only the ma2101 stalks. [read, map data] (0137)
-- The chunk names repeat on every map; size and counts tell the map. 839680 bytes with 32 props and 54 LODs is ma2101's `00001.te` only (all maps scanned). [map data] (0137)
+- The chunk names repeat on every map; size and counts tell the map. ma2101's `00001.te` has 782336 bytes in the Switch 2 add-on's map file and 839680 in the base game's, 32 props and 54 LODs in both; no other map has
+  these sizes. Its `pos/00000.et` is the same in both. [map data, all 38 maps of each] (0137)
+- **The add-on brings its own copy of every map file (`romfs/map/*.wismda`), and the game reads that one**: read map data from there. The distances of ma2101's prop 19 are the same in both. [measured: the hooked sizes] (0137)
 
 ## Per frame
 
