@@ -112,7 +112,7 @@ constexpr const char* kDebugKeys[][2] = {
     {"diag", "soak_csv"}, {"diag", "soak_interval_s"}, {"hle", "trace"}, {"hle", "trace_limit"},
     {"xc1de", "trace_dynres"}, {"xc1de", "main_probe"}, {"xc1de", "pass_probe"}, {"dlss", "dump_every"}, {"dlss", "dump_max"}, {"dlss", "verbose"}, {"dlss", "frame_gen_dump_every"}, {"dlss", "hot_file"},
     {"latency", "log_timings"}, {"latency", "ab_toggle_s"}, {"time", "log_every"}, {"time", "csv"},
-    {"gfx", "validation"}, {"gfx", "screenshot"}, {"gfx", "screenshot_frame"}, {"gfx", "log_fps"},
+    {"gfx", "banding_fix"}, {"gfx", "validation"}, {"gfx", "screenshot"}, {"gfx", "screenshot_frame"}, {"gfx", "log_fps"},
     {"audio", "wav_dump"}, {"audio", "stats_interval"}, {"media", "movie_log"}, {"menu", "debug_nav"},
     {"play", "log_status"}, {"play", "selftest"},
     {"fefw", "tw_probe"}, {"fefw", "clock_log"}, {"fefw", "prompt_dump"},

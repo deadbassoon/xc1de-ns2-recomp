@@ -1841,9 +1841,11 @@ bool tex_rescale(Texture* t, Frame& f, float to, const char* why, bool forced) {
     return true;
 }
 
-bool tex_promote_float(Texture* t, Frame& f, const char* why) {
+bool tex_promote_float(Texture* t, Frame& f, const char* why, bool packed_only) {
     TexGpu* g = tex_or_null(t);
-    if (!g || g->promoted || g->float_tried || g->format != VK_FORMAT_R8G8B8A8_UNORM || g->type != VK_IMAGE_TYPE_2D || g->levels != 1 || g->layers != 1 || g->sparse) return false;
+    // R11G11B10F: the game's own format has RGBA16F as its fallback, so views of the NVN format already answer with the image's own (promoted_view_format)
+    const bool packed = g && g->fmt && g->fmt->vk_fallback == VK_FORMAT_R16G16B16A16_SFLOAT && g->format == g->fmt->vk && g->format == VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    if (!g || g->promoted || g->float_tried || (packed_only ? !packed : g->format != VK_FORMAT_R8G8B8A8_UNORM) || g->type != VK_IMAGE_TYPE_2D || g->levels != 1 || g->layers != 1 || g->sparse) return false;
     constexpr VkFormat kFloat = VK_FORMAT_R16G16B16A16_SFLOAT;
     Shape s = shape_of(*t);
     if (s.samples > 1) return false;
