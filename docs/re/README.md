@@ -15,7 +15,7 @@ size is fine; a hex dump of code or data is not.
 | [renderer-fx-arena.md](renderer-fx-arena.md) | the per-ctx object X, its 128 KiB fx arena, the instance stream, the grass cell pool |
 | [grass.md](grass.md) | grass / foliage: the dense group draw, record layout, map chunk decompressors, distance options |
 | [memory-heaps.md](memory-heaps.md) | the game's heaps and allocators (survey in progress, issue 0066) |
-| [render-settings.md](render-settings.md) | lib_nx.ini, the settings object S, the post-effect slots P, who reads which effect switch (0115) |
+| [render-settings.md](render-settings.md) | lib_nx.ini, the settings object S, the post-effect slots P, who reads which effect switch (0115), the tone map and the formats around it (0136) |
 | [framerate.md](framerate.md) | frame limiter, 120 fps guard, UI lerp, dynamic resolution |
 | [frame-jobs.md](frame-jobs.md) | main's frame order, the job system object G, the render job, the worker update passes A/B/C (0077) |
 | [film-media.md](film-media.md) | pre-rendered film playback, cutscene crash (0026, 0027) |

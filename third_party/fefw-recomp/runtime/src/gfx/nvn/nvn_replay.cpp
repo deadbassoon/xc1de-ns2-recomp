@@ -1298,6 +1298,7 @@ void flush_rt_cpu_readback() {
         // reads the storage): what has to be still mapped is the storage, which belongs to its pool. The 1x1 targets are kept as they were.
         const bool tiny = t && t->b.width == 1 && t->b.height == 1 && t->fmt && t->fmt->bytes <= kRtRbStride;
         if (!t || (tiny && t->destroyed.load()) || !t->mem || !t->fmt || !tex_copy_source_ok(t)) continue;
+        if (tex_vk_format(t) != t->fmt->vk) continue;   // promoted since the pass began (issue 0136): the NVN bytes are not what the image holds
         if (!tiny && !nxrt::mem::is_mapped(reinterpret_cast<uint64_t>(t->mem), t->storage_size)) continue;
         const VkImage img = tex_image(t);
         if (!img) continue;
@@ -2228,7 +2229,7 @@ Texture* feedback_clone(Texture* t) {
     }
     if (!tex_gpu_scaled(c.get(), tex_scale(t))) return nullptr;
     if (want_fmt == VK_FORMAT_R16G16B16A16_SFLOAT && tex_vk_format(c.get()) != want_fmt) {
-        if (!F || !tex_promote_float(c.get(), *F, "feedback clone")) return nullptr;
+        if (!F || !tex_promote_float(c.get(), *F, "feedback clone", t->fmt && t->fmt->vk == VK_FORMAT_B10G11R11_UFLOAT_PACK32)) return nullptr;
     }
     return c.get();
 }
@@ -2467,7 +2468,10 @@ void vol3d_prepare(const ProgLayout& pl) {
             e.copied = UINT64_MAX;
         }
         if (!tex_gpu_scaled(c.get(), tex_scale(r.tex))) continue;
-        if (tex_vk_format(r.tex) != tex_vk_format(c.get())) continue;
+        if (tex_vk_format(r.tex) != tex_vk_format(c.get())) {   // a promoted source (issue 0136): the 3D copy cannot be promoted, and a copy needs the same format
+            log_once("copy-3d-promoted", "a promoted texture is read through a 3D copy: the copy is skipped (formats differ)");
+            continue;
+        }
         const uint64_t serial = F ? F->serial : 0;
         if (e.copied != serial || r.tex->cpu_dirty.load()) {
             out_texture_read(r.tex);
@@ -7525,6 +7529,10 @@ void do_copy_buffer_texture(const P_CopyBufTex& p, bool to_texture) {
         }
     }
     if (!t || !tex_gpu(t)) return;
+    if (tex_promoted(t)) {   // the image is RGBA16F: its bytes are not the NVN texels the guest memory holds (issue 0136)
+        log_once("copy-buf-tex-promoted", "CopyBufferToTexture/CopyTextureToBuffer skipped: the texture is kept as float16");
+        return;
+    }
     end_pass();
     if (tex_scale(t) != 1.0f) {
         static int logged = 0;
@@ -7665,6 +7673,9 @@ void do_copy_texture_texture(const P_CopyTexTex& p) {
     const VkImageAspectFlags sa = tex_aspect(s), da = tex_aspect(d);
     const bool same_size = sr.w == dr.w && sr.h == dr.h && sr.d == dr.d;
     const bool same_fmt = tex_vk_format(s) == tex_vk_format(d);
+    // issue 0136: the colour is right (the blit below converts); the alpha that arrives is the one the game's shader wrote, not the 1 of an R11G11B10F texture
+    if (!same_fmt && tex_promoted_packed(s) && d->fmt && d->fmt->vk != VK_FORMAT_B10G11R11_UFLOAT_PACK32)
+        log_once("copy-promoted-alpha", "CopyTextureToTexture from a texture kept as float16 into one with alpha: alpha is the shader's, not 1");
     // MIRROR_X/Y/Z: the 2D engine writes the region reversed along that axis (a blit with the destination corners swapped)
     const uint32_t mirror = p.flags & (NVN_COPY_FLAGS_MIRROR_X_BIT | NVN_COPY_FLAGS_MIRROR_Y_BIT | NVN_COPY_FLAGS_MIRROR_Z_BIT);
     if (mirror) log_once("copy-mirror", "CopyTextureToTexture with mirror flags: copied as a mirrored blit");
@@ -7712,6 +7723,10 @@ void do_downsample(const P_Downsample& p) {
     if (!s || !d || !tex_gpu(s) || !tex_gpu(d)) return;
     end_pass();
     if (tex_is_depth(s)) { note_unsupported("Downsample of a depth texture"); return; }
+    if (tex_vk_format(s) != tex_vk_format(d) && (tex_promoted(s) || tex_promoted(d))) {   // issue 0136: a resolve needs one format; other pairs go on as before
+        log_once("downsample-format", "Downsample between a texture kept as float16 and one that is not: skipped");
+        return;
+    }
     tex_transition(s, *F, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     tex_transition(d, *F, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     tex_mark_gpu_written(d);
