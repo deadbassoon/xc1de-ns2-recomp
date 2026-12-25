@@ -15,6 +15,9 @@ press A for 12
 @sleep 6000
 press A for 12
 @sleep 45000
+# towards the slope north-east, whose grass lies 50 to 200 units away
+stick right 1 0 for 150
+@sleep 1500
 @log DENSE_LIVE held
 @shot dl_held
 @sleep 40000
