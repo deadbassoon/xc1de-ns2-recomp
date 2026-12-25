@@ -171,8 +171,8 @@ Proposed, automatic: a script that loads `satorl-sky-banding` and takes one `@sh
 Debug key `[gfx] banding_fix` (default on; `0` = the old behaviour, for before/after runs; in `kDebugKeys`, so it only has an effect in debug mode). Kept as the A/B switch; remove it when the fix has been verified.
 
 ## Verify steps
-1. Load save slot 3 (Satorl Marsh, the sky) with the game's HDR off and Windows Auto HDR on: the sky gradient should show no clear bands (fine grain at most).
-2. The same with `[hdr] mode` on (restart needed): the bands should be gone or much fainter.
+1. In Satorl Marsh look at an open stretch of sky (the user's slot 3 has another save by now; the first one is the fixture `satorl-sky-banding`), game HDR off, Windows Auto HDR on: the clear bands are gone; faint ones may be left.
+2. The same with `[hdr] mode` on (restart needed): the bands are much fainter.
 3. Look at the UI over the sky: no grain on the menus or text.
 
 ## History
@@ -189,3 +189,6 @@ Debug key `[gfx] banding_fix` (default on; `0` = the old behaviour, for before/a
   4. `tex_promote_float` refuses a `texture_is_cpu_readable_rt` texture; `flush_rt_cpu_readback` skips a texture whose image format is not the NVN one.
   Sweep, checked by reading: texture-to-texture copy (blit when formats differ, already); `do_downsample` resolve (now skipped with a log when formats differ); hudless copy (takes the image's own format); uploads after promotion (`g->promoted`: no upload, zero fill, existing); DLSS prep reads the colour as a sampled view (alpha unused); texture dump/readback in nvn_gpu_texture.cpp (2898 to 3105: debug and capture paths, bytes per texel come from the image format, not read in detail); the window/RGBA8 promotion unchanged. Not run: any scene that exercises 1 to 4 apart from the regression runs.
 - review point 5: HDR limit set to 1.8 with the real reason (see Regression check).
+- 2026-12-24 (main session): two guards of the follow-up went too far and were changed (7f6ae73): a copy from the promoted tone-map target into a texture with alpha blits again (it had been skipped, which would leave the
+  target empty; the alpha is then the shader's), and the resolve guard applies only to textures kept as float16. Unit tests 172 of 172. Runs with that DLL, no guard line in any log: sky SDR 20261224-203619 (B 1.39), sky HDR
+  -203844 (B 1.76), load list SDR -204136 and HDR -204336 (picture check PASS), Event Theater SDR -204540 and HDR -205216 (cutscene pictures looked at: correct, no green frames). Reviewed; ready to merge.
