@@ -4177,6 +4177,12 @@ void bind_sets(const ProgLayout& pl, VkPipelineBindPoint bp) {
 // ---- draws -------------------------------------------------------------------------------------------------------------------
 const ShaderInfo* tcs_now();   // the program's control shader, or the generated pass-through one (below)
 bool fs_list_matches(const char* key);   // defined with the dynamic state below
+// [gfx] scene_float (issue 0138, debug key, default off): the game's linear scene buffer is kept as float16 (scene_float_for_draw).
+bool scene_float_on() {
+    static const bool on = nxrt::config_get_bool("gfx", "scene_float", false);
+    return on;
+}
+
 bool build_key(GraphicsKey& key, VkPrimitiveTopology topo) {
     std::memset(&key, 0, sizeof key);
     key.stage[0] = S.stage[kVertex];
@@ -4262,6 +4268,12 @@ bool build_key(GraphicsKey& key, VkPrimitiveTopology topo) {
         key.blend_dst_rgb[i] = b.dst_rgb ? vk_blend_factor(b.dst_rgb) : VK_BLEND_FACTOR_ZERO;
         key.blend_src_a[i] = b.src_a ? vk_blend_factor(b.src_a) : VK_BLEND_FACTOR_ONE;
         key.blend_dst_a[i] = b.dst_a ? vk_blend_factor(b.dst_a) : VK_BLEND_FACTOR_ZERO;
+        if (scene_float_on() && tex_promoted_packed(S.color_tex[i].get()) && !(P.color_fmt[i] == VK_FORMAT_B10G11R11_UFLOAT_PACK32)) {   // issue 0138: blends that read destination alpha
+            key.blend_src_rgb[i] = extras::packed_dst_alpha_one(static_cast<VkBlendFactor>(key.blend_src_rgb[i]));
+            key.blend_dst_rgb[i] = extras::packed_dst_alpha_one(static_cast<VkBlendFactor>(key.blend_dst_rgb[i]));
+            key.blend_src_a[i] = extras::packed_dst_alpha_one(static_cast<VkBlendFactor>(key.blend_src_a[i]));
+            key.blend_dst_a[i] = extras::packed_dst_alpha_one(static_cast<VkBlendFactor>(key.blend_dst_a[i]));
+        }
         key.blend_op_rgb[i] = b.eq_rgb ? vk_blend_op(b.eq_rgb) : VK_BLEND_OP_ADD;
         key.blend_op_a[i] = b.eq_a ? vk_blend_op(b.eq_a) : VK_BLEND_OP_ADD;
         key.write_mask[i] = S.chmask.mask[i] & 0xf;
@@ -5096,9 +5108,41 @@ void temporal_for_draw(const ProgLayout& pl) {
     }
 }
 
+// Issue 0138, [gfx] scene_float (default off): the linear scene buffer, an R11G11B10F texture the game's tone map samples, is kept as float16 (steps of
+// one code in smooth skies). Found by its role: a 2D packed-float texture the tone-map fragment shader (hdr_is_tonemap, structural, the same in SDR
+// and HDR) samples. It is promoted at the first tone-map draw that samples it: the pass ends, the content is blitted over (this one frame keeps
+// the quantised content), and every later frame writes it as float16 from the start. A new texture after a change of resolution is found the same way.
+void scene_float_for_draw(const ProgLayout& pl) {
+    if (!scene_float_on()) return;
+    const ShaderInfo* fs = S.stage[kFragment];
+    if (!fs || S.ncolor == 0 || !S.color_tex[0]) return;
+    static const ShaderInfo* last_fs = nullptr;
+    static bool last_is = false;
+    if (fs != last_fs) {
+        last_fs = fs;
+        last_is = extras::hdr_is_tonemap(fs->spirv, fs->hash);
+    }
+    if (!last_is) return;
+    for (const BindingDesc& d : pl.bindings) {
+        if (d.type != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) continue;
+        const DescriptorBinding& b = d.shader->refl.bindings[d.index];
+        if (b.nvn.source != NvnSource::SamplerBinding && b.nvn.source != NvnSource::HandleInUniform) continue;
+        if (view_type_for(b) != VK_IMAGE_VIEW_TYPE_2D) continue;
+        TexResolved r = resolve_texture(d);
+        if (!r.tex || !tex_gpu(r.tex) || tex_vk_format(r.tex) != VK_FORMAT_B10G11R11_UFLOAT_PACK32) continue;
+        if (shares_image(r.tex, S.depth_tex.get())) continue;
+        end_pass();   // the copy cannot run inside a render pass
+        if (tex_promote_float(r.tex, *F, "the scene buffer", true)) {
+            tex_ensure_current(r.tex, *F);
+            tex_transition(r.tex, *F, tex_sampled_layout(r.tex));
+        }
+    }
+}
+
 void scene_upscale_for_draw(const ProgLayout& pl) {
     g_su_tex = nullptr;
     g_su_view = VK_NULL_HANDLE;
+    scene_float_for_draw(pl);
     const ShaderInfo* fs = S.stage[kFragment];
     if (fs && extras::temporal_wanted() && S.ncolor > 0 && S.color_tex[0] && extras::hdr_is_tonemap(fs->spirv, fs->hash)) {
         temporal_for_draw(pl);

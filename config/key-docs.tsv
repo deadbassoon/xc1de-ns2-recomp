@@ -583,3 +583,4 @@ shot	strip_dir			Folder of `strip.raw`, relative to the working directory (defau
 shot	strip_from			First presented frame number the strip records (default 0); keeps the file small for a scene late in a run. Frame numbers are in the run's hitch counts (about 120 a second).
 shot	strip_to			Last frame the strip records (0 = to the end).
 gfx	banding_fix			Issue 0136 A/B switch, on by default: `0` turns off the banding fix (the upscaler's input, the tone map's R11G11B10F target, kept as float16, and one code of dither where the upscaler's result goes to an 8-bit texture). Applies at the next start.
+gfx	scene_float			Issue 0138, off by default: `1` keeps the linear scene buffer (R11G11B10F, sampled by the game's tone map) as float16, so smooth skies lose their last bands. Costs memory and GPU time. Applies at the next start.
