@@ -66,17 +66,91 @@ To find out, with the fixture:
 2. SDR run: are the bands exactly one 8-bit code apart (the limit of 8 bits), or wider (steps made earlier)?
 3. If they are one code apart: try the HDR path's float16 targets in SDR as well, with dithering at the last write to 8 bits. Noise added to a picture that is already 8-bit only masks the steps.
 
+### Findings of the investigation (2026-12-24, xc1de-investigator)
+Runs, all three headless on dev@7dcdf92's DLL with `tests/ini/reference.ini` (4K, DLSS preset K, `render_quality native`, 120 fps) and the user's `controls.ini`; settings off their defaults through -Set:
+`debug.enabled=1, test.live, diag.watchdog_seconds=0`; trace keys set live (`@config`): SDR `hdr-banding\runs\20261224-185110` and `...\20261224-185536` (a traced frame with the tone map's input, output,
+exposure and grading volumes copied: `work\sandbox\hdr-banding\work\trace_sdr2`). HDR: `...\20261224-191611`
+with `hdr.mode=on, hdr.peak_nits=1015, hdr.paper_white_nits=240` (`trace_hdr`). No frame rate was measured (OBS was capturing), and nothing was seen on an HDR screen.
+"Computed offline" below means: calculated from the inputs copied in those runs, not a run of a changed build.
+
+The end of the frame in this scene (draw numbers of 185536) [measured]:
+
+| step | writes | format |
+|---|---|---|
+| sky (#871, fs 36f8c944), then haze, clouds, effects, bloom (#1205) | t279, linear light | R11G11B10F |
+| tone map (#1222, fs 3b9a6b82): exposure, power 1/2.2, two 16x16x16 RGBA8 grading volumes blended by distance | t322, **display-encoded** | **R11G11B10F** |
+| DLSS (input t322; works in float16 inside) | the upscaler's output | RGBA8 (float16 with HDR on) |
+| copy (cs 0794aaf8), then the UI | the window | RGBA8 (float16 with HDR on) |
+| present / output pass | swapchain | 8-bit, or 10-bit PQ |
+
+1. [measured] SDR: the bands are **wider than the limit of 8 bits**. Down a 1000-pixel column of sky the window's blue sits at 159, 163 and 167 (40, 41, 42 / 64 of white; other values only on the 1 or 2 pixels of a change); green steps 1 to 2 codes,
+   red 1. The three channels step at different heights, which gives the bluish and greenish bands.
+2. [measured] Those are the steps of R11G11B10F: 6 bits of mantissa for red and green, 5 for blue. For a display-encoded value from 0.5 to 1 that is 2 codes (R, G) and 4 codes (B) of 255; from 0.25 to 0.5, 1 and 2;
+   above 1 (HDR highlights), 4 and 8. The tone map recomputed in float from its copied inputs gives t322 once rounded toward zero (difference always below one step). The rounding also takes 0.5 / 0.7 / 1.8 codes
+   (R / G / B) off the mean: the picture is slightly too yellow.
+3. [measured] The sky itself has no steps: #871 computes it from a formula (gradient, sun glow, distance fog), no sky texture. No dither in the tone map. [read in code]
+4. [measured on the copied inputs, computed offline] What each change leaves. Peak-to-peak error after a 4-pixel blur against the smooth picture, in codes of 255, R / G / B:
+
+| variant | SDR |
+|---|---|
+| now | 1.4 / 2.6 / **3.7** |
+| dither at the last write only | 1.4 / 2.0 / **3.8** (no help: the noise is one code, the step four) |
+| scene buffer float16 only | 0.9 / 2.8 / 3.7 |
+| tone-map target float16 | 1.3 / 1.2 / 1.0 |
+| tone-map target float16 + dither | 0.8 / 0.6 / 1.0 |
+| tone-map target and scene buffer float16 | 1.0 / 0.9 / 0.9 |
+| both + dither | **0.2 / 0.2 / 0.2** |
+
+5. HDR: the same steps. [read in code] With `keep_highlights` only the upscaler's output (`api_dlss_replay.cpp:839`) and the window (`nvn_replay.cpp:1225`, `:2701`) become float16. The tone map's own target does not:
+   `hdr_promote_target` (`hdr_nvn.cpp:29`) takes 8-bit sRGB only, `tex_promote_float` (`nvn_gpu_texture.cpp:1846`) RGBA8 only. So the highlights above white go through 4 / 8-code steps, 3.3 % / 6.7 % of brightness each at white.
+   [computed offline] Through the output pass at paper white 240, peak 1015: now 1.4 / 1.7 / **4.0** with `deband` on (3.7 for blue without it); tone-map target float16 0.8 / 0.6 / 1.1; both float16 0.2 / 0.2 / 0.2.
+   `deband` adds one 8-bit code of noise to steps of four, and none above paper white (`gen_extras_shaders.py:170-175`). [measured, run 191611]
+   In the float16 window the sky's blue still sits at 159.4, 163.4 and 167.3. Steps down the sky (the measure of the regression check), R / G / B: tone-map target 1.4 / 2.0 / 4.0, window 1.3 / 2.0 / 3.9, presented
+   10-bit picture with `deband` on **1.3 / 2.1 / 4.1**. So the game's HDR bands on this save as SDR does; the noise hides only the one-code steps in red and green, which may be the "slightly better" the user saw [guess].
+6. The game has no HDR output of its own. [measured: import list of `main`, all logs] It imports from `nn::vi` only Initialize, OpenDefaultDisplay, CreateLayer, GetNativeWindow, DestroyLayer, CloseDisplay, Finalize: it neither asks the display for HDR nor declares
+   levels. The NVN2 names for an HDR window are in `main` (probably only its NVN loader's list of the whole API [guess]), but no log has the line a call would leave (`NVN window HDR from the game`). So `mode = native` has nothing to
+   use. What we have is still not the SDR picture stretched: the scene buffer holds light above white (up to 11.8 here; 0.2 % of the picture above 1) and the patched tone map reads it.
+7. What the patched tone map (`hdr_tonemap_scene.cpp`) gets wrong:
+   - [read in code, size computed from the copied volumes] It takes the game's curve from the first (near) grading volume for every pixel. Far pixels are graded with the second one (weight 1 for this sky; the two differ by up to 173 codes).
+     Far pixels come out too bright above the knee: at scene value 1, 300 nits instead of 268; from 1.5 up, 467 instead of 404 (15 to 20 %).
+     In this scene it hardly shows: no far pixel is above 1, and the far ones above 0.3 are 0.7 % too bright (median; 2.2 % at the 95th percentile).
+   - [read in code, computed offline] Colour is taken after the clip at 1, then scaled: a light of (4, 1.5, 0.3) comes out as (1, 1, 0.27), yellow, where the grade at its own ratio gives (1, 0.38, 0.04), orange.
+   - [computed offline] The slope comes from two samples inside one cell of an 8-bit volume: about 3 % error in highlight brightness. Small.
+   - Kept: below the knee (scene 0.25) the picture is the game's; the grade and the exposure are the game's.
+8. [read in code] `[hdr] mode` is off by default because of green cutscene frames (2026-11-21, `extras_state.cpp:51`). `movie_vdec.cpp:588` describes green first frames of the same day as undecoded video frames, since fixed. Probably the same
+   fault [guess]; no film was checked in HDR here.
+9. [read in code] The user's `controls.ini` has `[picture] gamma = 0.9`. In SDR that curve is applied to the 8-bit window and rounded to 8 bits again, without dither: some steps get wider. Not the cause: the window itself has the steps.
+
 ## Root cause
-<!-- what is actually wrong, with file:line. "Seems fixed" is not a root cause; a workaround says so and links its follow-up issue. -->
+The game's tone-map pass writes its display-encoded picture into an R11G11B10F target (t322, the upscaler's input), which has 6 / 6 / 5 bits of mantissa: steps of 2 codes in red and green and 4 in blue for the upper half
+of the range, 4 and 8 above white in HDR. The runtime makes that target in the game's format (`nvn_format.cpp:155`) and its float16 promotion leaves it out (`hdr_nvn.cpp:29`, `nvn_gpu_texture.cpp:1846`). DLSS and the later
+float16 or 8-bit targets carry the steps to the screen. Findings 1, 2 and 5. The linear scene buffer (t279, same format) adds steps of about one code, and the last write to 8 bits is not dithered.
+The format is the game's own choice, so the console most likely has the same bands [guess: no reference picture of this place].
 
 ## Fix
+Ranked. SDR and HDR share the first and the third.
+
+| # | output | what | gain | cost | risk |
+|---|---|---|---|---|---|
+| 1 | both | Tone-map target as float16: in `dlss_replay` promote `color` as `out` is, in SDR too; `tex_promote_float` also accepts B10G11R11 | blue 3.7 -> 1.0 codes; HDR highlights lose their 3 to 7 % steps | 33 MB at 4K, one full-screen pass; GPU time not measured | low: only the upscaler reads it |
+| 2 | SDR | Dither (one code, triangular) where the upscaler's float16 result becomes RGBA8: the opaque-alpha compute pass before `blit_out` already runs over it (`api_dlss_replay.cpp:784-790`); the built-in upscaler's blit needs it too. Same for the output pass's 8-bit write when `[picture]` is on | with 1: 1.0 -> 0.6 to 1.0; with 1 and 3: 0.2. Alone: none | next to nothing | low; no noise on the UI |
+| 3 | both | Scene buffer t279 (and t280, bound with it) as float16 | with 1 and 2: 1.0 -> 0.2 | 66 MB at 4K and every blended scene draw at twice the size: measure with `perf_rotate.tt` | medium: many passes, new pipeline variants (first-use stutter), alpha must read as 1 (no blend uses destination alpha in the traced frame) |
+| 4 | HDR | Tone-map patch: take the curve from the volumes blended with the shader's own distance weight | far highlights up to 15 to 20 % too bright -> right; about 1 % in this scene | 3 more volume samples per pixel | low |
+| 5 | HDR | Tone-map patch: grade highlights at their own colour ratio instead of after the clip | coloured lights keep their colour | small | the look changes: the user decides, side by side |
+| 6 | HDR | Noise of one step of the output (10-bit PQ) after the encode, also above paper white; the 8-bit noise only for an 8-bit source | clean highlights once 1 is in | none | low |
+| 7 | HDR | Check a cutscene in HDR, then make `mode = auto` the default | HDR without a setting, instead of Windows Auto HDR on the SDR picture | one run and the user's eyes | low |
+| 8 | SDR | A 10-bit SDR swapchain for Auto HDR | unknown [guess] | small | Auto HDR may not take it; only the user's screen can tell |
+
+Order: 1 + 2 together (small, one branch), then 3 behind a key with its GPU cost measured, then 4 and 6, then 5 and 7 with the user. 4 to 7 are better as issues of their own.
+Not worth doing: `mode = native` for this game (finding 6); more noise without 1.
 
 ## Regression check
-<!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
-golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
+Proposed, automatic: a script that loads `satorl-sky-banding` and takes one `@shot`, and a check on the sky (x 700..1300, y 0..1000 at 4K): average 8 x 8 blocks, take the difference between blocks two apart down each column,
+99.5th percentile, in codes. The shots include the `[picture] gamma = 0.9` of the sandbox's `controls.ini`: keep it the same before and after. Now, on both SDR runs: R 1.2 to 1.3, G 3.0, **B 4.0**. Computed for fix 1: B 1.0 (1.4 with dither); for 1 + 2 + 3: 0.5. Limit: B <= 1.6 after 1 + 2, <= 0.7 after 3. HDR: the same on the `.pfm` beside the shot
+(1.0 = 100 nits; divide by paper white / 100, then display-encode): now **B 4.1**, with `[hdr] mode=on` (works headless: `vk_renderer.cpp`, `decide_output`). Not run after a fix: there is none yet.
 
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+None: existing keys only (`[nvn] trace_snap_fs`, `trace_snap_sampled`, `trace_compact`, `trace_ubo_bytes`, `@shot nvntrace_*`).
 
 ## Verify steps
 <!-- what the user does on the installed build; shown in the dev panel's verify queue. Short, concrete, observable. -->
@@ -85,3 +159,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 ## History
 - 2026-12-24 15:19: new
 - 2026-12-24 18:48: status new -> in-progress; branch  -> feature/hdr-banding
+- 2026-12-24 19:30: investigated (xc1de-investigator): cause found, the tone-map target is R11G11B10F (4-code steps in blue), in SDR and in HDR; ranked improvements in Fix. No code changed. Next: fixes 1 and 2 (xc1de-feature)
