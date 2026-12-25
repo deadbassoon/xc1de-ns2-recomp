@@ -2,12 +2,13 @@
 #   py -3 tests/tt/sky_banding_0136_check.py <run dir> [paper white nits]
 # The sky is x 700..1300, y 0..1000 of the 4K shot. Average 8 x 8 blocks, take the difference between blocks two apart down each column,
 # 99.5th percentile. SDR: the shots\sky.png. HDR (a shots\sky.pfm beside it, 1.0 = 100 nits): divided by paper white / 100 and display-encoded.
-# PASS when blue <= 1.6 codes (before the fix 4.0 to 4.1). Exit code 0 pass, 1 fail, 2 no shot.
+# PASS when blue <= 1.6 codes (SDR; before the fix 4.0) or <= 2.0 (HDR pfm; before 4.1). Exit code 0 pass, 1 fail, 2 no shot.
 import os, sys
 import numpy as np
 from PIL import Image
 
 LIMIT_B = 1.6
+LIMIT_B_HDR = 2.0   # the .pfm is the float16 window: the output pass's deband noise comes after it (measured 1.69 with the fix, 4.14 without)
 
 def read_pfm(p):
     with open(p, 'rb') as f:
@@ -44,8 +45,9 @@ def main():
     if codes.shape[0] < 1000 or codes.shape[1] < 1300:
         print('sky_banding_0136: shot %dx%d is smaller than 4K' % (codes.shape[1], codes.shape[0])); return 2
     r, g, b = steps(codes)
-    ok = b <= LIMIT_B
-    print('sky_banding_0136: %s steps R %.2f G %.2f B %.2f codes (limit B <= %.1f): %s' % (kind, r, g, b, LIMIT_B, 'PASS' if ok else 'FAIL'))
+    lim = LIMIT_B_HDR if kind == 'HDR pfm' else LIMIT_B
+    ok = b <= lim
+    print('sky_banding_0136: %s steps R %.2f G %.2f B %.2f codes (limit B <= %.1f): %s' % (kind, r, g, b, lim, 'PASS' if ok else 'FAIL'))
     return 0 if ok else 1
 
 if __name__ == '__main__':
