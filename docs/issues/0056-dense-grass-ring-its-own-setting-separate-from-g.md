@@ -129,10 +129,10 @@ Done on `feature/dense-grass-range` (a9140a9 and later). The order agreed 2026-1
 - `grass_probe` (existing debug key) now also logs `largest list N instances`. Kept: it is what the regression check reads. No other probe or key added; `grass_dense_max` and `[memory] grass_extra_mb` removed.
 
 ## Verify steps
-1. Open F1 (or the launcher's Graphics page): "Dense grass range" sits next to Grass distance. Your old ini keys `grass_dense_max` / `grass_extra_mb` no longer do anything: set it there (the old run was 2.5).
-2. Set Grass distance 4 and Dense grass range 4, restart, load Gaur Plain: the tall grass around you reaches far, the picture has no broken triangles or white areas turning the camera in a full circle; the log has `grass pool: reserved` and no `dense ring cap 2.5x` line after the first seconds.
-3. Switch the range down to 2 live (F1): the tall ring shrinks; up to a range above the one this start reserved: it stays at the reserved one until a restart.
-4. Note the frame rate at 4x on Gaur Plain: about 4-5 ms more game-thread time than at 2.5x was measured.
+1. F1, "Dense grass range" next to Grass distance: pick 3x (or 4x) and restart. The old keys `grass_dense_max` and `grass_extra_mb` in `nxrt.ini` do nothing any more; until a range is picked the dense grass reaches 1.5x at most.
+2. On Gaur Plain the tall grass covers slopes that were bare before; turning in a full circle shows no broken triangles or white areas.
+3. A smaller range in F1 takes effect as you walk on; one above that of the start waits for a restart.
+4. Frame rate at 4x in open grass: about 15 fps less than at 2.5x or 3x was measured at 4K.
 
 ## History
 - 2026-12-14 21:59: new
@@ -161,3 +161,11 @@ Done on `feature/dense-grass-range` (a9140a9 and later). The order agreed 2026-1
   3. `sat16` logs once per layer when a count passes 65535.
   4. "The other draws cannot pass 65535" was an estimate and does not hold: by the map files some layers could at `grass_distance` 4, with or without this option. Own issue on dev.
   5. New test `tests/tt/dense_live.tt` with `dense_live_check.py`: one camera, `grass_distance` 1, the ring held, 4x, 1x, 4x. The two runs of review 1 (1x and 4x) have different views, so they do not show the difference.
+- 2026-12-24 (main session): final checks, dev merged into the branch, DLL 0da3c05.
+  1. Frame rate, gaur-plain, `perf_rotate.tt`, virtual 3840x2160 @ 120 Hz, DLSS, `grass_distance` 4, OBS and GameSentenceMiner running, nothing building; mean / 1% low of the last 10 s: 2.5x 112.4 / 81.8 (20261224-213205), 4x 96.8 / 68.3
+     (-213535), 3x 112.8 / 83.0 (-213907) and 111.6 / 79.5 (-214821; a stream client connected during that run). 4x and 2.5x were not repeated: another virtual display (Apollo) was in use. This replaces the disturbed table under Fix.
+  2. `dense_live.tt` with `grass_distance` 1: PASS (20261224-220535): 50 -> 200 -> 50 -> 200, largest list 7073 / 74836 / 7138 / 74749; the slope behind the ridge is bare at 50 and grass at 200. Point 1 of review 1 is proven.
+     The first versions of this test compared shots without a camera move and showed nothing: cells are placed and dropped only when the camera enters another one. The texts now say "as you move".
+  3. Unit tests 172 of 172 (a734318; after it only texts and the test changed), `check.ps1` ok.
+  4. Open: the lifted fallback (review 1, point 2) has never been taken in a run; the other draws and the 16-bit count: 0141. The launcher shows the option only after it is rebuilt.
+- 2026-12-24 22:09: status fix-ready -> fix-ready
