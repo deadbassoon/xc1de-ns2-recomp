@@ -732,6 +732,19 @@ void maybe_dump(Frame& f, NetGpu& n, const DlssEval& e, const Region& c, const R
     });
 }
 
+// Issue 0136: the upscaler's float16 result becomes 8-bit in blit_out, with nothing to hide the steps of the game's smooth gradients. Where the output texture
+// is 8-bit, one code of dither goes on first (taau.h record_opaque_alpha). The HDR modes keep the output as float16 and the output pass's `deband` covers them.
+// The debug key [gfx] banding_fix = 0 switches the whole fix off (this and the float16 tone-map target) for before/after runs.
+bool banding_fix_on() {
+    static const bool on = config_get_bool("gfx", "banding_fix", true);
+    return on;
+}
+uint32_t dither_mode(Texture* out) {
+    if (!banding_fix_on()) return 0;
+    const VkFormat fmt = gpu::tex_vk_format(out);
+    return fmt == VK_FORMAT_R8G8B8A8_UNORM ? 1u : fmt == VK_FORMAT_R8G8B8A8_SRGB ? 2u : 0u;
+}
+
 // The SDK upscalers through the TemporalFrame interface (temporal.h). False: nothing recorded.
 bool run_sdk(Frame& f, Upscaler u, NetGpu& n, const DlssEval& e, const extras::TaauPrepFrame& prep, VkExtent2D in, VkExtent2D out, const float jitter[2],
              bool reset, float frame_ms) {
@@ -785,7 +798,7 @@ bool run_sdk(Frame& f, Upscaler u, NetGpu& n, const DlssEval& e, const extras::T
     // SRC_ALPHA, turning the 3D scene completely black while UI renders on top. Force alpha = 1.0
     // before blit_out().
     if (VkDescriptorSet aset = f.alloc_set(t->alpha_set_layout())) {
-        t->record_opaque_alpha(f.cmd(), aset, n.sdk[3].img.view, out);
+        t->record_opaque_alpha(f.cmd(), aset, n.sdk[3].img.view, out, dither_mode(e.output.get()));
         gpu::memory_barrier(f.cmd());
     }
     return true;
@@ -836,6 +849,7 @@ void dlss_replay(gpu::Frame& f, Obj* o) {
     // scale (and bring an unscaled one up), so the upscaler writes the full output size.
     if (gpu::tex_gpu_attachment(out) && gpu::tex_scale_wanted(out) != gpu::tex_scale(out))
         gpu::tex_rescale(out, f, gpu::tex_scale_wanted(out), "the upscaler's output");
+    if (banding_fix_on()) gpu::tex_promote_float(color, f, "the upscaler's input", true);   // issue 0136: R11G11B10F steps (4 to 8 codes) become float16
     if (extras::hdr_highlights_kept()) gpu::tex_promote_float(out, f, "the upscaler's output");   // the tone map's highlights above 1
     if (!gpu::tex_gpu(color) || !gpu::tex_gpu(out) || gpu::tex_is_depth(out)) {
         static bool told = false;
@@ -1019,7 +1033,23 @@ void dlss_replay(gpu::Frame& f, Obj* o) {
     tf.spatial = u == Upscaler::Bilinear;
     t->record(f.cmd(), set, tf);
     gpu::memory_barrier(f.cmd());
-    blit_out(f, dst.img, out, ro);
+    const gfx::Image* result = &dst.img;
+    // The dither must not enter the history: it goes onto a copy of the result.
+    if (const uint32_t dm = dither_mode(out); dm && ensure(n, n.sdk[3], out_img, VK_FORMAT_R16G16B16A16_SFLOAT, "dlss sdk output")) {
+        if (VkDescriptorSet aset = f.alloc_set(t->alpha_set_layout())) {
+            to_general(f, n.sdk[3]);
+            gpu::memory_barrier(f.cmd());
+            VkImageCopy cr = {};
+            cr.srcSubresource = cr.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            cr.extent = {out_img.width, out_img.height, 1};
+            vkCmdCopyImage(f.cmd(), dst.img.image, VK_IMAGE_LAYOUT_GENERAL, n.sdk[3].img.image, VK_IMAGE_LAYOUT_GENERAL, 1, &cr);
+            gpu::memory_barrier(f.cmd());
+            t->record_opaque_alpha(f.cmd(), aset, n.sdk[3].img.view, out_img, dm);
+            gpu::memory_barrier(f.cmd());
+            result = &n.sdk[3].img;
+        }
+    }
+    blit_out(f, *result, out, ro);
     h.cur ^= 1u;
     h.valid = !tf.spatial;
     n.sdk_valid = false;

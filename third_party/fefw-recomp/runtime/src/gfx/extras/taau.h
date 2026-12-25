@@ -65,7 +65,8 @@ public:
     void record(VkCommandBuffer cb, VkDescriptorSet set, const TaauFrame& f);
     void record_prep(VkCommandBuffer cb, VkDescriptorSet set, const TaauPrepFrame& f);
     // Force alpha = 1.0 in place on an rgba16f storage image in GENERAL layout (SDK upscalers such as FSR 4.1.2 write alpha = 0.0).
-    void record_opaque_alpha(VkCommandBuffer cb, VkDescriptorSet set, VkImageView img, VkExtent2D size);
+    // dither: 0 none; 1 / 2: one 8-bit code of triangular noise (not at black or white) for a result that goes to an 8-bit UNORM / sRGB texture (issue 0136).
+    void record_opaque_alpha(VkCommandBuffer cb, VkDescriptorSet set, VkImageView img, VkExtent2D size, uint32_t dither = 0);
 
 private:
     explicit Taau(gfx::Device& dev) : dev_(&dev) {}

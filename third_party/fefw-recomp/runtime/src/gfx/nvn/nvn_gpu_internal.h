@@ -322,8 +322,13 @@ float tex_scale_wanted(Texture* t);
 bool tex_rescale(Texture* t, Frame& f, float to, const char* why, bool forced = false);
 // A shadow map by [gfx] shadow_scale's rule (square power-of-two depth target, at least 256): its scale follows that setting live.
 bool tex_is_shadow_map(Texture* t);
+// Issue 0136: the image is not in the NVN format any more (an R11G11B10F or RGBA8 texture kept as RGBA16F). Code that goes by the NVN format (fmt->bytes,
+// guest-memory copies, same-format copies and resolves) must test this; alpha of a promoted packed texture is not stored (reads give 1, see view creation).
+bool tex_promoted(Texture* t);
+bool tex_promoted_packed(Texture* t);
 // Remakes an 8-bit RGBA UNORM render target as float16 (content blitted over), so it keeps HDR highlights above 1. No render pass open.
-bool tex_promote_float(Texture* t, Frame& f, const char* why);
+// packed_only: only an R11G11B10F target (the tone map's, issue 0136), not an RGBA8 one.
+bool tex_promote_float(Texture* t, Frame& f, const char* why, bool packed_only = false);
 // Records an upload when the texture's memory was not yet uploaded or the CPU wrote it since (and the GPU did not render it).
 // Must be called with no render pass open on `f.cb`. Leaves the image in SHADER_READ_ONLY_OPTIMAL after an upload.
 void tex_ensure_current(Texture* t, Frame& f);

@@ -1841,9 +1841,21 @@ bool tex_rescale(Texture* t, Frame& f, float to, const char* why, bool forced) {
     return true;
 }
 
-bool tex_promote_float(Texture* t, Frame& f, const char* why) {
+bool tex_promoted(Texture* t) {
     TexGpu* g = tex_or_null(t);
-    if (!g || g->promoted || g->float_tried || g->format != VK_FORMAT_R8G8B8A8_UNORM || g->type != VK_IMAGE_TYPE_2D || g->levels != 1 || g->layers != 1 || g->sparse) return false;
+    return g && g->promoted;
+}
+bool tex_promoted_packed(Texture* t) {
+    TexGpu* g = tex_or_null(t);
+    return g && g->promoted && g->fmt && g->fmt->vk == VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+}
+
+bool tex_promote_float(Texture* t, Frame& f, const char* why, bool packed_only) {
+    TexGpu* g = tex_or_null(t);
+    // R11G11B10F: the game's own format has RGBA16F as its fallback, so views of the NVN format already answer with the image's own (promoted_view_format)
+    const bool packed = g && g->fmt && g->fmt->vk_fallback == VK_FORMAT_R16G16B16A16_SFLOAT && g->format == g->fmt->vk && g->format == VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    if (g && texture_is_cpu_readable_rt(*t)) return false;   // the game reads its texels back from guest memory: they stay the NVN size and format
+    if (!g || g->promoted || g->float_tried || (packed_only ? !packed : g->format != VK_FORMAT_R8G8B8A8_UNORM) || g->type != VK_IMAGE_TYPE_2D || g->levels != 1 || g->layers != 1 || g->sparse) return false;
     constexpr VkFormat kFloat = VK_FORMAT_R16G16B16A16_SFLOAT;
     Shape s = shape_of(*t);
     if (s.samples > 1) return false;
@@ -1857,7 +1869,7 @@ bool tex_promote_float(Texture* t, Frame& f, const char* why) {
         g->float_tried = true;   // not tried again
         return false;
     }
-    NXLOG_I(kTag, "texture %u: %s %ux%u now float16 for the HDR scene (%s)", t->id, g->fmt ? g->fmt->name : "?", s.base.width, s.base.height, why);
+    NXLOG_I(kTag, "texture %u: %s %ux%u now float16 (%s)", t->id, g->fmt ? g->fmt->name : "?", s.base.width, s.base.height, why);
     swap_image(t, g, f, s, ni, kFloat);
     g->format = kFloat;
     g->promoted = true;
@@ -2495,7 +2507,12 @@ VkImageView tex_sampled_view(Texture* t, const ViewRequest& req) {
         g->last_sampled_ok = feature->second;
     }
     if (!g->last_sampled_ok) return bad_view(*t, "view format does not support sampling");
-    const VkImageView v = view_for(*g, req.type, bl, nl, bly, nly, fmt, asp, req.swizzle);
+    VkComponentMapping swz = req.swizzle;
+    if (g->promoted && g->fmt && g->fmt->vk == VK_FORMAT_B10G11R11_UFLOAT_PACK32) {
+        // R11G11B10F has no alpha (it reads 1); the RGBA16F image the game's draws write has a real one
+        swz = extras::packed_alpha_one(swz);
+    }
+    const VkImageView v = view_for(*g, req.type, bl, nl, bly, nly, fmt, asp, swz);
     if (v) {
         g->last_req = req;
         g->last_req_view = v;

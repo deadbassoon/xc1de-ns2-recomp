@@ -15,6 +15,9 @@ namespace nxrt::extras {
 // created compressible or for display, single 2D level) while the HDR scene is active; VK_FORMAT_UNDEFINED otherwise.
 VkFormat hdr_promote_target(VkFormat chosen, int nvn_texture_flags, bool is_2d, uint32_t levels, uint32_t layers, uint32_t samples, bool nvn_format_is_srgb);
 
+// Issue 0136: a view's swizzle for an R11G11B10F texture kept as RGBA16F: every component that would read alpha reads 1 (the NVN format has no alpha).
+VkComponentMapping packed_alpha_one(VkComponentMapping m);
+
 // SPIR-V of the HDR variant of the fragment shader `words` (hash for the log), or false when it is not the tone-map shader / the HDR scene is off.
 bool hdr_tonemap_variant(const std::vector<uint32_t>& words, const std::string& hash, std::vector<uint32_t>& out);
 
