@@ -2,11 +2,11 @@
 id: 0137
 title: Glowing tendrils in ma2101: check which distance setting moves the point where they appear
 type: bug
-status: new
+status: in-progress
 severity: S4
 area: gfx
 found_in: dev@7dcdf92
-branch:
+branch: feature/dense-grass-range
 plan:
 reports: []
 soak:
@@ -45,6 +45,11 @@ From the log and the map's files; no run (the user was playing).
   the green glowing stalks in the save's picture were not found there and may be drawn another way.
 - The map's props (`/seamwork/inst/out/*.te`: 1 + 32 models) have farthest distances of 142 to 2060, further than the grass radii above.
 
+Runs: this worktree's `build\rt` holds a measurement DLL: dev's code with `kGrassDenseMax` = 4 instead of 2.5, not committed (the main session builds it; wait for `build\rt\xc1de_rt.dll`). Also measure for 0056
+with it, in the same runs where possible: the most instances in a frame and in one dense list, stream and pool use, at `grass_dense_max` 2.5, 3 and 4 with `grass_distance = 4`, `[memory] grass_extra_mb = 96`,
+`grass_probe = 1`, on `glowing-tendrils` and `gaur-plain` (0064's table and commands). The numbers go into 0056's Evidence. Nothing guards the 16-bit count: a run that comes near 65535 is itself the answer.
+Another investigation (0136) shares the game lock: use `-Wait`.
+
 To find out: with the fixture, the same camera at `grass_distance` 1 and 4. What changes is grass; if the glowing ones do not change, find their draw in a frame trace.
 
 ## Root cause
@@ -65,3 +70,4 @@ golden compare), with both run results; or why it cannot be automated + its entr
 
 ## History
 - 2026-12-24 18:31: new
+- 2026-12-24 18:48: status new -> in-progress; branch  -> feature/dense-grass-range

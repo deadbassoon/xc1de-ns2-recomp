@@ -2,11 +2,11 @@
 id: 0056
 title: Dense grass ring: its own setting, separate from grass distance
 type: feature
-status: triaged
+status: in-progress
 severity: S4
 area: gfx
 found_in: dev@477f590
-branch:
+branch: feature/dense-grass-range
 plan:
 reports: []
 soak:
@@ -82,3 +82,4 @@ console, dense x1.5).
   split (hook on the list build). The memory for it comes from 0064's install-time reservation (and later 0066's mechanism).
 - 2026-12-17: Issue review: depends on 0064 (verifying) and 0066 (heap mechanism); blocked until the user wants it.
 - 2026-12-24 (main session): the user wants it now: no longer waiting. Limits re-read from 0064's runs, order of work under Fix. Nothing built or run (the user was playing).
+- 2026-12-24 18:48: status triaged -> in-progress; branch  -> feature/dense-grass-range
