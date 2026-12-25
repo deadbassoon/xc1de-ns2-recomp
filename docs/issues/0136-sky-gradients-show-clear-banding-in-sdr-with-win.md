@@ -2,7 +2,7 @@
 id: 0136
 title: Sky gradients show clear banding in SDR with Windows Auto HDR, and probably with the game's HDR on
 type: bug
-status: fix-ready
+status: verifying
 severity: S3
 area: gfx
 found_in: dev@7dcdf92
@@ -192,3 +192,4 @@ Debug key `[gfx] banding_fix` (default on; `0` = the old behaviour, for before/a
 - 2026-12-24 (main session): two guards of the follow-up went too far and were changed (7f6ae73): a copy from the promoted tone-map target into a texture with alpha blits again (it had been skipped, which would leave the
   target empty; the alpha is then the shader's), and the resolve guard applies only to textures kept as float16. Unit tests 172 of 172. Runs with that DLL, no guard line in any log: sky SDR 20261224-203619 (B 1.39), sky HDR
   -203844 (B 1.76), load list SDR -204136 and HDR -204336 (picture check PASS), Event Theater SDR -204540 and HDR -205216 (cutscene pictures looked at: correct, no green frames). Reviewed; ready to merge.
+- 2026-12-24 21:12: status fix-ready -> verifying
