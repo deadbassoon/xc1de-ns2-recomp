@@ -33,6 +33,7 @@
 0x710067c570	main	fn	render::CtxTeardown	render ctx teardown, deletes X	0064
 0x710067d790	main	fn	render::AcquireX	owner's acquire: makes X or takes a ref	0064
 0x710067d800	main	fn	render::ReleaseX	owner's release: drops a ref, tears X down at 1	0064
+0x710069d4e0	main	fn	grass::SubmitList	draws one layer list by its per-bucket counts	0056
 0x710069e080	main	fn	grass::MaterialTableInit	allocates [M+0x38] from the material table	0037
 0x710069e670	main	fn	grass::MapGrassDestroy	map grass destroy then release X	0064
 0x710069ee60	main	fn	grass::GridTeardown	frees every cell into X's pool	0064
@@ -41,6 +42,7 @@
 0x710069fa40	main	fn	grass::AllocGrassList	grass list allocator, writes through arena base+offset unchecked	0026
 0x710069fc60	main	fn	grass::GridWalkGroups	walks one group per frame, reads group radius	0037
 0x71006a00c0	main	fn	grass::FrameBuilder	frame builder: calls the grass draws per group	0057
+0x71006a0440	main	fn	grass::ListCount	returns a layer list's u16 count, only tested for zero	0056
 0x71006a0970	main	fn	grass::PoolFree	cell pool free: merge physical neighbours, append at tail	0037
 0x71006a0cc0	main	fn	grass::GridCellRelease	walks every cell list: fade state step, release + pool free inline; called once per pass (10 passes at a camera cut)	0106,0110
 0x71006a1030	main	fn	grass::PoolSplit	cell pool node split	0037

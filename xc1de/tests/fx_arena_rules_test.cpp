@@ -114,13 +114,25 @@ void pool_reserve_all_or_nothing() {   // rule 7: every set from one reservation
     for (unsigned i = 0; i < kPoolSets; ++i) CHECK(r.sets[i].base == kBase + i * kSetBytes && !r.sets[i].holder);
     const Reserve need{kPoolSets * kSetBytes, 22ull << 20};
     constexpr uint64_t kLeft = 4000ull << 20, kHead = 1ull << 30;
-    CHECK(!reserve_fits(0, need, kLeft, kHead));   // the default: console budgets
-    CHECK(!reserve_fits(-1, need, kLeft, kHead));
-    CHECK(!reserve_fits(static_cast<int64_t>(need.total() >> 20) - 1, need, kLeft, kHead));   // short of the whole need
-    CHECK(reserve_fits(static_cast<int64_t>(need.total() >> 20), need, kLeft, kHead));
-    CHECK(need.total() == 36ull << 20 && !reserve_fits(35, need, kLeft, kHead) && reserve_fits(36, need, kLeft, kHead));   // the real need: 2 x 7 + 22
-    CHECK(reserve_fits(64, need, kLeft, kHead));
-    CHECK(!reserve_fits(64, need, need.sets + kHead - 1, kHead));   // the kernel region would keep less than the arena's headroom
+    CHECK(!reserve_fits(Reserve{}, kLeft, kHead));   // nothing asked: nothing reserved
+    CHECK(reserve_fits(need, kLeft, kHead));
+    CHECK(!reserve_fits(need, need.sets + kHead - 1, kHead));   // the kernel region would keep less than the arena's headroom
+    CHECK(reserve_fits(need, need.sets + kHead, kHead));
+}
+
+void dense_range_sizing() {   // issue 0056: the setting, and the memory it asks for
+    CHECK(parse_dense(nullptr) == 0.0 && parse_dense("") == 0.0 && parse_dense("auto") == 0.0 && parse_dense("0.5") == 0.0);
+    CHECK(parse_dense("1") == 1.0 && parse_dense("2.5") == 2.5 && parse_dense(" 3") == 3.0 && parse_dense("4") == 4.0);
+    CHECK(parse_dense("9") == kDenseRangeMax && parse_dense("nan") == 0.0 && parse_dense("x4") == 0.0);
+    CHECK(pool_extra_blocks(1.0) == 0 && pool_extra_blocks(1.5) == 0);
+    CHECK(pool_extra_blocks(2.0) == 1 && pool_extra_blocks(2.5) == 2);   // 2.5: today's two extra blocks (10.5 MiB)
+    CHECK(pool_extra_blocks(3.0) == 3 && pool_extra_blocks(3.5) == 4 && pool_extra_blocks(4.0) == 5);   // 4x: 21 MiB a pool
+    for (double r = 1.6; r < 4.0; r += 0.1) CHECK(pool_extra_blocks(r) <= pool_extra_blocks(r + 0.1));
+    CHECK(stream_bytes(1.0) == kStreamBase && stream_bytes(2.5) == kStreamBase);
+    for (double r = 2.6; r < 4.0; r += 0.1) CHECK(stream_bytes(r) <= stream_bytes(r + 0.1) && stream_bytes(r) % (2u << 20) == 0);
+    CHECK(stream_bytes(4.0) == 0x1800000);   // 4x fits the 24 MiB of 0064
+    // half a stream holds the records of a full floor and the sparse layers at the range
+    for (double r : {3.0, 3.5, 4.0}) CHECK(stream_bytes(r) / 2 / 0x38 >= 82124.0 * (r / 4) * (r / 4) + 80000.0);
 }
 
 void pool_cap_gate() {   // rule 8: past 1.5x only with everything reserved, the stream ours, the hook seen and every X alive with a set
@@ -238,6 +250,7 @@ int main() {
     on_game_goes();
     gate();
     pool_reserve_all_or_nothing();
+    dense_range_sizing();
     pool_cap_gate();
     pool_area_change();
     pool_two_alive();

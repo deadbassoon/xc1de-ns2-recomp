@@ -3,7 +3,9 @@
 // checks them (xc1de/tests/fx_arena_rules_test.cpp). The rules themselves are written at the top of fx_arena.cpp.
 #pragma once
 
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <map>
 #include <set>
 
@@ -130,10 +132,47 @@ struct Reserve {
     uint64_t heap = 0;   // bytes the GPU heap grows by (the larger instance stream of every renderer alive, with a margin)
     uint64_t total() const { return sets + heap; }
 };
-// Whether to reserve: [memory] grass_extra_mb (budget_mb) covers the whole need, and the kernel region keeps `headroom` after the sets
-// (what the effect arena's blocks may still ask of it, rule 2). Anything short: nothing is reserved.
-inline bool reserve_fits(int64_t budget_mb, const Reserve &need, uint64_t kernel_left, uint64_t headroom) {
-    return budget_mb > 0 && (static_cast<uint64_t>(budget_mb) << 20) >= need.total() && kernel_left >= need.sets + headroom;
+// Whether to reserve: the kernel region keeps `headroom` after the sets (what the effect arena's blocks may still ask of it, rule 2).
+// Anything short: nothing is reserved. The range asks for the memory (dense_need), there is no budget key (issue 0056).
+inline bool reserve_fits(const Reserve &need, uint64_t kernel_left, uint64_t headroom) {
+    return need.total() > 0 && kernel_left >= need.sets + headroom;
+}
+
+// Issue 0056: [xc1de] grass_dense, "Dense grass range", the ring's reach as a factor of the console's (radius 50). 0 = follows grass
+// distance up to 1.5x (the default, nothing reserved); else 1 .. kDenseRangeMax. Anything unreadable is 0.
+constexpr double kDenseRangeMax = 4.0;
+constexpr double kDenseConsole = 1.5;   // what the game's own cell pool and instance stream hold
+inline double parse_dense(const char *v) {
+    if (!v) return 0.0;
+    while (*v == ' ' || *v == '\t') ++v;
+    if (!*v) return 0.0;
+    char *end = nullptr;
+    const double d = std::strtod(v, &end);
+    if (end == v || !(d >= 1.0)) return 0.0;   // "auto", "follow", not a number, below 1 (NaN fails the test too)
+    return d > kDenseRangeMax ? kDenseRangeMax : d;
+}
+// What a ring of range r needs beyond the game's (r <= 1.5: nothing). A full flat floor of dense grass at 4x holds 82124 instances in
+// one view and takes 16.1 MiB of cell pool (51.2 bytes each; measured on Gaur Plain, issue 0056), both growing with the area (r^2); the
+// other groups take about 1.5 MiB and 0.5 MiB is slack. The game's own node is 3.5 MiB.
+constexpr uint32_t kPoolNodeBytes = 0x380000;
+inline unsigned pool_extra_blocks(double r) {
+    if (!(r > kDenseConsole)) return 0;
+    const double mib = 16.1 * (r / 4.0) * (r / 4.0) + 2.0;
+    const double blocks = std::ceil(mib * 1048576.0 / kPoolNodeBytes);
+    return blocks <= 2.0 ? 1u : static_cast<unsigned>(blocks) - 1u;   // per set; the game's own node is the first
+}
+// The instance stream W (bytes, both halves; a frame writes into one): 0x38 bytes a record. A frame holds the dense ring's instances
+// (up to a full floor: 82124 x (r / 4)^2) and the sparse layers', about 80000 at the widest in the runs on Gaur Plain at grass
+// distance 4 (issue 0056), plus a quarter slack. Never below 24 MiB (0064: half = 12 MiB = 224694 records, which holds 4x with 28 % to spare, so the
+// stream is 24 MiB at every range today; the formula is there for a larger ring or a higher estimate).
+constexpr uint32_t kStreamBase = 0x1800000;
+constexpr uint32_t kGameStream = 0x600000;
+inline uint32_t stream_bytes(double r) {
+    if (!(r > 2.5)) return kStreamBase;
+    const double records = (82124.0 * (r / 4.0) * (r / 4.0) + 80000.0) * 1.25;
+    const double half = std::ceil(records * 0x38 / 1048576.0);   // MiB, one half
+    const uint32_t mib = 2u * static_cast<uint32_t>(half);
+    return (mib << 20) < kStreamBase ? kStreamBase : (mib << 20);
 }
 
 // Rule 8: the dense grass ring may pass 1.5x (features/gfx_ns2.cpp): everything was reserved (rule 7: the sets, the GPU heap grown

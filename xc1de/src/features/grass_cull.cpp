@@ -21,6 +21,7 @@
 // list blocks and arenas the member calls append to: a different call, order or alpha shows there), and the callee-saved registers.
 // With the key on the game gets the host result, or with native_grass_cull = 0 the lifted one.
 #include "features/grass_cull.h"
+#include "features/fx_arena_rules.h"
 
 #include <algorithm>
 #include <atomic>
@@ -30,6 +31,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "nxrt/abi.h"
@@ -81,6 +83,21 @@ template <class T> inline void wr(uint64_t a, T v) { std::memcpy(reinterpret_cas
 inline uint64_t rd64(uint64_t a) { return rd<uint64_t>(a); }
 inline uint32_t rd32(uint64_t a) { return rd<uint32_t>(a); }
 inline uint32_t rd16(uint64_t a) { return rd<uint16_t>(a); }
+// The layer record's instance count is a u16 the game lets wrap (issue 0056): a frame with more than 65535 instances read as a few,
+// or as 0 (= empty) at exactly 65536. Held at 65535 here; the draw takes the stream length from the buckets' counts instead.
+// Only the dense draw (fn 0x6aa520, grass_draw.cpp) does: the other grass draws still move the stream on by this count, so a layer of
+// theirs named here explains a frame of broken grass (issue 0056). One line per layer number.
+__attribute__((noinline)) void count_over(uint32_t layer) {
+    static std::atomic<uint64_t> told{0};
+    const uint64_t bit = 1ull << (layer & 63);
+    if (!(told.fetch_or(bit, std::memory_order_relaxed) & bit))
+        NXLOG_I(kTag, "grass cull: layer %u has more than 65535 instances in view: its count is held there", layer);
+}
+inline uint16_t sat16(uint32_t v, uint32_t layer) {
+    if (v <= 0xffffu) return static_cast<uint16_t>(v);
+    count_over(layer);
+    return 0xffffu;
+}
 inline float rdf(uint64_t a) { return rd<float>(a); }
 inline uint32_t fb(float f) {
     uint32_t b;
@@ -232,7 +249,7 @@ void nl_run(::Ctx *c, Rec *rec, Stats &k) {
                 if (!sphere(cam + 1392, node + 4, bound)) continue;
                 ++k.visible;
                 const uint64_t Q = rd64(R + 32) + (static_cast<uint64_t>(layer) << 6);
-                wr<uint16_t>(Q + 32, static_cast<uint16_t>(rd16(Q + 32) + rd16(node)));
+                wr<uint16_t>(Q + 32, sat16(rd16(Q + 32) + rd16(node), static_cast<uint32_t>(layer)));
                 const uint32_t n = rd16(node);
                 const uint64_t H = rd64(Q + 16);
                 for (uint32_t i = 0; i < n; ++i) {
@@ -342,7 +359,7 @@ void leaf(::Ctx *c, const Lc &s, uint32_t k, uint64_t list, uint32_t count, uint
         ++s.k->appended;
         const uint64_t P2 = rd64(O + 8);
         const uint64_t Q = rd64(P2 + 32) + qoff;
-        wr<uint16_t>(Q + 32, static_cast<uint16_t>(rd16(Q + 32) + 1));
+        wr<uint16_t>(Q + 32, sat16(rd16(Q + 32) + 1u, static_cast<uint32_t>(qoff >> 6)));
         const uint64_t b = 2 * (rd<uint8_t>(item + 15) & 15);
         const uint64_t H = rd64(Q + (type == 1 ? 0 : 16)) + b;
         wr<uint16_t>(H, static_cast<uint16_t>(rd16(H) + 1));
@@ -743,8 +760,13 @@ uint64_t fnv(uint64_t a, uint64_t b) {
 
 }  // namespace
 
+bool active() { return g_native && !g_ab && g_first_nl.load(std::memory_order_acquire) && g_first_lc.load(std::memory_order_acquire); }
+
 void install(uint64_t main_base) {
-    g_native = nxrt::config_get_bool("xc1de", "native_grass_cull", false);
+    // A dense grass range past 2.5x needs this version (issue 0056: it holds the layer's u16 count at 65535, the game's wraps), so the
+    // range turns it on unless the ini says otherwise.
+    const bool range_needs_it = xc1de_fx_arena::rules::parse_dense(nxrt::config_get_str("xc1de", "grass_dense", "auto").c_str()) > 2.5;
+    g_native = nxrt::config_get_bool("xc1de", "native_grass_cull", range_needs_it && !nxrt::config_has("xc1de", "native_grass_cull"));
     g_ab = nxrt::config_get_bool("xc1de", "grass_cull_ab", false);
     if (!g_native && !g_ab) {
         NXLOG_I(kTag, "grass cull: [xc1de] native_grass_cull = 0: the game's own code");

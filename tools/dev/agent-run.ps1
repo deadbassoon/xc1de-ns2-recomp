@@ -64,6 +64,7 @@ param(
     [int]$Wait = 0,    # seconds to wait for another run's lock and for a sandbox game to end (0: refuse at once)
     [switch]$Windowed,   # the sandbox controls.ini gets [display] window_mode = windowed, so [gfx] window_width/height size a real window (the install's borderless takes the desktop size)
     [int]$Strip = 0,     # [shot] strip = N: every Nth presented frame read back small without a GPU wait (issue 0091); scanned after the run by tools\dev\strip_scan.py
+    [string]$DisplayMode = '',   # WxH@Hz of the virtual display, e.g. 3840x2160@120 (default: the primary monitor's, which changes when the user's screen is off)
     [switch]$Desktop,    # a run with a window puts it on the real desktop instead of a temporary virtual display (issue 0127)
     [switch]$Hdr,        # run with the user's HDR setup ([hdr] mode = auto); says so in the summary when the window did not land on an HDR display (issue 0091)
     [switch]$UserIni   # run on the install's nxrt.ini instead of tests\ini\reference.ini
@@ -72,6 +73,7 @@ param(
 
 $scriptWindow = $Script -and (Test-Path -LiteralPath $Script) -and [bool](Select-String -LiteralPath $Script -Pattern '^#\s*needs:\s*window' -Quiet)
 $needsWindow = $Window -or $Windowed -or $Hdr -or $scriptWindow
+if ($DisplayMode -and $DisplayMode -notmatch '^\d+x\d+@\d+$') { throw "-DisplayMode wants WxH@Hz, e.g. 3840x2160@120, not '$DisplayMode'" }
 if ($Headless -and ($Window -or $Windowed -or $Hdr)) { throw '-Headless does not go with -Window, -Windowed or -Hdr' }
 if (-not $needsWindow) { $Headless = $true }
 $virtual = (-not $Headless) -and (-not $Desktop)
@@ -333,7 +335,7 @@ try {
         $display = 'desktop'
         if ($virtual) {
             $vi = New-Object System.Diagnostics.ProcessStartInfo
-            $vi.FileName = 'py'; $vi.Arguments = ('-3 "{0}" hold{1}' -f (Join-Path $script:RepoRoot 'tools\test\virtual_display.py'), $(if ($Hdr) { ' --hdr' } else { '' }))
+            $vi.FileName = 'py'; $vi.Arguments = ('-3 "{0}" hold{1}' -f (Join-Path $script:RepoRoot 'tools\test\virtual_display.py'), ($(if ($DisplayMode) { ' --size {0} --hz {1}' -f ($DisplayMode -split '@') } else { '' }) + $(if ($Hdr) { ' --hdr' } else { '' })))
             $vi.UseShellExecute = $false; $vi.CreateNoWindow = $true; $vi.RedirectStandardInput = $true; $vi.RedirectStandardOutput = $true; $vi.RedirectStandardError = $true
             $vd = [System.Diagnostics.Process]::Start($vi)
             $line = $vd.StandardOutput.ReadLine()

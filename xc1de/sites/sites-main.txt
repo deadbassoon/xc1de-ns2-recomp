@@ -15,7 +15,7 @@ entryhook 7100982de0   # chunk decompressor, the other codec (same arguments)
 # before it was added) the function runs as lifted.
 entryhook 71006aa520   # grass group draw (x1 = list, x3 = stream writer, x4 / x5 = cell lists)
 
-# Grass cell pool (xc1de/src/features/fx_arena.cpp rules 6-8, issue 0064), acting only with [memory] grass_extra_mb: the game's heaps'
+# Grass cell pool (xc1de/src/features/fx_arena.cpp rules 6-8, issue 0064), acting only with [xc1de] grass_dense above 1.5: the game's heaps'
 # creator and the effect renderer X's constructor and teardown, all reached by direct calls only. The creator's hook reserves the pool
 # blocks and makes the GPU heap larger (for the 24 MiB grass instance stream); the constructor hook runs the function, then appends a
 # set of pool blocks to X's fresh cell pool; the teardown hook releases the set after X is torn down. Without these sites (an exe lifted

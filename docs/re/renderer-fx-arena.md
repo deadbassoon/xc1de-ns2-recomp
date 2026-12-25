@@ -48,5 +48,10 @@ Open: the heap peak of the GPU heap kind 6 (0066); the other grid-teardown calle
   and passed to the heaps' creator `0x75b2a0`). `fn 0x770bd0` -> GPU address (ptr - pool base + `nvnMemoryPoolGetBufferAddress`) of the allocator object's kind-6 pool (`+0x5c88`, base `+0x5ca0`), made at `0x76f270..0x76f2ac` (`0x75ab80`, flags 0x24). See memory-heaps.md.
 - The per-list instance total is stored u16 (`strh` at `0x6a88c8` / `0x6aa620`): over 65535 visible instances in one group wraps. u16 `[L+0x20]` of a group's list L is its count; the grid update `0x69f7c0` zeroes it through `0x69fa40` each update;
   every reader checks it first (`0x6a0198`, `0x6aa554`, `0x6a065c`, `0x6a07dc`; submit paths `0x6a0580`, `0x6a0720`). [read] (0064)
+- What reads that count: zero tests (`0x6a0198`, `0x6a065c`, `0x6a07dc`, the heads of the four draws, the getter `0x6a0440`, whose only caller `0x742f0c` tests for zero) and the stream cursor's advance
+  (`0x6aa754`, `0x6a8900`, `0x6a8dc4`, `0x6a9588`, `0x6a95e8`, `0x6ac724`: count x record size). The submit `0x69d4e0` draws by the per-bucket u16 counts (`[L]`, offsets `[L+8]`, buckets `[L+0x26]`). [read] (0056)
+- Past 65535 the cursor is 65536 records short and the next lists overwrite the list's records: screen-filling garbage. Seen on Gaur Plain at a dense ring of 200: true count up to 82749. [measured] (0056)
 - [measured] Max instances per frame: x2.5 36151 (1977 KiB), x3 38241, x4 46644 (Colony 9); Gaur Plain x2.5 max 43939 per frame (0064).
-- fx_arena enlarges the stream to 24 MiB behind `[memory] grass_extra_mb` (header of fx_arena.cpp rules 6-8; the config is read once when W is made).
+- [measured] Largest dense list / least free of the 10752 KiB pool on Gaur Plain: ring 125 36511 / 3530, 150 52371 / 128, 175 and 200 pool empty (0056). Colony 9 had 5663 KiB
+  left at 200 (0064), so this limit shows only on a map full of grass. A cell node is 0x60 + 32 bytes an instance with at most 5 instances: 51.2 bytes an instance when full.
+- fx_arena enlarges the stream behind `[xc1de] grass_dense` above 1.5 (issue 0056: `rules::stream_bytes(range)`, 24 MiB at every range today) (header of fx_arena.cpp rules 6-8; the config is read once when W is made).

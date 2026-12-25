@@ -129,7 +129,6 @@ constexpr const char* kDebugKeys[][2] = {
     {"nvn", "test_device_lost"},  // issue 0081 (nvn_gpu.cpp: a simulated device loss at the Nth batch submit)
     {"xc1de", "grass_probe"},     // issue 0032 (features/gfx_ns2.cpp: the grass cell pool)
     {"xc1de", "grass_trace"},     // issue 0032 (features/gfx_ns2.cpp: the thread of each wrapped map slot)
-    {"xc1de", "grass_dense_max"}, // issues 0057, 0064 (features/gfx_ns2.cpp: the dense grass ring past 1.5x, until 0056's setting)
     {"xc1de", "grass_draw_ab"},   // issue 0060 (features/grass_draw.cpp: lifted and host grass draw compared per call)
     {"xc1de", "grass_place_ab"},  // issue 0110 (features/grass_place.cpp: lifted and host grass placement compared per cell / call)
     {"xc1de", "grass_cull_ab"},   // issue 0108 (features/grass_cull.cpp: lifted and host grass culls compared per call)

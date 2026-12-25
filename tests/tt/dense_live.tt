@@ -1,0 +1,50 @@
+# Issue 0056: the dense grass range on its own ([xc1de] grass_distance = 1), changed live, one view of the slope behind the ridge on Gaur
+# Plain. The map loads while grass is held ([xc1de] grass_hold_s, debug: as if the enlarged effect arena came late), so the ring starts
+# at the console's 50 and grows to 200 once the hold ends; then the option goes to 1x and back to 4x. The game places and drops cells
+# only when the camera enters another cell, so the camera turns away and back after each change. dl_held and dl_1x: bare slope;
+# dl_4x and dl_4x_again: grass up to the far bushes. Radii and counts from the log: tests\tt\dense_live_check.py.
+#   powershell -File tools\dev\agent-run.ps1 -Save gaur-plain -Script tests\tt\dense_live.tt -Seconds 260 -DebugMode -Set xc1de.fps=120,xc1de.grass_distance=1,xc1de.grass_hold_s=170,xc1de.grass_probe=1 -SetIni xc1de.grass_dense=4
+# (-SetIni, not -Set: a value from -Set wins over the changes made here)
+#   py -3 tests\tt\dense_live_check.py <run folder>
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 45000
+stick right 1 0 for 150
+@sleep 1500
+stick right 1 0 for 150
+@sleep 1500
+@log DENSE_LIVE held
+@shot dl_held
+@sleep 35000
+stick right 1 0 for 150
+@sleep 1500
+stick right -1 0 for 150
+@sleep 3000
+@log DENSE_LIVE 4x
+@shot dl_4x
+@config xc1de grass_dense 1
+@sleep 1500
+stick right 1 0 for 150
+@sleep 1500
+stick right -1 0 for 150
+@sleep 3000
+@log DENSE_LIVE 1x
+@shot dl_1x
+@sleep 1500
+@config xc1de grass_dense 4
+@sleep 1500
+stick right 1 0 for 150
+@sleep 1500
+stick right -1 0 for 150
+@sleep 3000
+@log DENSE_LIVE 4x_again
+@shot dl_4x_again
+@sleep 3000
+@pass

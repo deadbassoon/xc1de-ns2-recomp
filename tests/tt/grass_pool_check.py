@@ -1,7 +1,7 @@
 # Issues 0057 / 0064 regression check for tests/tt/pool_grass.tt: the dense grass ring past 1.5x has room.
 #   py -3 tests/tt/grass_pool_check.py <run dir> [dense radius, default 125]
 # PASS when the log shows:
-#   - fx_arena reserved the memory ([memory] grass_extra_mb: the pool block sets and the larger GPU heap for the instance stream,
+#   - fx_arena reserved the memory ([xc1de] grass_dense: the pool block sets and the larger GPU heap for the instance stream,
 #     entry hook 710075b2a0) and X's constructor hook (entry hook 71006d8920, issue 0064) appended a set to a renderer's cell pool,
 #   - Colony 9's dense group (group 0 of ma0101) at the wanted radius in every probe line between POOL start and POOL end,
 #   - in those lines: the cell pool never empty, counted over X0 and the blocks (free KiB "of" more than the game's 3584), the frame
@@ -22,7 +22,7 @@ import os, re, sys
 
 SCENES = {'level_walk': 1440, 'level_turn': 1200, 'tilt_walk': 1440, 'tilt_turn': 1200, 'down_turn': 1200}   # frames, as the script counts
 PROBE = re.compile(r'grass probe: X \w+: pool empty in (\d+) of (\d+) samples, free nodes (-?\d+)\.\.(-?\d+), free KiB (\d+)\.\.(\d+) of (\d+), '
-                   r'.*stream max (\d+) KiB of (\d+) \((\d+) instances\); radii(.*)')
+                   r'.*stream max (\d+) KiB of (\d+) \((\d+) instances\); (?:largest list (\d+) instances; )?radii(.*)')
 TIME = re.compile(r'^\[\s*([\d.]+) ')
 
 def main():
@@ -38,7 +38,7 @@ def main():
     order = []    # per set appended: 'before' / 'after' the next ma0101 radius write (or 'no write')
     pending = None
     bad = []      # lines that say a part of the extension did not take hold
-    empty = 0; min_free = None; total = set(); smax = 0; room = set(); inst = 0; radii = set()
+    empty = 0; min_free = None; total = set(); smax = 0; room = set(); inst = 0; big = 0; radii = set()
     starts, ends, open_scene = {}, {}, None
     for line in open(log, encoding='utf-8', errors='replace'):
         if 'grass pool: reserved ' in line: offered = True
@@ -71,16 +71,16 @@ def main():
         empty += int(m.group(1))
         if int(m.group(3)) >= 0: min_free = int(m.group(5)) if min_free is None else min(min_free, int(m.group(5)))
         total.add(int(m.group(7)))
-        smax = max(smax, int(m.group(8))); room.add(int(m.group(9))); inst = max(inst, int(m.group(10)))
-        r = re.search(r'ma0101/bin x[\d.]+: (-?\d+)', m.group(11))
+        smax = max(smax, int(m.group(8))); room.add(int(m.group(9))); inst = max(inst, int(m.group(10))); big = max(big, int(m.group(11) or 0))
+        r = re.search(r'ma0101/bin x[\d.]+: (-?\d+)', m.group(12))
         radii.add(int(r.group(1)) if r else None)
     print('memory reserved: %s, a set appended by the constructor hook: %s; probe lines judged: %d' % (offered, linked, n))
     print('dense ring cap changes: %s; set linked vs the next ma0101 radius write: %s%s' % (
           ' -> '.join(caps) or 'none', ', '.join(order) or 'none',
           '' if area is None else '; area change: X torn down (set free) %s, set appended %s, section %s' % (area_down, area_link, area)))
-    print('dense radius %s (want %d); pool empty in %d samples, least free %s KiB of %s; stream max %d KiB of %s (%d instances)' %
-          (sorted(radii, key=str), want_r, empty, min_free, sorted(total), smax, sorted(room), inst))
-    if not offered: fails.append('no "grass pool: reserved" line ([memory] grass_extra_mb 0 or short, or an exe without the site 710075b2a0)')
+    print('dense radius %s (want %d); pool empty in %d samples, least free %s KiB of %s; stream max %d KiB of %s (%d instances; largest list %d)' %
+          (sorted(radii, key=str), want_r, empty, min_free, sorted(total), smax, sorted(room), inst, big))
+    if not offered: fails.append('no "grass pool: reserved" line ([xc1de] grass_dense auto or short, or an exe without the site 710075b2a0)')
     if not linked: fails.append('no set appended by the constructor hook (an exe without the site 71006d8920?)')
     if not n: fails.append('no probe line with the stream between POOL start and POOL end (grass_probe on? a build before issue 0057?)')
     else:

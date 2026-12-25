@@ -101,6 +101,12 @@ const SECTIONS = [
         options: ['1', '1.5', '2', '3', '4', '6', '8'].map((v) => [v, v === '1' ? 'settings.gfx.console' : `settings.dist.x${v.replace('.', '_')}`]),
         normalize: (v) => { const s = String(v).trim(); return ['1', '1.5', '2', '3', '4', '6', '8'].includes(s) ? s : '1'; },
         hint: 'settings.grassDist.hint' },
+      // Dense grass range: the tall grass around the player on its own, apart from Grass distance (issue 0056). Auto follows Grass distance
+      // up to 1.5x; a larger range makes the game reserve memory as it starts, so a bigger one than this start's needs a restart.
+      { id: 'grass_dense', type: 'select', label: 'settings.grassDense.label', sec: 'xc1de', key: 'grass_dense', def: 'auto',
+        options: ['auto', '1', '1.5', '2', '2.5', '3', '4'].map((v) => [v, v === 'auto' ? 'settings.grassDense.auto' : v === '1' ? 'settings.gfx.console' : `settings.dist.x${v.replace('.', '_')}`]),
+        normalize: (v) => { const s = String(v).trim(); return ['1', '1.5', '2', '2.5', '3', '4'].includes(s) ? s : 'auto'; },
+        hint: 'settings.grassDense.hint' },
       ...[
         // [id/key, console state, locale stem]
         ['ambient_occlusion', true, 'ao'], ['ssr', true, 'ssr'], ['bloom', true, 'bloom'], ['god_rays', true, 'godRays'],

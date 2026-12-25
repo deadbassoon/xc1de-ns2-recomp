@@ -38,6 +38,7 @@
 
 #include "nxrt/abi.h"
 #include "nxrt/config.h"
+#include "nxrt/config_value.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/hooks.h"
 #include "nxrt/log.h"
@@ -62,6 +63,8 @@ constexpr uint64_t kGlobalPtr = 0xc0fd10;                // what fn 0x675bb0 ret
 nxrt::GuestFn g_orig = nullptr, g_sinf = nullptr, g_cosf = nullptr;
 uint64_t g_main = 0;
 bool g_ab = false;
+const nxrt::DebugFlag g_probe{"xc1de", "grass_probe"};   // issue 0056: the largest list of a probe interval
+std::atomic<uint32_t> g_max_sum{0};
 std::atomic<int> g_table{0};   // 0 none, 1 being filled, 2 ready
 struct SinCos {
     float s, c;
@@ -382,6 +385,7 @@ NGD_FMA bool run_native(::Ctx *c, Counts *out) {
     const float h = rd<uint8_t>(G + 0x3b1c) ? g25 : 0.0f;
     const float h2 = h * h;
 
+    uint32_t total = 0;   // the records of the call (the 32-bit sum of the buckets' counts, not the list's u16 count)
     // Pass 1, nothing written: every list-2 instance's fade step and record (0x6abc38..0x6abdd8), counted per bucket. A call whose
     // records do not fit the buckets the caller counted (rules::fits) is left to the lifted function.
     static thread_local std::vector<rules::Step> steps;
@@ -420,6 +424,7 @@ NGD_FMA bool run_native(::Ctx *c, Counts *out) {
         std::memcpy(a, hp(A), sizeof a);
         std::memcpy(b, hp(B), sizeof b);
         if (!rules::fits(a, b, plan)) return false;
+        for (uint32_t i = 0; i < kBuckets; ++i) total += a[i] + b[i];
     }
 
     // Head (0x6aa564..0x6aa7ac): the writer aligned to 32, the buckets laid out behind a 0x80-byte header, L's arrays compacted
@@ -458,7 +463,8 @@ NGD_FMA bool run_native(::Ctx *c, Counts *out) {
             hdr += 4;
         }
     }
-    wr<uint32_t>(W + 8, rd<uint32_t>(W + 8) + kSplitHdr + rd<uint16_t>(L + 0x20) * kSlot);
+    // The game moves the stream on by its u16 count of the list; past 65535 that wraps and the next lists overwrite this one (issue 0056).
+    wr<uint32_t>(W + 8, rd<uint32_t>(W + 8) + kSplitHdr + (total > 0xffffu ? total : rd<uint16_t>(L + 0x20)) * kSlot);
     if (!l2) return true;
     Env e;
     e.self = self;
@@ -677,10 +683,31 @@ bool fill_table(::Ctx *c) {
 
 NGD_FMA int hook(::Ctx *c, uint64_t, void *) {
     if (t_in) return 0;   // our own call of the function: run it
-    if (g_table.load(std::memory_order_acquire) != 2 && !fill_table(c)) return 0;
-    if (g_ab) return run_ab(c);
+    if (g_probe) {   // issue 0056: the 32-bit sum of this list's bucket counts (the game's own count is a u16)
+        const uint64_t L = c->x[1];
+        const uint64_t A = rd<uint64_t>(L), B = rd<uint64_t>(L + 0x10);
+        uint32_t sum = 0;
+        for (uint32_t i = 0; i < kBuckets; ++i) sum += rd<uint16_t>(A + i * 2) + rd<uint16_t>(B + i * 2);
+        uint32_t cur = g_max_sum.load(std::memory_order_relaxed);
+        while (sum > cur && !g_max_sum.compare_exchange_weak(cur, sum, std::memory_order_relaxed)) {}
+    }
+    const bool ready = g_table.load(std::memory_order_acquire) == 2 || fill_table(c);
+    if (ready && g_ab) return run_ab(c);
     Counts k;
-    return run_native(c, &k) ? 1 : 0;
+    if (ready && run_native(c, &k)) return 1;
+    if (!g_orig) return 0;
+    // The lifted function runs, and the game's stream cursor moves on by the list's u16 count: past 65535 it is short by the wrap
+    // (issue 0056). A split list is laid out by the bucket counts, so the cursor is corrected by their 32-bit sum.
+    const uint64_t L = c->x[1], W = c->x[3];
+    uint32_t sum = 0;
+    const uint32_t cnt = rd<uint16_t>(L + 0x20);
+    if (cnt && (rd<uint16_t>(L + 0x22) & 4)) {
+        const uint64_t A = rd<uint64_t>(L), B = rd<uint64_t>(L + 0x10);
+        for (uint32_t i = 0; i < kBuckets; ++i) sum += rd<uint16_t>(A + i * 2) + rd<uint16_t>(B + i * 2);
+    }
+    call_lifted(c);
+    if (sum > 0xffffu && sum > cnt) wr<uint32_t>(W + 8, rd<uint32_t>(W + 8) + (sum - cnt) * kSlot);
+    return 1;
 }
 
 __attribute__((target("xsave"))) bool cpu_has_fma() {
@@ -691,6 +718,10 @@ __attribute__((target("xsave"))) bool cpu_has_fma() {
 }
 
 }  // namespace
+
+bool active() { return g_table.load(std::memory_order_acquire) == 2 && !g_ab; }
+
+uint32_t take_max_list_sum() { return g_max_sum.exchange(0, std::memory_order_relaxed); }
 
 void install(uint64_t main_base) {
     const bool on = nxrt::config_get_bool("xc1de", "native_grass_draw", true);
