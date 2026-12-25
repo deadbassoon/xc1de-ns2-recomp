@@ -52,4 +52,5 @@ limit); the other users of the LOD tables below.
 | Frame instance stream W (shared with the grass, renderer-fx-arena.md) | half of its size a frame | **no** | 0x34 bytes: 44 KiB |
 | Instance count of a model / draw | u16 | **no** | 849 |
 
-[read] for the sizes. The probe `[xc1de] grass_probe` prints V's and W's largest use. Measured use: see issue 0137.
+[read] for the sizes. The probe `[xc1de] grass_probe` prints V's largest use, and W's when the port reserved it (`grass_dense` above 1.5). At the save in ma2101 at x4 (99 full + 209 far stalks): V 13 blocks, 28 KiB.
+[measured, run 20261224-232133] (0137) So x4 reaches none of the limits; a prop with several thousand placements would have to be checked against the 8192 pointers and V's 512 KiB first.

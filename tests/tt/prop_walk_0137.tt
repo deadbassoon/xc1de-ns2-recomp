@@ -1,0 +1,35 @@
+# Issue 0137, pictures: walks from the save in Bionis' Interior straight into the green passage, a shot every 2.5 s of walking. At the save
+# itself walls hide the glowing stalks past 57 units, so 1x and 4x look alike there; in the passage they do not. Judged by eye:
+#   powershell -File tools\dev\agent-run.ps1 -Save glowing-tendrils -Script tests\tt\prop_walk_0137.tt -Seconds 240 -DebugMode -Set xc1de.fps=120 -SetIni xc1de.grass_distance=1
+#   the same with -SetIni xc1de.grass_distance=4; compare the shots pw_*.png of the two runs
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 45000
+@shot pw_0
+stick left 0 1 for 300
+@sleep 1500
+@shot pw_1
+stick left 0 1 for 300
+@sleep 1500
+@shot pw_2
+stick left 0 1 for 300
+@sleep 1500
+@shot pw_3
+stick left 0 1 for 300
+@sleep 1500
+@shot pw_4
+stick left 0 1 for 300
+@sleep 1500
+@shot pw_5
+stick left 0 1 for 300
+@sleep 1500
+@shot pw_6
+@sleep 3000
+@pass

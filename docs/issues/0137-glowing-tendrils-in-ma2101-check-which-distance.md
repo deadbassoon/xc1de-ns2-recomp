@@ -2,7 +2,7 @@
 id: 0137
 title: Glowing tendrils in ma2101: check which distance setting moves the point where they appear
 type: bug
-status: in-progress
+status: fix-ready
 severity: S4
 area: gfx
 found_in: dev@7dcdf92
@@ -65,6 +65,9 @@ time limit: the session was not ended by a script). Settings off their defaults:
 Not a defect of the grass settings. The glowing stalks are map props with their own distance table (prop 19: 57 and 228 units), the same as on the console, and the port has no setting for it. What one sees
 appear while walking is most likely the change from the single far triangle to the full stalk at about 57 units [guess: from the table, not filmed].
 
+There are two distances, not one [read, measured]: the table in `inst/out/00001.te`, and a culling tree in `inst/pos/00000.et` whose nodes the game skips beyond (radius + farthest table distance). Raising one alone changes
+nothing (nodes at 4x with the table at 1x: still 20 / 69 stalks, run 20261224-230553). That is probably also why 0032's scaler of the tables had no visible effect [guess].
+
 ## Fix
 Needs the user's decision: leave it as on the console, or let these props follow a setting.
 If wanted (xc1de-feature): the `.te` prop table comes through the same chunk reader the grass uses (hooks `main+0x982c40` / `0x982de0`); issue 0032 had `scale_prop_lods` there and removed it because it changed nothing
@@ -86,16 +89,45 @@ visible in Colony 9. Scale only small ground props (last distance up to about 30
 7. Out of bounds: other props, terrain and far scenery, `grass_dense`, the menu's list of values.
 
 ## Regression check
-<!-- the automated check that failed before the fix and passes after (unit test, tests/tt script, agent-run assertion,
-golden compare), with both run results; or why it cannot be automated + its entry in docs/testing/manual-checklist.md -->
-If the props get a setting: a traced frame on `glowing-tendrils` at x1 and x4, counting the instances of the draws with fs `320d79d3` (index count 90 = full, 3 = far). Today 28 / 60 at both; after, more full ones at x4.
+**What was built** (points 1 to 7 above): `xc1de/src/features/prop_distance.cpp` + `prop_distance_rules.h`, called from the chunk hook and the map's own update in `gfx_ns2.cpp`.
+- One prop listed: ma2101 `00001.te` prop 19. Its two distance entries are used by no other prop. The Switch 2 add-on has its own copy of the map file and the game reads that one: the table chunk is 782336 bytes there and
+  839680 in the base game; both are listed, with the same distances.
+- ma2501 `00002.te` prop 19 is another object (radius 0.31, 0.56 high, 1 mesh; the stalk: 0.64, 1.34 high, 3 meshes): not added.
+- Both the table and the 191 culling nodes that hold a stalk are written, at load and live. After a live change the stalks' "cross-fading" flags are cleared: without that 10 stalks too many stayed at 4x -> 1x while the camera
+  stood still (runs 20261224-231014 and -231313: 30 / 79 instead of 20 / 69).
+- Limits: `docs/re/props.md`. None is reached at 4x with all 849 in range, so the factor stays at 4.
+- Candidates found by the scan of all maps, not added (many placed, last distance up to 300): ma0601 `00002.te` #53 (2745), #67 (1311), #56 (697); ma2501 `00002.te` #149 to #152 (584 to 677 each); ma0101 #85 (576);
+  ma1101 #78, ma2601 #70, ma2701 #67 (456 each); ma0701 #110 (430), #69 (345), #44 (310). Not looked at in game: which of them are plants is open.
+
+1. `tests/tt/prop_distance_0137.tt` + `prop_distance_0137_check.py`: stalks drawn (full / far) in traced frames at the save, one camera, loaded with a value and then changed live.
+
+   | DLL | loaded with | loaded | live 4x | live 1x | check |
+   |---|---|---|---|---|---|
+   | dev 5831169 (before), run 20261224-232452 | 4x | 20 / 69 | 20 / 69 | 20 / 69 | FAIL |
+   | this branch 8953391, run 20261224-231835 | 1x | 20 / 69 | 99 / 209 | 20 / 69 | PASS |
+   | this branch 8953391, run 20261224-232133 | 4x | 99 / 209 | 99 / 209 | 20 / 69 | (both runs together) |
+
+   Runs in `F:\Games\XB\work\sandbox\prop-distance\runs`. Settings off `reference.ini`: `grass_distance` 1 or 4 (saved, `-SetIni`), `fps` 120, `grass_probe` 1, `watchdog_seconds` 90, `trace_targets` 1; no window.
+2. `xc1de/tests/prop_distance_rules_test.cpp` (ctest `xc1de_prop_distance_rules`): the table and node arithmetic, and every refusal (other distances, shared entries, other layout), on made-up chunks. Passes.
+
+3. Pictures, 1x and 4x each loaded with its value (judged by eye, by the agent). **At the save the two look alike**, also when turning the camera (runs 20261224-231835 / -232133 `pd_loaded`, 20261224-233056 / -233406 `dr_*`): walls hide
+   the extra stalks. Walking into the green passage (`tests/tt/prop_walk_0137.tt`, runs 20261224-233739 at 1x, -234034 at 4x) shows them: `pw_1` two more at the far tree, `pw_6` two more on the slope of the next hall, where 1x has at
+   most a green dot.
+4. Smoke, 60 s: PASS (run 20261224-232953, aed6a72; 1 error line, the Streamline one that dev's run has too). `tools\ci\check.ps1`: ok.
+
+**Frame rate: not measured.** The runs with a window (`perf_rotate.tt`, 1x, 4x, and dev at 4x) were refused: a virtual display that is not ours was active (runs 20261224-232811, -232838, -232843 have no game). Only an indication, without
+a window and standing still at the save, OBS running: 115 to 116 fps (the cap) at 1x, at 4x and with dev at 4x, about 7 ms of replay a frame in all three. To do when the display is free:
+`agent-run.ps1 -Save glowing-tendrils -Script tests\tt\perf_rotate.tt -Seconds 240 -DisplayMode 3840x2160@120 -SetIni xc1de.grass_distance=4`, the same with 1, and with `-Build` of dev at 4.
 
 ## Diagnostics added
-<!-- every probe, key or log added while working on this; each is removed or promoted (debug key + docs) before resolved -->
+- `[xc1de] grass_probe` (existing debug key) also prints `model constants <blocks> of 768 blocks, <KiB> of 512`: kept, in the key docs.
+- A log line for every prop chunk in the chunk hook (never committed): removed.
 
 ## Verify steps
-1. Load the save in Kyoshin tainai (slot 3 of 2026-12-24) with Grass distance 4x: the glowing stalks stand far into the cave; walking on, they no longer pop up close by.
-2. The same at 1x: as on the console.
+1. Load the save in Kyoshin tainai (slot 3 of 2026-12-24) with Grass distance 4x and walk into the green passage ahead, to the hall behind it: the glowing stalks stand far away as whole stalks and no longer pop up some 50 units ahead.
+   At the save itself nothing looks different (walls).
+2. In the hall, switch Grass distance to 1x and back to 4x in F1 while standing still: the far stalks go and come back at once.
+3. The launcher's text of Grass distance names the stalks only after a launcher rebuild (the F1 text comes with the DLL).
 
 ## History
 - 2026-12-24 18:31: new
@@ -105,3 +137,6 @@ If the props get a setting: a traced frame on `glowing-tendrils` at x1 and x4, c
 - 2026-12-24 19:35: status in-progress -> triaged
 - 2026-12-24 (main session): the user decided: they follow Grass distance. Scope under Fix. Next: xc1de-feature.
 - 2026-12-24 22:51: status triaged -> in-progress; branch feature/dense-grass-range -> feature/prop-distance
+- 2026-12-24 (xc1de-feature): implemented; check fails on dev and passes on the branch. Found on the way: the game reads the add-on's map files, not the base game's (first version did not recognise the table chunk), and the culling
+  nodes limit the props besides the table. Frame rate with a window not measured (a foreign virtual display was active).
+- 2026-12-24 23:44: status in-progress -> fix-ready
