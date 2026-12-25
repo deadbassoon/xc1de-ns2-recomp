@@ -1,0 +1,16 @@
+# Issue 0136: the sky of Satorl Marsh must be a smooth gradient. Loads the only save of fixture satorl-sky-banding and takes one shot.
+#   powershell -File tools\dev\agent-run.ps1 -Headless -DebugMode -Wait 600 -Save satorl-sky-banding -Script tests\tt\sky_banding_0136.tt -Seconds 150 [-Set gfx.banding_fix=0] [-Set hdr.mode=on,hdr.peak_nits=1015,hdr.paper_white_nits=240]
+#   py -3 tests\tt\sky_banding_0136_check.py <run dir> [paper white nits for an HDR run]
+# Do not touch the camera: the check measures the same sky each time.
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 3000
+press A for 12
+@sleep 45000
+@shot sky
+@sleep 1000
