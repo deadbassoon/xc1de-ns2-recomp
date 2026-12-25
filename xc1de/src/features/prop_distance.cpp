@@ -12,7 +12,8 @@
 // Every way to unload a prop model or a placement chunk (fn 0x6cc500, 0x73d920 -> 0x6c3ed0) is inside M's slots 0, 1, 2, 3 and 8, which
 // gfx_ns2.cpp wraps, so nothing goes away meanwhile. Before a write the owner is looked up from M's own list:
 //   P in the list [M+0x1030] (next [P+8]), loaded ([P+0x48]); its block B = [P+0x108], buffer [B+0x18] = [P+0x20] = the .te;
-//   placement k of [te+0x3c]: Q = [P+0x118] + 0x88 (k + 1), its block [Q+0x50], buffer [block+0x18] = the .et.
+//   placement k of [te+0x3c]: Q = [P+0x118] + 0x88 (k + 1), its block [Q+0x50], buffer [block+0x18] = the .et,
+//   its instance states [Q+0x48] (40 bytes each, u32 [Q+0x74] of them; written by the same traversal).
 // A chunk without an owner is not written: it is not attached yet (asked again at the next updates) or gone (dropped after kTries).
 // The number of props drawn has limits the game does not check; docs/re/props.md has them, and the listed prop stays far below at x4.
 #include "features/prop_distance.h"
@@ -71,25 +72,25 @@ uint64_t ptr(uint64_t a) {
     return read(a, &v, 8) ? v : 0;
 }
 
-// Does a loaded prop model of m hold the buffer dest (as its table, or as one of its placement chunks)?
-bool owned(uint64_t m, uint64_t dest, bool table) {
+// The loaded prop model P of m that has the buffer dest as its table, or the position object Q that has it as its placements; 0: none.
+uint64_t owner(uint64_t m, uint64_t dest, bool table) {
     uint64_t p = ptr(m + 0x1030);
     for (int i = 0; p && i < kMaxModels; ++i, p = ptr(p + 8)) {
         const uint64_t te = ptr(p + 0x48) ? ptr(p + 0x20) : 0;
         if (!te || ptr(ptr(p + 0x108) + 0x18) != te) continue;
         if (table) {
-            if (te == dest) return true;
+            if (te == dest) return p;
             continue;
         }
         uint32_t n = 0;
         const uint64_t q = ptr(p + 0x118);
         if (!q || !read(te + 0x3c, &n, 4) || n > 1024) continue;
         for (uint32_t k = 1; k <= n; ++k) {
-            const uint64_t block = ptr(q + 0x88ull * k + 0x50);
-            if (block && ptr(block + 0x18) == dest) return true;
+            const uint64_t at = q + 0x88ull * k, block = ptr(at + 0x50);
+            if (block && ptr(block + 0x18) == dest) return at;
         }
     }
-    return false;
+    return 0;
 }
 
 }  // namespace
@@ -154,9 +155,9 @@ void apply(uint64_t m, float f) {
     for (auto it = g_chunks.begin(); it != g_chunks.end();) {
         Chunk &c = *it;
         if (c.factor == f) { ++it; continue; }
-        const bool mine = owned(m, c.dest, c.table);
-        if (!mine && ++c.tries < kTries) { ++it; continue; }
-        if (!mine || !rules::unchanged(reinterpret_cast<const uint8_t *>(c.dest), c.values)) {
+        const uint64_t own = owner(m, c.dest, c.table);
+        if (!own && ++c.tries < kTries) { ++it; continue; }
+        if (!own || !rules::unchanged(reinterpret_cast<const uint8_t *>(c.dest), c.values)) {
             NXLOG_I("xc1de", "graphics: prop distance: %s of %s at 0x%llx has no owner any more: record dropped", c.name.c_str(), c.prop->map,
                     static_cast<unsigned long long>(c.dest));
             it = g_chunks.erase(it);
@@ -166,6 +167,10 @@ void apply(uint64_t m, float f) {
         NXLOG_I("xc1de", "graphics: prop distance: %s of %s: prop %u x%.2g -> x%.2g live: %d %s changed", c.name.c_str(), c.prop->map, c.prop->prop,
                 static_cast<double>(c.factor), static_cast<double>(f), n, c.table ? "distance(s)" : "culling node distance(s)");
         c.factor = f, c.tries = 0;
+        uint32_t states = 0;
+        const uint64_t st = c.table ? 0 : ptr(own + 0x48);
+        if (st && read(own + 0x74, &states, 4) && states == c.prop->et_count && nxrt::mem::is_mapped(st, rules::kStateSize * states))
+            rules::restart_models(reinterpret_cast<const uint8_t *>(c.dest), *c.prop, reinterpret_cast<uint8_t *>(st));
         ++it;
     }
     g_count.store(static_cast<int>(g_chunks.size()));

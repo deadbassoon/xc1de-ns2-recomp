@@ -109,6 +109,14 @@ void test_nodes() {
     CHECK(plan_nodes(d.data(), d.size(), kP, &v) == Plan::Ok && write(d.data(), &v, 4.f) == 4);
     CHECK(near(reach(d, 0), 1012.f) && near(reach(d, 1), 922.f) && near(reach(d, 2), 942.f) && near(reach(d, 3), 924.f) && near(reach(d, 4), 330.f));
 }
+void test_restart() {
+    const std::vector<uint8_t> d = placement();
+    std::vector<uint8_t> st(kStateSize * 6, 0xff);
+    CHECK(restart_models(d.data(), kP, st.data()) == 3);
+    const uint32_t prop[] = {1, 1, 0, 1, 2, 0};
+    for (int i = 0; i < 6; ++i) CHECK(u16(st.data(), kStateSize * i + 0x1e) == (prop[i] == 1 ? 0xfcff : 0xffff));
+    CHECK(std::count(st.begin(), st.end(), 0xff) == static_cast<long>(st.size()) - 3);   // nothing else
+}
 void test_nodes_refused() {
     std::vector<Value> v;
     std::vector<uint8_t> d = placement();
@@ -132,6 +140,7 @@ int main() {
     test_table_refused();
     test_nodes();
     test_nodes_refused();
+    test_restart();
     std::printf(g_failed ? "prop_distance_rules: %d check(s) FAILED\n" : "prop_distance_rules: ok\n", g_failed);
     return g_failed ? 1 : 0;
 }

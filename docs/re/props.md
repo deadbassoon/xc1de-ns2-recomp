@@ -35,7 +35,11 @@ limit); the other users of the LOD tables below.
 - `0x6c5ee0` (in slot 2) calls `0x6ccb20`: for each P `0x73b3e0` (cull, build lists) -> `0x73e100` (all Q) -> `0x73e6c0` (node: left out when distance^2 from the camera > `[node+0x10]`) -> `0x73f0c0` (instances) ->
   `0x73e7c0` (first LOD entry whose distance reaches). `0x73f240` (another view) takes the LOD by view level without a distance; `0x73f660` and `0x7408e0` read the LOD distances too. [read] (0137)
 - **So a larger LOD distance alone changes almost nothing: the node drops the instances first.** Both the `.te` table and the nodes (with all their parents) have to grow. This is probably why 0032's scaler of the tables
-  had no visible effect in Colony 9. [read; the effect in 0032: guess] (0137)
+  had no visible effect in Colony 9. [read; the effect in 0032: guess] (0137) Nodes at x4 with the table at x1: 20 / 69 stalks as at x1 (run 20261224-230553); both: 99 / 209 (run 20261224-231014). [measured] (0137)
+- Instance state (`[Q+0x48]` + 40 i; `0x73e7c0`): next in list `+0x10`, model u16 `+0x1c`, flags u16 `+0x1e` (0x200 drawn in the last frame, 0x100 cross-fading to another model), alpha u8 `+0x21`, LOD s8 `+0x23`. Alpha moves by
+  `[P+0xf0]` a frame. A cross-fade needs a slot of the pool of 100; without one the model changes at once. u8 `[camera+0xae2]` = 1 skips fades. [read] (0137)
+- The last LOD fades out over min(12.3 %, 60 units) before its distance (`0x73e9c0`): the console's stalks are gone at 200, not 228; at x4 at 852, not 912. A cross-fade that begins inside that band never ends (the
+  same alpha byte goes down and up each frame): only a jump of the distances causes it, seen as 10 stalks too many after a live change from x4 to x1. The port clears 0x300 in the states after a live change. [read, measured] (0137)
 - `0x73c4a0` makes the per-model instance lists, `0x6e5790` / `0x6e58a0` write the instance records (0x34 bytes) into the frame instance stream W. [read] (0137)
 
 ## Limits on the number of props (0137)

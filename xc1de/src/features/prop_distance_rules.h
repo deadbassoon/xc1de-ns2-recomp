@@ -152,6 +152,22 @@ inline int write(uint8_t *d, std::vector<Value> *vs, float f) {
     }
     return changed;
 }
+// After a live change: clears "drawn" and "changing model" (0x300 of the u16 at +0x1e) in the prop's instance states (40 bytes a placement),
+// as the game does for a placement out of view, so each takes its new model at once. Without it a cross-fade begun by the jump stays
+// unfinished where the last model fades out by distance (the last 12 % of its reach): there the game lowers and raises the same alpha byte
+// each frame, and a stalk that should be gone stands there until the camera moves (issue 0137: 10 at the save going from x4 to x1).
+constexpr uint64_t kStateSize = 40;
+inline int restart_models(const uint8_t *et, const Prop &p, uint8_t *states) {
+    int n = 0;
+    for (uint64_t i = 0, rec = u32(et, 4); i < p.et_count; ++i, rec += 112) {
+        if (u32(et, rec + 92) != p.prop) continue;
+        uint16_t f = u16(states, kStateSize * i + 0x1e);
+        f &= static_cast<uint16_t>(~0x300u);
+        std::memcpy(states + kStateSize * i + 0x1e, &f, 2);
+        ++n;
+    }
+    return n;
+}
 // The chunk still holds what was written last.
 inline bool unchanged(const uint8_t *d, const std::vector<Value> &vs) {
     return std::all_of(vs.begin(), vs.end(), [&](const Value &v) { return f32(d, v.at) == v.now; });
