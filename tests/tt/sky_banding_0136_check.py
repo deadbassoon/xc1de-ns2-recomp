@@ -1,14 +1,14 @@
-# Issue 0136 regression check for tests/tt/sky_banding_0136.tt: steps down the sky, in codes of 255, R / G / B.
+# Issues 0136 and 0138 regression check for tests/tt/sky_banding_0136.tt: steps down the sky, in codes of 255, R / G / B.
 #   py -3 tests/tt/sky_banding_0136_check.py <run dir> [paper white nits]
 # The sky is x 700..1300, y 0..1000 of the 4K shot. Average 8 x 8 blocks, take the difference between blocks two apart down each column,
 # 99.5th percentile. SDR: the shots\sky.png. HDR (a shots\sky.pfm beside it, 1.0 = 100 nits): divided by paper white / 100 and display-encoded.
-# PASS when blue <= 1.6 codes (SDR; before the fix 4.0) or <= 1.8 (HDR pfm; before 4.1; the agreed 1.6 was missed). Exit code 0 pass, 1 fail, 2 no shot.
+# PASS when blue <= 0.7 codes, SDR and HDR. Measured (SDR / HDR): 0.36 / 0.45 with both fixes, 1.44 / 1.67 with [gfx] scene_float = 0 (0138),
+# 4.0 / 4.1 before 0136. Exit code 0 pass, 1 fail, 2 no shot.
 import os, sys
 import numpy as np
 from PIL import Image
 
-LIMIT_B = 1.6
-LIMIT_B_HDR = 1.8   # HDR: 1.69 measured with the fix (4.14 without). The goal of 1.6 was MISSED in HDR: the rest are the scene buffer's own R11G11B10F steps (issue 0136 row 3, which would bring both to 0.7)
+LIMIT_B = 0.7
 
 def read_pfm(p):
     with open(p, 'rb') as f:
@@ -45,9 +45,8 @@ def main():
     if codes.shape[0] < 1000 or codes.shape[1] < 1300:
         print('sky_banding_0136: shot %dx%d is smaller than 4K' % (codes.shape[1], codes.shape[0])); return 2
     r, g, b = steps(codes)
-    lim = LIMIT_B_HDR if kind == 'HDR pfm' else LIMIT_B
-    ok = b <= lim
-    print('sky_banding_0136: %s steps R %.2f G %.2f B %.2f codes (limit B <= %.1f): %s' % (kind, r, g, b, lim, 'PASS' if ok else 'FAIL'))
+    ok = b <= LIMIT_B
+    print('sky_banding_0136: %s steps R %.2f G %.2f B %.2f codes (limit B <= %.1f): %s' % (kind, r, g, b, LIMIT_B, 'PASS' if ok else 'FAIL'))
     return 0 if ok else 1
 
 if __name__ == '__main__':

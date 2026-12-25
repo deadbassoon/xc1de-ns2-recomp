@@ -56,6 +56,8 @@ static std::set<struct TexGpu*> g_live_set;
 struct TexGpu {
     bool promoted = false;                              // HDR scene pipeline: an 8-bit sRGB render target kept as RGBA16F (src/gfx/extras/hdr_nvn.h)
     bool float_tried = false;                           // tex_promote_float could not make the float16 image
+    bool packed_use = false;                            // used in a way that needs the R11G11B10F image itself (tex_note_packed_use)
+    uint8_t scene_reads = 0;                            // tone-map draws that sampled it so far (tex_scene_float_ready)
     gfx::Image img;                                     // the image; created without a view (views are cached below)
     const FormatInfo* fmt = nullptr;
     VkFormat format = VK_FORMAT_UNDEFINED;              // the image format: the NVN one, its fallback, or BC7 for ASTC
@@ -1850,6 +1852,24 @@ bool tex_promoted_packed(Texture* t) {
     return g && g->promoted && g->fmt && g->fmt->vk == VK_FORMAT_B10G11R11_UFLOAT_PACK32;
 }
 
+void tex_note_packed_use(Texture* t, const char* what) {
+    TexGpu* g = tex_or_null(t);
+    if (!g || g->packed_use || !g->fmt || g->fmt->vk != VK_FORMAT_B10G11R11_UFLOAT_PACK32) return;
+    g->packed_use = true;
+    static int logged = 0;
+    if (logged++ >= 40) return;
+    if (g->promoted) NXLOG_W(kTag, "texture %u: %s, but it is kept as float16 already", t->id, what);
+    else NXLOG_I(kTag, "texture %u: %s: never a float16 scene buffer", t->id, what);
+}
+
+bool tex_scene_float_ready(Texture* t) {
+    constexpr uint8_t kWatch = 8;   // draws of the tone map: some whole frames, so every use a frame makes of it was seen
+    TexGpu* g = tex_or_null(t);
+    if (!g || g->promoted || g->packed_use || !g->gpu_written) return false;
+    if (g->scene_reads < kWatch) ++g->scene_reads;
+    return g->scene_reads >= kWatch;
+}
+
 bool tex_promote_float(Texture* t, Frame& f, const char* why, bool packed_only) {
     TexGpu* g = tex_or_null(t);
     // R11G11B10F: the game's own format has RGBA16F as its fallback, so views of the NVN format already answer with the image's own (promoted_view_format)
@@ -2378,6 +2398,7 @@ VkImageView tex_sampled_view(Texture* t, const ViewRequest& req) {
         g->last_req.format == req.format &&
         g->last_req.depth_aspect == req.depth_aspect &&
         g->last_req.component == req.component &&
+        g->last_req.storage == req.storage &&
         g->last_req.swizzle.r == req.swizzle.r &&
         g->last_req.swizzle.g == req.swizzle.g &&
         g->last_req.swizzle.b == req.swizzle.b &&
@@ -2508,7 +2529,7 @@ VkImageView tex_sampled_view(Texture* t, const ViewRequest& req) {
     }
     if (!g->last_sampled_ok) return bad_view(*t, "view format does not support sampling");
     VkComponentMapping swz = req.swizzle;
-    if (g->promoted && g->fmt && g->fmt->vk == VK_FORMAT_B10G11R11_UFLOAT_PACK32) {
+    if (!req.storage && g->promoted && g->fmt && g->fmt->vk == VK_FORMAT_B10G11R11_UFLOAT_PACK32) {
         // R11G11B10F has no alpha (it reads 1); the RGBA16F image the game's draws write has a real one
         swz = extras::packed_alpha_one(swz);
     }

@@ -43,6 +43,11 @@ VkComponentMapping packed_alpha_one(VkComponentMapping m) {
     return m;
 }
 
+VkBlendFactor packed_dst_alpha_one(VkBlendFactor f, bool alpha) {
+    if (f == VK_BLEND_FACTOR_SRC_ALPHA_SATURATE) return alpha ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ZERO;   // min(As, 1 - Ad); 1 for alpha
+    return f == VK_BLEND_FACTOR_DST_ALPHA ? VK_BLEND_FACTOR_ONE : f == VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA ? VK_BLEND_FACTOR_ZERO : f;
+}
+
 bool hdr_tonemap_variant(const std::vector<uint32_t>& words, const std::string& hash, std::vector<uint32_t>& out) {
     if (!hdr_scene_active()) return false;
     static std::mutex mu;

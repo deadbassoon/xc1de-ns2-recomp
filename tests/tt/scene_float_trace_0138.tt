@@ -1,0 +1,23 @@
+# Issue 0138: smallest value of the linear scene buffer kept as float16 (its R11G11B10F format cannot hold a negative one). Two traced frames in a save:
+#   powershell -File tools\dev\agent-run.ps1 -Save <fixture> -Script tests\tt\scene_float_trace_0138.tt -Seconds 260 -DebugMode -Set xc1de.fps=120,gfx.scene_float=1,diag.watchdog_seconds=90
+# Then in nxrt.log: "nvn.trace: target t279 ... min" must not be below 0 (first three numbers), and no "summary: ... x t279(" line has SUB in its blend.
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 45000
+@config nvn trace_targets 279,2427,2428,2429
+@shot still_a
+@sleep 500
+@shot nvntrace_a
+@sleep 12000
+@shot still_b
+@sleep 500
+@shot nvntrace_b
+@sleep 12000
+@pass
