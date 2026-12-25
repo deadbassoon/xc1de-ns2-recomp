@@ -1,7 +1,7 @@
 # Grass and foliage
 
 Built from: issues 0032, 0037 (both rounds), 0039, 0057 (c83c5b2), 0060, 0064, 0106, headers of `xc1de/src/features/{gfx_ns2,grass_draw,fx_arena}.cpp`. Conventions: [README.md](README.md).
-Pool and stream memory: [renderer-fx-arena.md](renderer-fx-arena.md). Open: Gaur Plain's grid of the largest radii was measured only for instance counts (0064); a list split to pass the u16 count is not built.
+Pool and stream memory: [renderer-fx-arena.md](renderer-fx-arena.md). Open: a list split is not needed (0056: the count is only used for "is it zero" and the stream position, both fixed in host code).
 
 ## Map data: the foliage chunk (xc3_lib layouts, checked on every map with `work/gfx/maps_survey.py`)
 
@@ -160,11 +160,21 @@ Pool and stream memory: [renderer-fx-arena.md](renderer-fx-arena.md). Open: Gaur
 
 ## Distance options, what the port does (gfx_ns2.cpp section 3)
 
-- [xc1de] grass_distance scales (sparse groups' radii and layer fade distances at most x4 `kGrassSparseMax`, material fade ends at the full factor up to x8, grid radii capped 300 < bitmap 570). The dense group is converted at chunk load when d = min(f, grass_dense_max) > 1:
-  10-unit cells (+5 = 1), level doubled (same 0.71 spacing), radius 50 x d; live, only the radius changes (a live cell-size change would leave 5-unit cells outside the bitmap). Limits: lifted draw time (before 0060), cell pool 0x380000 (fixed by fx_arena sets), the 3 MiB instance stream, the u16 count. [read, measured] (0037, 0057, 0064)
+- [xc1de] grass_distance scales (sparse groups' radii and layer fade distances at most x4 `kGrassSparseMax`, material fade ends at the full factor up to x8, grid radii capped 300 < bitmap 570). The dense group is converted at chunk load when d > 1, d = the ring factor (`[xc1de] grass_dense`, issue 0056: `auto` = min(f, 1.5), else its number up to the reserved range, 4 at most; past 2.5 only while the host draw and cull run):
+  10-unit cells (+5 = 1), level doubled (same 0.71 spacing), radius 50 x d; live, only the radius changes (a live cell-size change would leave 5-unit cells outside the bitmap). Limits: lifted draw time (before 0060), cell pool 0x380000 (fixed by fx_arena sets), the 3 MiB instance stream, the u16 count (below). [read, measured] (0037, 0057, 0064)
 - Draw / LOD distance (prop `.te` tables) was removed in 0032: far props 6060..90060 / 2060..5060 are never reached; only 91 small props have usable distances; the far scenery is terrain and map models they do not touch. [measured on layouts]
 - ma2101: the white tendrils are the dense group (group 4, layer 4), the red-topped stalks other grass layers; the **glowing stalks are props**, prop 19 of `inst/out/00001.te` (849 placed in `inst/pos/00000.et`): full model to
   57 units, a single triangle to 228. Grass distance does not move them. [read + measured] (0137)
 - Placed props: `inst/pos/*.et` = u32 count, u32 offset, records of 112 bytes: 4x4 matrix, position +64, radius +76, centre +80, prop index u32 +92. [read] (0137)
 - Conflicts: 0037's first round said the material fade end (+0x1c) was the dense ring (poke at ma0101 materials, run 20261213-215656, softened the edge); the reopened round (user: ring unchanged at x8) found the ring is the hard-coded 50 (`0x6a3c6c`), the material ends only soften
   what lies inside and beyond. Both observations hold; the second is the cause of the ring. 0057 described list 2 as "the fading cells"; 0060 measured all instances sit in list 2.
+
+## The 16-bit instance count of a list and the dense range (0056)
+
+- The layer record's u16 instance count (`[Q+32]`, Q = `[R+32] + layer*64`; the draw's `[L+0x20]`) is added to by the cull (`0x6a6700`: the node's count; `0x6a73c0`: one per item) and wraps at 65536 with no check. The draw `0x6aa520`
+  uses it for two things only: "is it zero" (a count of exactly 65536 reads as empty: the grass vanishes for a frame) and how far the stream position `[W+8]` moves on after the list (`0x6aa754`: header 0x80 + count x 0x38). The records themselves
+  and the 16 per-bucket u16 counts (`[L]`, `[L+0x10]`) hold the full number. After a wrap the position is 65536 records short, so the next lists overwrite this list's records: screen-filling triangles, white areas. [read, measured] (0056)
+- Gaur Plain `ma0301`, `[xc1de] grass_distance` 4: dense ring x2.5 / 3 / 4 = at most 36511 / 52371 / 82749 instances in one list; a full flat floor in one view (computed): 33908 / 49588 / 82124 (about 82000 x (d / 4)^2). ma2101: 40472 at x4. The
+  cell pool in use on a full floor is about 16.1 MiB at x4 (51.2 bytes an instance) plus 1.5 MiB for the other groups, so the game's 3.5 MiB node and our blocks must hold `16.1 x (d / 4)^2 + 2` MiB. [measured] (0056)
+- Fix in host code (`grass_cull.cpp` `sat16`: the count stops at 65535; `grass_draw.cpp`: the position moves on by the 32-bit sum of the bucket counts when it passes 65535). With the host cull and draw on, x4 on Gaur Plain runs: largest list 86267, pool never
+  empty (least free 4708 of 21504 KiB), stream 93695 records of 224694 a frame. [measured, run 20261224-195146] (0056)

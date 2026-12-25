@@ -655,7 +655,7 @@ NGP_FMA int ab_loop(::Ctx *c, uint64_t addr) {
     Ab &a = t_ab;
     const uint64_t G = c->x[19];
     const uint64_t X = rd<uint64_t>(G + 360), pool = rd<uint64_t>(X + 0x130);
-    // Every free node of the pool must lie in the pool block (no [memory] grass_extra_mb sets): the comparison restores only that.
+    // Every free node of the pool must lie in the pool block (no [xc1de] grass_dense sets): the comparison restores only that.
     bool inside = true;
     uint64_t nodes = 0;
     for (uint64_t f = rd<uint64_t>(X + 288); f && inside; f = rd<uint64_t>(f + 40)) {

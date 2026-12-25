@@ -69,7 +69,7 @@
 //     good, never reclaimed: a cell freed later goes into the list of the dead X (main+0x6a0a3c..0x6a0a64 appends at [X+0x128]),
 //     which an X built at the same address then owns. An X whose constructor finds no set keeps the game's pool (its far ring fills
 //     in late, nothing is at risk). The hooks do nothing unless rule 7 reserved everything.
-//  7. Memory, reserved up front behind [memory] grass_extra_mb (issue 0064 re-brief; 0 = the console's budgets, nothing reserved,
+//  7. Memory, reserved up front for [xc1de] grass_dense (issue 0056; 0064 re-brief; auto or <= 1.5 = the console's budgets, nothing reserved,
 //     no hook acts), all or nothing (rules::reserve_fits, rules::PoolBook::reserve):
 //      - the cell pool: kPoolSets sets of kPoolBlocks blocks, one allocation from the kernel region;
 //      - the frame instance stream: the dense ring's instances (0x38 bytes each, main+0x6aa520 and the other grass draws) go into a
@@ -111,6 +111,7 @@
 #include <cstdint>
 #include <mutex>
 #include <set>
+#include <string>
 
 #include "nxrt/config.h"
 #include "nxrt/dispatch.h"
@@ -138,15 +139,13 @@ constexpr uint64_t kXPoolTail = 0x128;
 constexpr uint64_t kXPoolBase = 0x130;          // X0 + kGamePoolOff, written by the constructor
 constexpr uint64_t kGamePoolOff = 0x2000;
 constexpr uint32_t kPoolNode = 0x380000;        // the game's one node; each of our blocks is one more of the same size
-constexpr unsigned kPoolBlocks = 2;             // per set: 3 x 3.5 MiB for an X in all (a radius-150 ring needs 6.5-8 MiB, issue 0057)
 constexpr uint64_t kCtor = 0x6d8920;            // X's constructor (x0 = X), entry hook site 71006d8920
 constexpr uint64_t kDtor = 0x6d9470;            // X's teardown (x0 = X), entry hook site 71006d9470
 constexpr uint64_t kCtxStream = 0x8;            // W = [[ctx+8]+0x10], the frame instance stream (rule 7)
 constexpr uint64_t kStreamObjW = 0x10;
 constexpr uint64_t kStreamSizeVar = 0xbf60d8;   // u32: W's size (main+0x6dd9d8 -> fn 0x775bb0); a frame writes into half of it
 constexpr uint64_t kStreamPtrVar = 0xbe3c30;    // u64: the pointer main+0x6dd9d4 loads, to kStreamSizeVar
-constexpr uint32_t kGameStreamSize = 0x600000;
-constexpr uint32_t kStreamSize = 0x1800000;     // 12 MiB a frame = 224694 instances
+constexpr uint32_t kGameStreamSize = rules::kGameStream;
 constexpr uint64_t kHeapMake = 0x75b2a0;        // the game's heaps' creator (x0 = their sizes), entry hook site 710075b2a0
 constexpr uint64_t kHeapCfgGpu = 8;             //   u32 [x0+8]: the GPU heap for large buffers (W's storage, rule 7)
 constexpr uint32_t kGameGpuHeap = 0x7200000;    //   114 MiB, main+0x75f358
@@ -363,7 +362,12 @@ void publish_dense() {
     if (g_dense_ok.exchange(d, std::memory_order_acq_rel) != d) g_dense_epoch.fetch_add(1, std::memory_order_acq_rel);
 }
 
-constexpr uint64_t kSetBytes = static_cast<uint64_t>(kPoolBlocks) * kPoolNode;   // a page multiple
+// What the range asked for (issue 0056), set once by install_pool before any hook is registered: the extra cell pool blocks of a set, the
+// instance stream W's size, the GPU heap's growth and the whole need. Read-only afterwards.
+unsigned kPoolBlocks = 0;                    // per set, besides the game's own node (3.5 MiB each)
+uint32_t kStreamSize = rules::kStreamBase;   // W: both halves; a frame writes into one (24 MiB = 2 x 224694 records of 0x38)
+uint64_t kSetBytes = 0;                      // one set: kPoolBlocks x kPoolNode (a page multiple)
+double g_range = 0;                          // the range reserved for (0: nothing); gfx_ns2.cpp's cap
 constexpr uint64_t kSetHeadroom = 1ull << 30;   // the kernel region (4 GiB) keeps this much after the sets: the arena's blocks may still grow
 // Rule 7: the GPU heap grows by the larger stream of every W that can be alive at once and a margin. The stream size word is global:
 // each W made after it is written is kStreamSize. At most one W exists in the process (issue 0064 Evidence 8, read in main_ns2.bin:
@@ -373,9 +377,8 @@ constexpr uint64_t kSetHeadroom = 1ull << 30;   // the kernel region (4 GiB) kee
 // is handled in heap_hook). Fn 0x75b2a0 sums its config struct (the +8 word included, read in the lift: f_710075b2a0, c_001d.cpp)
 // after this hook's write, so the parent heap G0 grows with the child and no sibling is squeezed; R_b has ~217 MiB free (0066).
 constexpr unsigned kMaxStreams = 1;
-constexpr uint64_t kHeapExtra = kMaxStreams * static_cast<uint64_t>(kStreamSize - kGameStreamSize) + (4ull << 20);
-constexpr rules::Reserve kNeed{rules::kPoolSets * kSetBytes, kHeapExtra};
-static_assert(kGameGpuHeap + kHeapExtra < (1ull << 32), "the heap's size is a u32");
+uint64_t kHeapExtra = 0;
+rules::Reserve kNeed{};
 
 // Rule 6: no node of the set is in use: each block is again the one free node of its full size that was appended, with no physical
 // neighbour either way (+0x38 next, +0x40 prev), as pool_constructed wrote it. Read in the lift (review 4.5): the free fn 0x6a0970
@@ -723,6 +726,8 @@ uint64_t last_x() { return g_last_x.load(std::memory_order_relaxed); }
 
 uint64_t last_stream() { return g_last_stream.load(std::memory_order_relaxed); }
 
+double dense_reserved_range() { return g_dense_ok.load(std::memory_order_acquire) ? g_range : 0.0; }
+
 bool dense_ring_ok() { return g_dense_ok.load(std::memory_order_acquire); }
 
 uint64_t dense_epoch() { return g_dense_epoch.load(std::memory_order_acquire); }
@@ -742,22 +747,23 @@ uint64_t pool_bytes(uint64_t x) {
 
 namespace {
 
-// Rules 6 and 7 at install: [memory] grass_extra_mb, then every check (the code, the size word, the pointer the game reads it through,
-// the functions), then the hooks. The reservation itself waits for the heaps' creator (heap_hook), so an exe without its site
-// reserves nothing. A default install (0) registers nothing and logs nothing unless the dense ring was asked for.
+// Rules 6 and 7 at install: [xc1de] grass_dense (the range the player asked for, issue 0056) works out what to reserve, then every
+// check (the code, the size word, the pointer the game reads it through, the functions), then the hooks. The reservation itself waits
+// for the heaps' creator (heap_hook), so an exe without its site reserves nothing. A default install (grass_dense = auto, or up to
+// 1.5) registers nothing and logs nothing. The range is read once: a larger one set later applies after a restart.
 void install_pool(uint64_t main_base) {
-    const int64_t mb = nxrt::config_get_int("memory", "grass_extra_mb", 0);
-    const double want = nxrt::config_get_double("xc1de", "grass_dense_max", kDenseConsolePool);
-    if (mb <= 0) {
-        if (want > kDenseConsolePool)
-            NXLOG_I(kTag, "grass pool: [memory] grass_extra_mb = 0: nothing reserved, so [xc1de] grass_dense_max = %.3g holds the dense "
-                    "grass ring at %.3gx (it needs %llu MiB: the game's cell pool and instance stream are sized for 1.5x)", want,
-                    static_cast<double>(kDenseConsolePool), static_cast<unsigned long long>((kNeed.total() + (1 << 20) - 1) >> 20));
-        return;
-    }
-    if (!rules::reserve_fits(mb, kNeed, nxrt::mem::kernel_free(), kSetHeadroom)) {
-        NXLOG_W(kTag, "grass pool: [memory] grass_extra_mb = %lld: the dense grass ring needs %llu MiB (the kernel region has %llu MiB "
-                "left): nothing reserved, the ring stays at 1.5x", static_cast<long long>(mb),
+    const std::string setting = nxrt::config_get_str("xc1de", "grass_dense", "auto");
+    const double range = rules::parse_dense(setting.c_str());
+    if (!(range > kDenseConsolePool)) return;
+    kPoolBlocks = rules::pool_extra_blocks(range);
+    kStreamSize = rules::stream_bytes(range);
+    kSetBytes = static_cast<uint64_t>(kPoolBlocks) * kPoolNode;
+    kHeapExtra = kMaxStreams * static_cast<uint64_t>(kStreamSize - kGameStreamSize) + (4ull << 20);
+    kNeed = rules::Reserve{rules::kPoolSets * kSetBytes, kHeapExtra};
+    if (kGameGpuHeap + kHeapExtra >= (1ull << 32)) return;   // the heap's size is a u32 (not reachable with the largest range)
+    if (!rules::reserve_fits(kNeed, nxrt::mem::kernel_free(), kSetHeadroom)) {
+        NXLOG_W(kTag, "grass pool: [xc1de] grass_dense = %s: the dense grass ring needs %llu MiB (the kernel region has %llu MiB "
+                "left): nothing reserved, the ring stays at 1.5x", setting.c_str(),
                 static_cast<unsigned long long>((kNeed.total() + (1 << 20) - 1) >> 20),
                 static_cast<unsigned long long>(nxrt::mem::kernel_free() >> 20));
         return;
@@ -789,6 +795,7 @@ void install_pool(uint64_t main_base) {
         return;
     }
     g_pool_main = main_base;
+    g_range = range;
     g_ctor = nxrt::fn_lookup(main_base + kCtor);
     g_dtor = nxrt::fn_lookup(main_base + kDtor);
     g_heap_make = nxrt::fn_lookup(main_base + kHeapMake);
@@ -800,10 +807,10 @@ void install_pool(uint64_t main_base) {
     nxrt::hook_add_entry(main_base + kHeapMake, heap_hook);
     nxrt::hook_add_entry(main_base + kCtor, ctor_hook);
     nxrt::hook_add_entry(main_base + kDtor, dtor_hook);
-    NXLOG_I(kTag, "grass pool: [memory] grass_extra_mb = %lld: %llu MiB for the dense grass ring past 1.5x (%u cell pool block sets, "
-            "the GPU heap %llu MiB larger for a %u KiB instance stream), reserved as the game makes its heaps. Needs the entry hooks "
+    NXLOG_I(kTag, "grass pool: [xc1de] grass_dense = %s: %llu MiB for the dense grass ring past 1.5x (%u cell pool block sets of %u extra "
+            "blocks, the GPU heap %llu MiB larger for a %u KiB instance stream), reserved as the game makes its heaps. Needs the entry hooks "
             "710075b2a0, 71006d8920 and 71006d9470 in sites-main.txt: without them no `reserved` line follows and the ring stays at "
-            "1.5x", static_cast<long long>(mb), static_cast<unsigned long long>((kNeed.total() + (1 << 20) - 1) >> 20), rules::kPoolSets,
+            "1.5x", setting.c_str(), static_cast<unsigned long long>((kNeed.total() + (1 << 20) - 1) >> 20), rules::kPoolSets, kPoolBlocks,
             static_cast<unsigned long long>(kHeapExtra >> 20), kStreamSize / 1024);
 }
 

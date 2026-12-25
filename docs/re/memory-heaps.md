@@ -1,7 +1,7 @@
 # Memory and heaps
 
 Survey issue 0066 (merged on dev, part 1 static plus a measured leg 2); growth work is its part 2, issue 0071. Conventions: [README.md](README.md).
-Related: in-object pools in [renderer-fx-arena.md](renderer-fx-arena.md); the heap-16 growth of 0064 (`[memory] grass_extra_mb`, +22 MiB GPU heap) is in the same file.
+Related: in-object pools in [renderer-fx-arena.md](renderer-fx-arena.md); the heap-16 growth of 0064 (`[xc1de] grass_dense` above 1.5, issue 0056: the GPU heap grows by the stream's size less the game's, +4 MiB) is in the same file.
 Open: battle scene not measured (no cheap script); the allocator-object internals behind a heap record's +0x30 beyond the two kinds; the other grid-teardown callers; 0070 (SEH `__try` guards in the runtime may not catch) affects any probe that relies on a guarded read.
 
 ## Heap manager (fns `0x9b9c00..0x9c0700`) [read] (0066)
@@ -35,7 +35,7 @@ Open: battle scene not measured (no cheap script); the allocator-object internal
 ## In-object fixed pools (not heaps) [measured / read] (0037, 0057, 0064, 0066)
 
 Grass cell pool 0x380000 (X+0x2000), effect arena 0x20000 (X+0x382000), instance stream 0x600000 (u32 `main+0xbf60d8`, halves per frame), the u16 per-list count: the only partitions seen running full so far.
-Pool sets and the 24 MiB stream added by `[memory] grass_extra_mb` are in renderer-fx-arena.md. Dense x4 ran the cell pool dry (0037); the stream used 2.1 of 3 MiB per frame at x3 (0057).
+Pool sets and the larger stream added for `[xc1de] grass_dense` (issue 0056; 24 MiB, `rules::stream_bytes`) are in renderer-fx-arena.md. Dense x4 ran the cell pool dry (0037); the stream used 2.1 of 3 MiB per frame at x3 (0057).
 
 ## Heap table at boot (50 heaps, probe `[memory] heap_probe`) [measured] (0066 leg 2)
 

@@ -13,4 +13,7 @@ namespace xc1de_grass_cull {
 // the game's own code runs.
 void install(uint64_t main_base);
 
+// Both culls have run in host code and the game got their results (issue 0056: the dense grass range past 2.5x needs it). Any thread.
+bool active();
+
 }  // namespace xc1de_grass_cull

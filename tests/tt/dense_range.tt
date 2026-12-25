@@ -1,0 +1,38 @@
+# Regression check of issue 0056 (the dense grass range past 2.5x): Gaur Plain, the ring at 4x, the camera turned in steps.
+# Before the fix a list of more than 65535 instances wrapped the game's 16-bit count and the picture broke (screen-filling triangles).
+#   powershell -File tools\dev\agent-run.ps1 -Save gaur-plain -Script tests\tt\dense_range.tt -Seconds 200 -DebugMode -Set xc1de.fps=120,xc1de.grass_distance=4,xc1de.grass_dense=4,xc1de.grass_probe=1
+#   py -3 tests\tt\dense_range_check.py <run folder>      (the log: largest list, pool, stream; the shots are judged by eye: dense_range_*.png)
+# Same load sequence as perf_rotate.tt; the turns are in steps of 150 frames with a shot after each.
+@timeout 0
+@sleep 75000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 6000
+press A for 12
+@sleep 45000
+@shot dr_load
+@log DENSE_START
+stick right 1 0 for 150
+@sleep 1500
+@shot dr_1
+stick right 1 0 for 150
+@sleep 1500
+@shot dr_2
+stick right 1 0 for 150
+@sleep 1500
+@shot dr_3
+stick right 1 0 for 150
+@sleep 1500
+@shot dr_4
+stick right 1 0 for 150
+@sleep 1500
+@shot dr_5
+stick right 1 0 for 150
+@sleep 1500
+@shot dr_6
+@log DENSE_END
+@sleep 3000
+@pass

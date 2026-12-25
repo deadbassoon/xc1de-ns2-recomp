@@ -54,4 +54,4 @@ Open: the heap peak of the GPU heap kind 6 (0066); the other grid-teardown calle
 - [measured] Max instances per frame: x2.5 36151 (1977 KiB), x3 38241, x4 46644 (Colony 9); Gaur Plain x2.5 max 43939 per frame (0064).
 - [measured] Largest dense list / least free of the 10752 KiB pool on Gaur Plain: ring 125 36511 / 3530, 150 52371 / 128, 175 and 200 pool empty (0056). Colony 9 had 5663 KiB
   left at 200 (0064), so this limit shows only on a map full of grass. A cell node is 0x60 + 32 bytes an instance with at most 5 instances: 51.2 bytes an instance when full.
-- fx_arena enlarges the stream to 24 MiB behind `[memory] grass_extra_mb` (header of fx_arena.cpp rules 6-8; the config is read once when W is made).
+- fx_arena enlarges the stream behind `[xc1de] grass_dense` above 1.5 (issue 0056: `rules::stream_bytes(range)`, 24 MiB at every range today) (header of fx_arena.cpp rules 6-8; the config is read once when W is made).
