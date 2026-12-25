@@ -145,3 +145,5 @@ a window and standing still at the save, OBS running: 115 to 116 fps (the cap) a
   most. Test repeated with that DLL: PASS, 20 / 69 at 1x and 99 / 209 at 4x, loaded and live (runs 20261224-234849, -235149); bound within 0.2 s of the load. Not run: a teardown with records (no script leaves the area).
   Pictures of the hall behind the passage (-233739 at 1x, -234034 at 4x, `pw_6`): one patch of the far side has 4 stalks at 1x and 9 at 4x. Ready to merge; the frame rate with a window is still to be measured.
 - 2026-12-24 23:58: status fix-ready -> verifying
+- 2026-12-25 (main session): frame rate with a window measured: `glowing-tendrils`, `perf_rotate.tt`, virtual 3840x2160 @ 120 Hz, `grass_distance` 4, `grass_dense` 3, mean / 1% low of the last 10 s: with the change (dev b47119f) 108.9 / 77.1 and 108.4 / 77.7,
+  without it (0da3c05) 108.9 / 78.6 and 108.9 / 78.1 (runs 20261225-003707, -004359, -004033, -004725 in `F:\Games\XB\work\sandbox\night\runs`): no cost measurable.

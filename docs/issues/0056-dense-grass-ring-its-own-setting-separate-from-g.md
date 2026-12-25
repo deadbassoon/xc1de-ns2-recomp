@@ -170,3 +170,5 @@ Done on `feature/dense-grass-range` (a9140a9 and later). The order agreed 2026-1
   4. Open: the lifted fallback (review 1, point 2) has never been taken in a run; the other draws and the 16-bit count: 0141. The launcher shows the option only after it is rebuilt.
 - 2026-12-24 22:09: status fix-ready -> fix-ready
 - 2026-12-24 22:50: status fix-ready -> verifying
+- 2026-12-25 (main session): frame rate measured again with dev b47119f, nothing else running but OBS and GameSentenceMiner; gaur-plain, `perf_rotate.tt`, virtual 3840x2160 @ 120 Hz, `grass_distance` 4, mean / 1% low of the last 10 s: 2.5x 115.5 / 100.2
+  and 115.2 / 101.9, 3x 114.9 / 96.5, 4x 102.6 / 81.7 and 101.7 / 82.9 (runs 20261225-002018, -003343, -002651, -002323, -003015 in `F:\Games\XB\work\sandbox\night\runs`). So 3x costs nothing measurable, 4x about 13 fps in open grass.
